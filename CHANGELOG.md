@@ -4,6 +4,8 @@
 
 ### Repository Review Fixes
 
+- Added the GNU AGPL v3.0 `LICENSE`, a `TRADEMARKS.md` note covering the BandWagon and FloMoGo names and logos, and a `license` field in `apps/web/package.json`.
+- Rewrote `docs/REPO-STRUCTURE.md` to match the real repository layout (the old version described an unshipped `community-carpool` tree).
 - Push subscribe and unsubscribe now require a signed-in session and bind the subscription to that person, so one account can no longer receive another person's ride and pickup alerts.
 - Notification deep links point at `/app/rides`; the previous `/rides/...` targets had no page.
 - Ride reminder times are rendered in the platform timezone instead of the container's UTC clock.

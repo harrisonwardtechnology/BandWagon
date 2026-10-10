@@ -276,6 +276,11 @@ BandWagon helps people who already belong to a community voluntarily coordinate 
 
 Never place real rider, driver, household, address, phone, email, calendar, or message data in source code, tests, screenshots, or public issues. Review [CONTRIBUTING.md](CONTRIBUTING.md) before submitting changes and follow [SECURITY.md](SECURITY.md) for private vulnerability reporting.
 
+## License
+
+BandWagon is open source under the [GNU Affero General Public License v3.0](LICENSE). You can run, change, and share it. If you host a modified copy for others, the AGPL requires you to make your changes available to them too. The BandWagon and FloMoGo names and logos are not covered by the code license; see [TRADEMARKS.md](TRADEMARKS.md).
+
+
 ---
 
 <p align="center">
