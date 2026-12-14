@@ -2,6 +2,11 @@
 
 ## v1.0.0-rc1 - Unreleased
 
+### December 2026 Security Updates
+
+- **Next.js 15.5.29.** Moves the web app from 15.5.23 to 15.5.29, past the 15.5.28 floor the Coolify image scan asked for. Patch release only, no code changes. Typecheck, all 322 tests and a full build pass.
+- **Demo site base image.** `demo/Dockerfile` now starts from `nginx:1.31-alpine` instead of `nginx:1.27-alpine`, as the image scan asked.
+
 ### Analytics And Error Tracking Setup
 
 - **Compose examples pass the settings through.** `docker-compose.coolify.example.yml`, `.ha.yml` and `.staging.yml` now take `GLITCHTIP_DSN` and `GLITCHTIP_ENVIRONMENT` (blank means off), and the example and HA files pass the Umami build arguments the staging file already had. No values are committed.

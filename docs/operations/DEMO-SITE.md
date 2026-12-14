@@ -28,7 +28,7 @@ Everything lives in `demo/`:
 
 The `Dockerfile`:
 
-1. Starts from `nginx:1.27-alpine`.
+1. Starts from `nginx:1.31-alpine`.
 2. Copies `nginx.conf` and the demo files in.
 3. **Stamps a content hash.** It hashes `app.js`, `styles.css`, the logos, the manifest, and the icons. It replaces every `?v=2` in `index.html`, `sw.js`, and the manifest with `?v=<hash>`, and renames the service worker cache from `demo-v2` to `demo-<hash>`.
 4. Fails the build if the hash did not land in `index.html`.
