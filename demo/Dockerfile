@@ -1,4 +1,4 @@
-FROM nginx:1.27-alpine
+FROM nginx:1.31-alpine
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY index.html app.js styles.css sw.js manifest.webmanifest bandwagon-logo.svg bandwagon-logo-dark.svg icon.svg whats-new.json /usr/share/nginx/html/
 COPY icons /usr/share/nginx/html/icons
