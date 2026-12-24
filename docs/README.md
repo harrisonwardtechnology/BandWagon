@@ -6,6 +6,7 @@ Every guide in one place. Last full refresh: 2026-09-29.
 
 | Guide | For |
 | --- | --- |
+| [Developer Handbook](developer-handbook.md) | For developers: principles, stack, architecture, how to run, test and ship, security, design, and gaps against the HWTech standards |
 | [User Guide](USER-GUIDE.md) | Everyone: the basics |
 | [Parent And Student Guide](PARENT-STUDENT-GUIDE.md) | Families |
 | [Driver Guide](DRIVER-GUIDE.md) | Drivers |
