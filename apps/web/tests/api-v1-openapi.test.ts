@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
+import test from "node:test";
+import ts from "typescript";
+import { buildOpenApiDocument, v1Routes } from "../src/lib/api-v1/openapi.ts";
+import { codeRequest, codeVerifyRequest } from "../src/lib/api-v1/schemas.ts";
+
+const api = new URL("../src/app/api/v1/", import.meta.url);
+
+async function routeFiles(dir: URL, prefix = ""): Promise<string[]> {
+  const out: string[] = [];
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) out.push(...await routeFiles(new URL(`${entry.name}/`, dir), `${prefix}/${entry.name}`));
+    else if (entry.name === "route.ts") out.push(prefix || "/");
+  }
+  return out;
+}
+
+test("every v1 route file is in the document, and nothing extra", async () => {
+  const files = (await routeFiles(api)).map((p) => `/api/v1${p.replace(/\[(\w+)\]/g, "{$1}")}`).sort();
+  const documented = [...new Set(v1Routes.map((r) => r.path))].sort();
+  assert.deepEqual(documented, files);
+});
+
+test("each route's methods, sign-in and community header match its file", async () => {
+  const inFiles: string[] = [];
+  for (const folder of await routeFiles(api)) {
+    const source = await readFile(new URL(`.${folder}/route.ts`, api), "utf8");
+    for (const [, method, auth, organization] of source.matchAll(/export const (\w+) = v1\(\{ auth: "(\w+)", organization: (\w+)/g)) {
+      inFiles.push(`${method} /api/v1${folder.replace(/\[(\w+)\]/g, "{$1}")} ${auth} ${organization}`);
+    }
+  }
+  assert.deepEqual(v1Routes.map((r) => `${r.method} ${r.path} ${r.auth} ${r.organization}`).sort(), inFiles.sort());
+});
+
+const ROUTE_SETTINGS = new Set(["runtime", "dynamic"]);
+const HTTP_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
+
+/** The first line of every export that isn't a route setting or a method wrapped in v1(). */
+function unwrappedExports(source: string): string[] {
+  const file = ts.createSourceFile("route.ts", source, ts.ScriptTarget.Latest, true);
+  return file.statements.filter((statement) => {
+    // export { handler as POST }, export * from, export default
+    if (ts.isExportDeclaration(statement) || ts.isExportAssignment(statement)) return true;
+    if (!ts.canHaveModifiers(statement) || !ts.getModifiers(statement)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) return false;
+    if (!ts.isVariableStatement(statement)) return true;
+    return !statement.declarationList.declarations.every(({ name, initializer }) => {
+      if (ROUTE_SETTINGS.has(name.getText())) return true;
+      return HTTP_METHODS.has(name.getText()) && initializer !== undefined && ts.isCallExpression(initializer) && initializer.expression.getText() === "v1";
+    });
+  }).map((statement) => statement.getText().split("\n")[0]);
+}
+
+test("no v1 route file exports a handler that skips the wrapper", async () => {
+  for (const folder of await routeFiles(api)) {
+    const source = await readFile(new URL(`.${folder}/route.ts`, api), "utf8");
+    assert.deepEqual(unwrappedExports(source), [], `/api/v1${folder === "/" ? "" : folder}/route.ts`);
+  }
+});
+
+test("the document declares bearer sign-in, the community header and the problem shape", () => {
+  const doc = buildOpenApiDocument() as any;
+  assert.equal(doc.openapi, "3.1.0");
+  assert.equal(doc.components.securitySchemes.bearerAuth.scheme, "bearer");
+  assert.deepEqual(doc.components.schemas.Problem.properties.error.required, ["code", "message"]);
+  assert.ok(doc.paths["/api/v1/dashboard"].get.parameters.some((p: any) => p.name === "X-BandWagon-Organization" && p.required));
+  assert.equal(doc.paths["/api/v1/auth/code/request"].post.security.length, 0);
+});
+
+test("every operation carries the problem shape, and bodies and answers are described", () => {
+  const doc = buildOpenApiDocument() as any;
+  for (const route of v1Routes) {
+    const operation = doc.paths[route.path][route.method.toLowerCase()];
+    const name = `${route.method} ${route.path}`;
+    assert.equal(operation.responses.default.content["application/json"].schema.$ref, "#/components/schemas/Problem", name);
+    assert.equal(operation.responses["200"].content["application/json"].schema.type, "object", name);
+    assert.deepEqual(operation.security, route.auth === "session" ? [{ bearerAuth: [] }] : [], name);
+    assert.equal(Boolean(operation.requestBody), Boolean(route.request), name);
+  }
+  assert.equal(doc.paths["/api/v1/devices/{id}"].delete.parameters[0].in, "path");
+});
+
+test("the dashboard is an object whose fields aren't pinned yet", () => {
+  const doc = buildOpenApiDocument() as any;
+  const schema = doc.paths["/api/v1/dashboard"].get.responses["200"].content["application/json"].schema;
+  assert.deepEqual(schema.properties, { dashboard: { type: "object", additionalProperties: {} } });
+});
+
+test("the document shows shapes only, never example values", () => {
+  const text = JSON.stringify(buildOpenApiDocument());
+  assert.doesNotMatch(text, /"(example|examples|default_value)":/);
+  assert.doesNotMatch(text, /@|[0-9a-f]{8}-[0-9a-f]{4}-/i);
+});
+
+test("request schemas reject unknown and oversized input", () => {
+  assert.equal(codeVerifyRequest.safeParse({ challengeId: "x", code: "123456", device: { label: "iPhone", appVersion: "1.0.0" } }).success, true);
+  assert.equal(codeVerifyRequest.safeParse({ challengeId: "x", code: "1".repeat(50), device: {} }).success, false);
+  assert.equal(codeVerifyRequest.safeParse({ challengeId: "x", code: "123456", device: { label: "iPhone", appVersion: "1.0.0" }, admin: true }).success, false);
+  assert.equal(codeVerifyRequest.safeParse({ challengeId: "x", code: "123456", device: { admin: true } }).success, false);
+});
+
+test("a sign-in identifier is at most 254 characters with no control characters", () => {
+  const accepts = (identifier: string) => codeRequest.safeParse({ identifier }).success;
+  assert.equal(accepts("person@example.org"), true);
+  assert.equal(accepts("(972) 555-0142"), true);
+  assert.equal(accepts("a".repeat(254)), true);
+  assert.equal(accepts("a".repeat(255)), false);
+  assert.equal(accepts("person\u0000@example.org"), false);
+  assert.equal(accepts("person@example.org\n"), false);
+  assert.equal(accepts(""), false);
+  assert.equal(codeRequest.safeParse({ identifier: "person@example.org", admin: true }).success, false);
+});

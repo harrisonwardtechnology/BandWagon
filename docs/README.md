@@ -66,6 +66,7 @@ Every guide in one place. Last full refresh: 2026-09-29.
 | Guide | For |
 | --- | --- |
 | [Test Automation](TEST_AUTOMATION.md) | CI gates and how to run tests |
+| [API Version 1](API-V1.md) | The `/api/v1` routes the iPhone app uses: sign-in, problems, limits and rolling back |
 | [Repo Structure](REPO-STRUCTURE.md) | Folder layout |
 | [AI Gateway](architecture/AI-GATEWAY.md) | LiteLLM gateway design |
 | [Demo Site](operations/DEMO-SITE.md) | demo.bandwagon.club: fake data rules, files, build, caching, deploy (short version in [demo/README](../demo/README.md)) |

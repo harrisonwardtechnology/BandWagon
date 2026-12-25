@@ -272,6 +272,14 @@ export async function buildMyDataExport(identity: SessionIdentity) {
          from webauthn_credentials where person_id=$1 order by created_at`,
       [identity.personId]
     );
+    // Removed phones are included until the account is deleted.
+    const appDevices = await db.query(
+      `select d.label,d.platform,d.app_version,d.created_at,
+              coalesce((select max(s.last_seen_at) from auth_sessions s where s.device_id=d.id),d.last_seen_at,d.created_at) as last_seen_at,
+              d.revoked_at as removed_at
+         from app_devices d where d.user_account_id=$1 order by d.created_at`,
+      [identity.userAccountId]
+    );
 
     const exportData = {
       schemaVersion: "bandwagon-user-export-v1",
@@ -305,6 +313,7 @@ export async function buildMyDataExport(identity: SessionIdentity) {
       activityEvents: activity.rows,
       authenticationEvents: authEvents.rows,
       passkeys: passkeys.rows,
+      appDevices: appDevices.rows,
       privacyRequests: privacyRequests.rows,
       aiJobs: aiJobs.rows,
       aiPolicyEvents: aiPolicyEvents.rows,

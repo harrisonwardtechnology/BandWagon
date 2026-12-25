@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db";
 import { sessionTokenHash } from "@/lib/auth-service";
 import { lookupHash } from "@/lib/data-security";
 import { sessionIdleDays } from "@/lib/auth-policy";
+import type { ClientKind } from "@/lib/session-client-policy";
 
 export const SESSION_COOKIE = "bw_session";
 export const SUPPORT_COOKIE = "bw_support";
@@ -69,20 +70,27 @@ async function loadIdentityForUserAccount(userAccountId:string, sessionId:string
   return {sessionId,userAccountId:row.user_account_id,personId:row.person_id,displayName:row.display_name,personType:row.person_type,householdId:row.household_id||null,organizationIds:row.organization_ids||[],platformRole:(platformRole as SessionIdentity['platformRole'])||null};
 }
 
-export async function getBaseSessionIdentity(): Promise<SessionIdentity | null> {
-  const store=await cookies();const token=store.get(SESSION_COOKIE)?.value;if(!token)return null;
+/** Who a session token belongs to, only when the session is one of the allowed client kinds. */
+export async function identityForSessionToken(token:string, allowed:ClientKind[]): Promise<SessionIdentity|null> {
   const db=getDb();if(!db)return null;
   const result=await db.query(
     `select s.id as session_id,s.user_account_id,ua.platform_role
      from auth_sessions s
      join user_accounts ua on ua.id=s.user_account_id and ua.status='active'
      where s.token_hash=$1 and s.revoked_at is null and s.expires_at>now()
-       and s.last_seen_at>now()-($2||' days')::interval limit 1`,
-    [sessionTokenHash(token),String(sessionIdleDays(process.env.SESSION_IDLE_DAYS))]
+       and s.last_seen_at>now()-($2||' days')::interval
+       and s.client_kind = any($3)
+       and not exists(select 1 from app_devices d where d.id = s.device_id and d.revoked_at is not null) limit 1`,
+    [sessionTokenHash(token),String(sessionIdleDays(process.env.SESSION_IDLE_DAYS)),allowed]
   );
   if(!result.rowCount)return null;const row=result.rows[0];
   await db.query(`update auth_sessions set last_seen_at=now() where id=$1 and last_seen_at<now()-interval '5 minutes'`,[row.session_id]).catch(()=>{});
   return loadIdentityForUserAccount(row.user_account_id,row.session_id,row.platform_role||null);
+}
+
+export async function getBaseSessionIdentity(): Promise<SessionIdentity | null> {
+  const store=await cookies();const token=store.get(SESSION_COOKIE)?.value;if(!token)return null;
+  return identityForSessionToken(token,["web"]);
 }
 
 export async function getSessionIdentity(): Promise<SessionIdentity | null> {

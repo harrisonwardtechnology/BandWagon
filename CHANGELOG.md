@@ -2,6 +2,30 @@
 
 ## v1.0.0-rc1 - Unreleased
 
+### BandWagon for iPhone: API Foundation
+
+- **App Sessions and Devices.** Migration `063_app_devices.sql` adds an `app_devices` table and marks every session as website, iPhone, or Android. A website session never works as an app session, an app session never works as the site's cookie, and removing a device ends its sessions. Website and passkey sign-in work as before.
+- **One Way Into `/api/v1`.** Every app route goes through a single wrapper, `src/lib/api-v1/handler.ts`. It accepts an app sign-in token and never a cookie, confirms the person is an active member of the community named in `X-BandWagon-Organization`, and answers every problem in one shape. A community you aren't in and one that doesn't exist get the same answer. Failures that look like ours (database, Redis, network, encryption or missing settings) are reported and answered with "Something went wrong. Try again." Other messages from `src/lib` are passed on as written.
+- **Support Mode and the App.** The Support Mode write block no longer covers `/api/v1/`, which never reads the support cookie. Every other API write is still blocked during Support Mode, apart from ending Support Mode.
+- **Limits per Account.** The app gets 120 requests a minute for each account, never counted by network address. Over that, the answer is 429 with `retry-after`. CI now gives the test server Redis so this is tested.
+- **First Route: `GET /api/v1/ping`.** Confirms a sign-in and a community. `e2e/api-v1.spec.ts` covers the wrapper through it.
+- **App Integrity Gate, Closed by Default.** `src/lib/app-integrity.ts` is where Apple's App Attest check will go, for the app sign-in routes to call before they look at what you sent. A body over 16 KB or broken JSON still answers `bad_request` with the gate closed. Until it ships, the gate answers "BandWagon for iPhone isn't available yet." `APP_ATTEST_MODE=off` opens it for local, test and staging only. It stays closed in production, and the readiness check fails there if it's set. The three compose files and `docs/COOLIFY.md` carry the variable, blank by default.
+- **App Sign-In by Code.** `POST /api/v1/auth/code/request` sends a code and `POST /api/v1/auth/code/verify` trades it for an app session. Both call the integrity gate before they look at what you sent (apart from a body over 16 KB or broken JSON, which answer `bad_request`), so they answer "BandWagon for iPhone isn't available yet." in production. Neither shows whether an address has an account: the request answers without waiting for the email or text, and every code that doesn't work gets the same answer.
+- **Session and Communities.** `GET /api/v1/session` answers with the person, their household and the active communities they belong to, each with only the look its public home page already shows. A student is signed out as soon as guardian consent ends.
+- **Only Active Communities.** `/api/v1` refuses a community that is suspended, pending or closing with the same answer as one you aren't in.
+- **Too Many Codes.** Asking for more than 5 codes in 15 minutes for one email or phone answers 429 with `retry-after` in the app. The website's answer is unchanged.
+- **Sign-Out Stays in Its Lane.** `DELETE /api/v1/session` signs out one phone, takes it off the device list and writes an `app_signed_out` audit row. Website sign-out now only ends website sessions, and app sign-out only ends app sessions.
+- **Smaller Requests Only.** `/api/v1` refuses a body over 16 KB before reading it as JSON.
+- **Your Phones.** `GET /api/v1/devices` lists the phones signed in to your account, newest first, and marks the one you're using. `DELETE /api/v1/devices/{id}` removes one, ends its sessions and writes an `app_device_removed` audit row, all in one step. Someone else's phone and one that doesn't exist get the same answer.
+- **Honest Phone Names.** Invisible and right-to-left override characters are removed from phone names, and long names are cut without splitting an emoji.
+- **Phones in Your Data Export.** Download My Data now lists your app phones: name, platform, app version, and when each was added, last seen and removed.
+- **Gate Label Check.** A server labelled "Production" or "production " (any capitals or extra spaces) keeps the app gate closed.
+- **Two Ways to Test Sign-In.** `docs/TEST_AUTOMATION.md` explains running the app route tests with the gate closed (the default, and CI) or open (local only).
+- **A Family's Rides.** `GET /api/v1/dashboard` answers with the website's dashboard minus the identity block, limited to the community named in `X-BandWagon-Organization`. The app gets who's signed in from `GET /api/v1/session`. Tests check that one community's events, rides and ride requests never appear under another's.
+- **A Published Description.** `GET /api/v1/openapi.json` is an OpenAPI 3.1 document of every `/api/v1` route, built from the zod schemas in `src/lib/api-v1/schemas.ts`. It needs no sign-in and holds shapes only. A test fails if a route is added without it. Adds the `zod-to-json-schema` package.
+- **Stricter Sign-In Input.** The two code routes now refuse fields they don't know, and an email or phone longer than 254 characters or with control characters, with "Check what you entered and try again." With the gate closed they still answer "BandWagon for iPhone isn't available yet."
+- **API Guide.** `docs/API-V1.md` explains sign-in, the community header, problems, limits, every route, Support Mode and what to do before rolling back.
+
 ### BandWagon for iPhone: Setup
 
 - **Blank iPhone app.** `apps/mobile` is a new Expo project named BandWagon (`club.bandwagon.app`), iPhone only, light and dark by device setting, with every label in one string catalog. It shows the name, the tagline and "Sign-In Is Coming Soon". No tracking packages and no over-the-air updates.
