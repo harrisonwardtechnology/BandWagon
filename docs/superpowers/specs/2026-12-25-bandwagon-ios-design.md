@@ -146,6 +146,8 @@ NFC never blocks a release.
 - **Signing keys** are held by Expo's build service, since there's no Mac to hold them. The App Store Connect key gets the smallest role that works. **(My Call; this is the one outside party trusted with signing)**
 - **GitHub Actions:** type checks and tests for `apps/mobile` run on the normal Linux runner, only when that folder changes. No Mac runners.
 - **App Review account:** a review-only community with made-up families, so Apple can sign in without touching real data.
+- **Seller name:** the App Store lists "Harrison Ward" as the seller, since the Apple developer account is a personal one. **(Harrison)** A company name there needs a legal entity, such as an LLC, plus a D-U-N-S number. Apple doesn't accept a DBA. The account can be converted later if that changes.
+- **US App Store only at launch.** Communities are US based, and an EU listing can put a personal developer's address and phone number on the public store page. **(My Call, for privacy)**
 - **Docs:** a README with screenshots for `apps/mobile`, a What's New entry and CHANGELOG lines with every change, as CONTRIBUTING.md asks.
 
 ## Order of Work
@@ -206,3 +208,5 @@ The roadmap doc gets updated to match in the Phase 0 pull request.
 - Passkeys in Expo apps: https://www.npmjs.com/package/react-native-passkeys
 - Apple's rule on in-app account deletion: https://developer.apple.com/support/offering-account-deletion-in-your-app
 - Apple's NFC agreement and permission: https://developer.apple.com/support/nfc-se-platform
+- Apple's seller name and enrollment rules: https://developer.apple.com/support/enrollment/
+- Apple's EU trader contact rules: https://developer.apple.com/help/app-store-connect/manage-compliance-information/manage-european-union-digital-services-act-trader-requirements
