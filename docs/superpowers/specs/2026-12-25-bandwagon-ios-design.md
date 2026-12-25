@@ -25,7 +25,7 @@ A FloMoGo parent installs BandWagon from the App Store, signs in with a passkey,
 - **(Harrison)** Apple push alerts from day one.
 - **(Harrison)** Ride Pass: the rider's QR pass lives in Apple Wallet, the driver scans it with the camera. Built on the pickup check that already exists.
 - **(Harrison)** Passkeys with Face ID to sign in.
-- **(Harrison)** NFC stays on the roadmap and gets worked on (see NFC below).
+- **(Harrison)** NFC stays on the roadmap, with no NFC tags in cars (see NFC below).
 - **(Harrison)** Same privacy rules as the site: no tracking, no background location, nothing saved on the phone.
 - **(Harrison)** Lives in the BandWagon repo, on a branch, through pull requests. TestFlight to Harrison first, then FloMoGo families, then the App Store.
 
@@ -121,11 +121,11 @@ Built on the pickup check in `src/lib/pickup-handshake.ts`: it opens when the dr
 - **Apple Wallet:** each confirmed ride can add a pass to Wallet. The pass carries a ride token only. No name, no address. The server only accepts it from the assigned driver during the ride window, so a screenshot is useless to anyone else. **(My Call on the token rules)**
 - **Shared with the site.** The pass rules live on the server so the website gets the same Ride Pass.
 
-### 7. NFC (Roadmap, Worked in Steps)
+### 7. NFC (Roadmap)
 
-- **Step 1, a short test build:** prove an iPhone can tap a cheap NFC sticker and open the right pickup check.
-- **Step 2, Tap to Confirm:** a driver gets a BandWagon NFC sticker or card for the car. The rider taps it, the app opens that ride's pickup check, and the same server confirm runs. QR and the code stay as backups.
-- **Step 3, phone to phone:** making an iPhone act like a tap card needs a signed agreement with Apple and a special permission. Track it, apply when BandWagon has real usage to show.
+- **No car tags. (Harrison)** No NFC stickers or cards in cars. He decided against them after the first draft of this design.
+- **Phone to phone:** making an iPhone act like a tap card needs a signed agreement with Apple and a special permission. Track it. Apply when BandWagon has real usage to show.
+- **Until then:** the QR pass and the four digit code are how a pickup gets confirmed.
 
 NFC never blocks a release.
 
@@ -161,7 +161,7 @@ NFC never blocks a release.
 | 4. Alerts | Apple push end to end, per-device settings | "Your driver is on the way." lands on a locked iPhone |
 | 5. Ride Pass | Pass tab, camera scanner, code backup, Wallet pass | Wrong ride, wrong driver, expired and replayed passes are all refused |
 | 6. Beta and Store | Spanish, accessibility pass, privacy answers, review account, FloMoGo beta, submit | Approved and live in the App Store |
-| 7. NFC | Test build, then Tap to Confirm | A tap confirms a pickup, with QR still working |
+| 7. NFC | Phone to phone tap, only if Apple grants the permission | Tracked, not scheduled |
 
 Each phase is its own pull request or small set of them.
 
