@@ -21,6 +21,7 @@
 - **Phones In Your Data Export.** Download My Data now lists your app phones: name, platform, app version, and when each was added, last seen and removed.
 - **Gate label check.** A server labelled "Production" or "production " (any capitals or extra spaces) keeps the app gate closed.
 - **Two ways to test sign-in.** `docs/TEST_AUTOMATION.md` explains running the app route tests with the gate closed (the default, and CI) or open (local only).
+- **A Family's Rides.** `GET /api/v1/dashboard` answers with the same dashboard the website shows, limited to the community named in `X-BandWagon-Organization`. Tests check that one community's events, rides and ride requests never appear under another's.
 
 ### BandWagon for iPhone: Setup
 

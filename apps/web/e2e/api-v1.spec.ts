@@ -31,6 +31,15 @@ let webTokenA = "";
 let appTokenLimit = "";
 let accountA = "";
 let accountB = "";
+let appTokenBoth = "";
+let rideRequestA = "";
+let rideRequestB = "";
+let eventA = "";
+let eventB = "";
+let rideBothA = "";
+let rideBothB = "";
+let rideRequestBothA = "";
+let rideRequestBothB = "";
 
 function tokenHash(token: string) {
   return crypto.createHmac("sha256", authSecret!).update(`session:${token}`).digest("hex");
@@ -100,6 +109,37 @@ async function seedCode(userAccountId: string | null, options: { consumed?: bool
   return { challengeId, code, wrongCode: code === "100000" ? "100001" : "100000" };
 }
 
+const personIdFor = async (userAccountId: string) => (await pool.query("select person_id from user_accounts where id=$1", [userAccountId])).rows[0].person_id as string;
+
+async function seedEvent(organizationId: string, title: string) {
+  const event = await pool.query("insert into events(organization_id,title,starts_at) values($1,$2,now()+interval '1 day') returning id", [organizationId, title]);
+  return event.rows[0].id as string;
+}
+
+async function seedRideRequest(organizationId: string, eventId: string, userAccountId: string) {
+  const personId = await personIdFor(userAccountId);
+  const rideRequest = await pool.query(
+    "insert into ride_requests(organization_id,event_id,requester_person_id,passenger_person_id,direction,created_via) values($1,$2,$3,$3,'to_event','user') returning id",
+    [organizationId, eventId, personId],
+  );
+  return rideRequest.rows[0].id as string;
+}
+
+/** A confirmed carpool for one ride request, with an accepted offer from a driver in that community. */
+async function seedRide(organizationId: string, eventId: string, rideRequestId: string, driverAccountId: string) {
+  const driverId = await personIdFor(driverAccountId);
+  await pool.query("insert into driver_profiles(person_id,default_capacity,status,willing_by_default) values($1,4,'active',true)", [driverId]);
+  await pool.query("insert into driver_organization_settings(organization_id,driver_person_id,status,default_capacity,willing_by_default) values($1,$2,'active',4,true)", [organizationId, driverId]);
+  const offer = await pool.query("insert into ride_offers(ride_request_id,driver_person_id,seats_offered,status) values($1,$2,3,'accepted') returning id", [rideRequestId, driverId]);
+  const ride = await pool.query(
+    "insert into rides(organization_id,event_id,ride_request_id,accepted_offer_id,driver_person_id) values($1,$2,$3,$4,$5) returning id",
+    [organizationId, eventId, rideRequestId, offer.rows[0].id, driverId],
+  );
+  await pool.query("insert into ride_passengers(ride_id,person_id,ride_request_id) select $1,passenger_person_id,id from ride_requests where id=$2 on conflict do nothing", [ride.rows[0].id, rideRequestId]);
+  await pool.query("update ride_requests set status='matched' where id=$1", [rideRequestId]);
+  return ride.rows[0].id as string;
+}
+
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
 test.beforeAll(async () => {
@@ -113,6 +153,20 @@ test.beforeAll(async () => {
   appTokenB = (await seedAppSession(accountB)).token;
   webTokenA = (await seedWebSession(accountA)).token;
   appTokenLimit = (await seedAppSession(accountLimit)).token;
+
+  // Rides for the dashboard: family A and family B each wait for a ride in their own community,
+  // and one person in both communities rides with family A in one and family B in the other.
+  const accountBoth = await seedAccount(`Adult Both ${runId}`, orgA);
+  await pool.query("insert into memberships(organization_id,person_id,role,status,membership_source) values($1,$2,'member','active','e2e')", [orgB, await personIdFor(accountBoth)]);
+  appTokenBoth = (await seedAppSession(accountBoth)).token;
+  eventA = await seedEvent(orgA, `Practice A ${runId}`);
+  eventB = await seedEvent(orgB, `Practice B ${runId}`);
+  rideRequestA = await seedRideRequest(orgA, eventA, accountA);
+  rideRequestB = await seedRideRequest(orgB, eventB, accountB);
+  rideRequestBothA = await seedRideRequest(orgA, eventA, accountBoth);
+  rideRequestBothB = await seedRideRequest(orgB, eventB, accountBoth);
+  rideBothA = await seedRide(orgA, eventA, rideRequestBothA, accountA);
+  rideBothB = await seedRide(orgB, eventB, rideRequestBothB, accountB);
 });
 
 test.afterAll(async () => {
@@ -581,4 +635,59 @@ test("a data export includes your own phones and nobody else's", async () => {
   expect(Object.keys(appDevices[0]).sort()).toEqual(["app_version", "created_at", "label", "last_seen_at", "platform", "removed_at"]);
   expect(appDevices[0].removed_at).toBeNull();
   expect(appDevices[1].removed_at).not.toBeNull();
+});
+
+const dashboard = (token: string, organizationId?: string) =>
+  api.get("/api/v1/dashboard", { headers: { ...bearer(token), ...(organizationId ? { "x-bandwagon-organization": organizationId } : {}) } });
+
+const ids = (rows: { id: string }[]) => rows.map((row) => row.id);
+
+test("the dashboard shows the family's own community only", async () => {
+  const res = await dashboard(appTokenA, orgA);
+  expect(res.status()).toBe(200);
+  const text = await res.text();
+  expect(text).toContain(rideRequestA);
+  expect(text).not.toContain(rideRequestB);
+  expect(text).not.toContain(orgB);
+  for (const id of [eventB, rideBothB, rideRequestBothB]) expect(text).not.toContain(id);
+});
+
+test("a person in two communities sees only the one named in the header", async () => {
+  const communities = [
+    { organizationId: orgA, eventId: eventA, rideId: rideBothA, own: rideRequestBothA, neighbor: rideRequestA },
+    { organizationId: orgB, eventId: eventB, rideId: rideBothB, own: rideRequestBothB, neighbor: rideRequestB },
+  ];
+  for (const [index, here] of communities.entries()) {
+    const there = communities[1 - index];
+    const res = await dashboard(appTokenBoth, here.organizationId);
+    expect(res.status()).toBe(200);
+    // identity lists every community the person belongs to. Everything else is for this one.
+    const { identity, ...rest } = (await res.json()).dashboard;
+    expect([...identity.organizationIds].sort()).toEqual([orgA, orgB].sort());
+    expect(ids(rest.organizations)).toEqual([here.organizationId]);
+    expect(ids(rest.events)).toEqual([here.eventId]);
+    expect(ids(rest.requests)).toEqual([here.own]);
+    expect(ids(rest.rides)).toEqual([here.rideId]);
+    expect(ids(rest.openRequests)).toEqual([here.neighbor]);
+    const text = JSON.stringify(rest);
+    for (const id of [there.organizationId, there.eventId, there.rideId, there.own, there.neighbor]) expect(text).not.toContain(id);
+  }
+});
+
+test("family B cannot read community A", async () => {
+  const res = await dashboard(appTokenB, orgA);
+  expect(res.status()).toBe(403);
+  expect((await res.json()).error.code).toBe("not_allowed");
+});
+
+test("the dashboard is never cached", async () => {
+  const res = await dashboard(appTokenA, orgA);
+  expect(res.status()).toBe(200);
+  expect(res.headers()["cache-control"]).toBe("no-store, private");
+});
+
+test("a person in two communities has to say which one they mean", async () => {
+  const res = await dashboard(appTokenBoth);
+  expect(res.status()).toBe(400);
+  expect((await res.json()).error.code).toBe("bad_request");
 });
