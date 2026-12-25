@@ -31,3 +31,16 @@ test("the database keeps app sessions tied to a device and web sessions free of 
   assert.match(migration, /CHECK \(client_kind IN \('web','ios','android'\)\)/);
   assert.match(migration, /CHECK \(\(client_kind = 'web'\) = \(device_id IS NULL\)\)/);
 });
+
+test("device labels can't be disguised with invisible or direction-changing characters", () => {
+  assert.equal(cleanDeviceLabel("\u200b"), "iPhone");
+  assert.equal(cleanDeviceLabel(" \u200b \u2060\ufeff "), "iPhone");
+  assert.equal(cleanDeviceLabel("Pat's \u202eenohPi"), "Pat's enohPi");
+  assert.equal(cleanDeviceLabel("Pa\u200bt\u2066's\u2069 iPhone"), "Pat's iPhone");
+});
+
+test("device labels are cut by code point, so an emoji is never cut in half", () => {
+  const cut = cleanDeviceLabel(`${"x".repeat(59)}\u{1F600}\u{1F600}`);
+  assert.equal(cut, `${"x".repeat(59)}\u{1F600}`);
+  assert.equal(Array.from(cut).length, 60);
+});

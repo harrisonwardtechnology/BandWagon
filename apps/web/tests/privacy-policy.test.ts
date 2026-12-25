@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import fs from "node:fs";
 import {
   ACCOUNT_DELETION_CONFIRMATION,
   accountDeletionGraceDays,
@@ -21,4 +22,14 @@ test("account deletion grace period is finite and bounded", () => {
   assert.equal(accountDeletionGraceDays("not-a-number"), 7);
   assert.equal(accountDeletionGraceDays(0), 1);
   assert.equal(accountDeletionGraceDays(90), 30);
+});
+
+test("the data export includes the account's own app devices", () => {
+  const privacy = fs.readFileSync(new URL("../src/lib/privacy.ts", import.meta.url), "utf8");
+  const exportBuilder = privacy.slice(privacy.indexOf("export async function buildMyDataExport"), privacy.indexOf("export async function requestAccountDeletion"));
+  const query = exportBuilder.match(/const appDevices = await db\.query\(\s*`([^`]+)`,\s*\[identity\.userAccountId\]/)?.[1] ?? "";
+  assert.match(query, /from app_devices d/);
+  assert.match(query, /where d\.user_account_id=\$1/);
+  for (const field of ["d.label", "d.platform", "d.app_version", "d.created_at", "as last_seen_at", "d.revoked_at as removed_at"]) assert.ok(query.includes(field), field);
+  assert.match(exportBuilder, /appDevices: appDevices\.rows/);
 });

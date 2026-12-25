@@ -16,6 +16,9 @@
 - **Too many codes.** Asking for more than 5 codes in 15 minutes for one email or phone answers 429 with `retry-after` in the app. The website's answer is unchanged.
 - **Sign-out stays in its lane.** `DELETE /api/v1/session` signs out one phone, takes it off the device list and writes an `app_signed_out` audit row. Website sign-out now only ends website sessions, and app sign-out only ends app sessions.
 - **Smaller requests only.** `/api/v1` refuses a body over 16 KB before reading it as JSON.
+- **Your Phones.** `GET /api/v1/devices` lists the phones signed in to your account, newest first, and marks the one you're using. `DELETE /api/v1/devices/{id}` removes one, ends its sessions and writes an `app_device_removed` audit row, all in one step. Someone else's phone and one that doesn't exist get the same answer.
+- **Honest Phone Names.** Invisible and right-to-left override characters are removed from phone names, and long names are cut without splitting an emoji.
+- **Phones In Your Data Export.** Download My Data now lists your app phones: name, platform, app version, and when each was added, last seen and removed.
 - **Gate label check.** A server labelled "Production" or "production " (any capitals or extra spaces) keeps the app gate closed.
 - **Two ways to test sign-in.** `docs/TEST_AUTOMATION.md` explains running the app route tests with the gate closed (the default, and CI) or open (local only).
 

@@ -15,7 +15,10 @@ const APP_VERSION_PATTERN = /^\d+(\.\d+){0,3}( \(\d+\))?$/;
 /** A device name safe to store and show back to the person. */
 export function cleanDeviceLabel(value: unknown): string {
   if (typeof value !== "string") return DEVICE_LABEL_FALLBACK;
-  return value.replace(/\p{Cc}/gu, "").trim().slice(0, DEVICE_LABEL_MAX).trimEnd() || DEVICE_LABEL_FALLBACK;
+  // Invisible and direction-changing characters could disguise one phone as
+  // another. The cut counts code points, so an emoji stays whole.
+  const visible = value.replace(/[\p{Cc}\p{Cf}]/gu, "").trim();
+  return Array.from(visible).slice(0, DEVICE_LABEL_MAX).join("").trimEnd() || DEVICE_LABEL_FALLBACK;
 }
 
 /** "1.0.0" or "1.0.0 (14)". Anything else is dropped. */

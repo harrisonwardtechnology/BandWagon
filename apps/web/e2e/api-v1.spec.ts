@@ -30,6 +30,7 @@ let appTokenB = "";
 let webTokenA = "";
 let appTokenLimit = "";
 let accountA = "";
+let accountB = "";
 
 function tokenHash(token: string) {
   return crypto.createHmac("sha256", authSecret!).update(`session:${token}`).digest("hex");
@@ -106,7 +107,7 @@ test.beforeAll(async () => {
   orgA = await seedOrganization(slugA);
   orgB = await seedOrganization(slugB);
   accountA = await seedAccount(`Adult A ${runId}`, orgA);
-  const accountB = await seedAccount(`Adult B ${runId}`, orgB);
+  accountB = await seedAccount(`Adult B ${runId}`, orgB);
   const accountLimit = await seedAccount(`Adult Limit ${runId}`, orgA);
   appTokenA = (await seedAppSession(accountA)).token;
   appTokenB = (await seedAppSession(accountB)).token;
@@ -452,4 +453,132 @@ test("a body over 16 KB is refused before it's read as JSON", async () => {
   expect(res.status()).toBe(400);
   expect(await res.json()).toEqual({ error: { code: "bad_request", message: "That's too much to send at once." } });
   expect(res.headers()["cache-control"]).toBe("no-store, private");
+});
+
+type ListedDevice = { id: string; label: string; platform: string; appVersion: string | null; createdAt: string; lastSeenAt: string; current: boolean };
+
+async function listedDevices(token: string): Promise<ListedDevice[]> {
+  const res = await api.get("/api/v1/devices", { headers: bearer(token) });
+  expect(res.status()).toBe(200);
+  return (await res.json()).devices;
+}
+
+const removalAudits = (deviceId: string) => pool.query("select actor_person_id,target_type,metadata from audit_events where action='app_device_removed' and target_id=$1", [deviceId]);
+const revokedAt = async (deviceId: string) => (await pool.query("select revoked_at from app_devices where id=$1", [deviceId])).rows[0].revoked_at as Date | null;
+
+test("a person sees their own devices and can remove one", async () => {
+  const extra = await seedAppSession(accountA, "Old iPhone");
+  const list = await (await api.get("/api/v1/devices", { headers: { authorization: `Bearer ${appTokenA}` } })).json();
+  expect(list.devices.filter((d: { current: boolean }) => d.current)).toHaveLength(1);
+  const old = list.devices.find((d: { label: string }) => d.label === "Old iPhone");
+  expect((await api.delete(`/api/v1/devices/${old.id}`, { headers: { authorization: `Bearer ${appTokenA}` } })).status()).toBe(200);
+  expect((await api.get("/api/v1/session", { headers: { authorization: `Bearer ${extra.token}` } })).status()).toBe(401);
+});
+
+test("someone else's device is not found, and is not removed", async () => {
+  const theirs = await seedAppSession(accountB, "B Phone");
+  const res = await api.delete(`/api/v1/devices/${theirs.deviceId}`, { headers: { authorization: `Bearer ${appTokenA}` } });
+  expect(res.status()).toBe(404);
+  expect((await api.get("/api/v1/session", { headers: { authorization: `Bearer ${theirs.token}` } })).status()).toBe(200);
+});
+
+test("the device list holds only your own phones, newest first, with when each was last seen", async () => {
+  const account = await seedAccount(`Adult Devices ${runId}`, orgA);
+  const first = await seedAppSession(account, "First iPhone");
+  const second = await seedAppSession(account, "Second iPhone");
+  const gone = await seedAppSession(account, "Removed iPhone");
+  const unused = await pool.query("insert into app_devices(user_account_id,platform,label,app_version,created_at,last_seen_at) values($1,'android','Spare Phone','1.2.0 (3)',now()-interval '2 days',now()-interval '1 day') returning id,last_seen_at", [account]);
+  await pool.query("update app_devices set revoked_at=now() where id=$1", [gone.deviceId]);
+  await pool.query("update app_devices set created_at=now()-interval '1 hour',last_seen_at=now()-interval '1 hour' where id=$1", [first.deviceId]);
+  // Two sessions on one phone: the newest one says when it was last seen.
+  await pool.query("insert into auth_sessions(user_account_id,token_hash,expires_at,client_kind,device_id,last_seen_at) values($1,$2,now()+interval '1 day','ios',$3,now()-interval '3 hours')", [account, crypto.randomUUID(), first.deviceId]);
+  await pool.query("update auth_sessions set last_seen_at=now()-interval '2 minutes' where token_hash=$1", [tokenHash(first.token)]);
+  const seen = (await pool.query("select last_seen_at from auth_sessions where token_hash=$1", [tokenHash(first.token)])).rows[0].last_seen_at as Date;
+
+  const devices = await listedDevices(second.token);
+  expect(devices.map((d) => d.label)).toEqual(["Second iPhone", "First iPhone", "Spare Phone"]);
+  expect(devices.map((d) => d.current)).toEqual([true, false, false]);
+  expect(Object.keys(devices[0]).sort()).toEqual(["appVersion", "createdAt", "current", "id", "label", "lastSeenAt", "platform"]);
+  expect(devices[1].lastSeenAt).toBe(seen.toISOString());
+  expect(devices[2]).toMatchObject({ id: unused.rows[0].id, platform: "android", appVersion: "1.2.0 (3)", lastSeenAt: (unused.rows[0].last_seen_at as Date).toISOString() });
+});
+
+test("someone else's device, a made-up one and a malformed id get the identical answer", async () => {
+  const theirs = await seedAppSession(accountB, "B Tablet");
+  const remove = (id: string) => api.delete(`/api/v1/devices/${id}`, { headers: bearer(appTokenA) });
+  const made = await remove("00000000-0000-4000-8000-000000000000");
+  expect(made.status()).toBe(404);
+  const expected = await made.body();
+  expect(JSON.parse(expected.toString()).error.code).toBe("not_found");
+  for (const id of [theirs.deviceId, "not-a-uuid", "1%27%20or%20%271%27%3D%271", `${theirs.deviceId}x`]) {
+    const res = await remove(id);
+    expect(res.status(), id).toBe(404);
+    expect((await res.body()).equals(expected), id).toBe(true);
+    expect(res.headers()["cache-control"], id).toBe("no-store, private");
+  }
+  expect(await revokedAt(theirs.deviceId)).toBeNull();
+  expect((await removalAudits(theirs.deviceId)).rowCount).toBe(0);
+});
+
+test("removing a phone ends every session on it and writes one audit row without its name", async () => {
+  const phone = await seedAppSession(accountA, "Lost iPhone");
+  await pool.query("insert into auth_sessions(user_account_id,token_hash,expires_at,client_kind,device_id) values($1,$2,now()+interval '1 day','ios',$3)", [accountA, crypto.randomUUID(), phone.deviceId]);
+  const res = await api.delete(`/api/v1/devices/${phone.deviceId}`, { headers: bearer(appTokenA) });
+  expect(res.status()).toBe(200);
+  expect(await res.json()).toEqual({ ok: true });
+  expect(await revokedAt(phone.deviceId)).not.toBeNull();
+  expect((await pool.query("select 1 from auth_sessions where device_id=$1 and revoked_at is null", [phone.deviceId])).rowCount).toBe(0);
+  expect((await listedDevices(appTokenA)).map((d) => d.id)).not.toContain(phone.deviceId);
+  const person = (await pool.query("select person_id from user_accounts where id=$1", [accountA])).rows[0].person_id;
+  expect((await removalAudits(phone.deviceId)).rows).toEqual([{ actor_person_id: person, target_type: "app_device", metadata: {} }]);
+
+  // Already removed is the same as not there.
+  expect((await api.delete(`/api/v1/devices/${phone.deviceId}`, { headers: bearer(appTokenA) })).status()).toBe(404);
+  expect((await removalAudits(phone.deviceId)).rowCount).toBe(1);
+});
+
+test("removing the phone you're using signs it out", async () => {
+  const phone = await seedAppSession(accountA, "This iPhone");
+  expect((await api.delete(`/api/v1/devices/${phone.deviceId.toUpperCase()}`, { headers: bearer(phone.token) })).status()).toBe(200);
+  expect((await api.get("/api/v1/devices", { headers: bearer(phone.token) })).status()).toBe(401);
+});
+
+test("a phone stays signed in when its removal can't be audited", async () => {
+  const phone = await seedAppSession(accountA, "Audit iPhone");
+  const name = `e2e_block_audit_${crypto.randomBytes(6).toString("hex")}`;
+  await pool.query(`create function ${name}() returns trigger language plpgsql as $$ begin raise exception 'audit blocked for a test'; end $$`);
+  try {
+    await pool.query(`create trigger ${name} before insert on audit_events for each row when (new.target_id = '${phone.deviceId}') execute function ${name}()`);
+    const res = await api.delete(`/api/v1/devices/${phone.deviceId}`, { headers: bearer(appTokenA) });
+    expect(res.status()).toBe(500);
+    expect(await revokedAt(phone.deviceId)).toBeNull();
+    expect((await api.get("/api/v1/session", { headers: bearer(phone.token) })).status()).toBe(200);
+  } finally {
+    await pool.query(`drop trigger if exists ${name} on audit_events`);
+    await pool.query(`drop function if exists ${name}()`);
+  }
+});
+
+test("the device routes need an app sign-in", async () => {
+  const { deviceId } = await seedAppSession(accountA, "Kept iPhone");
+  for (const headers of [{}, bearer(webTokenA), { cookie: `bw_session=${webTokenA}` }] as Record<string, string>[]) {
+    expect((await api.get("/api/v1/devices", { headers })).status()).toBe(401);
+    expect((await api.delete(`/api/v1/devices/${deviceId}`, { headers })).status()).toBe(401);
+  }
+  expect(await revokedAt(deviceId)).toBeNull();
+});
+
+test("a data export includes your own phones and nobody else's", async () => {
+  const account = await seedAccount(`Adult Export ${runId}`, orgA);
+  await seedAppSession(account, "Export iPhone");
+  const removed = await seedAppSession(account, "Export Old iPhone");
+  await pool.query("update app_devices set revoked_at=now() where id=$1", [removed.deviceId]);
+  await seedAppSession(accountB, "Not In The Export");
+  const res = await api.post("/api/privacy/export", { headers: { cookie: `bw_session=${(await seedWebSession(account)).token}` } });
+  expect(res.status()).toBe(200);
+  const { appDevices } = await res.json();
+  expect(appDevices.map((d: { label: string }) => d.label)).toEqual(["Export iPhone", "Export Old iPhone"]);
+  expect(Object.keys(appDevices[0]).sort()).toEqual(["app_version", "created_at", "label", "last_seen_at", "platform", "removed_at"]);
+  expect(appDevices[0].removed_at).toBeNull();
+  expect(appDevices[1].removed_at).not.toBeNull();
 });
