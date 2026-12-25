@@ -26,15 +26,29 @@ A code lasts 10 minutes and only works where it was asked for: a code from the w
 
 A sign-in ends when it expires, after a long stretch of not being used, when the phone is removed, or when the account can no longer sign in (like a student whose guardian ends consent).
 
+### Signing In With a Passkey
+
+1. Ask `POST /api/v1/auth/passkey/options` for a `flowId` and `options`. It needs no body.
+2. Hand `options` to the phone's passkey sheet as they are.
+3. Send the `flowId`, the phone's answer as `response` and the phone's name to `POST /api/v1/auth/passkey/verify`. The answer has the same shape as for a code.
+
+A flow ID lasts 5 minutes and works once, even when the passkey is refused. A flow started on the website can't be finished in the app, or the other way around. Every passkey that doesn't work gets one answer, `not_signed_in` with "That passkey didn't work." There's no cookie and no `Origin` header to send.
+
+A passkey made on `bandwagon.club` or any `{community}.bandwagon.club` address works in the app. One made on a community's own domain doesn't. See [Passkeys in the iPhone App](PASSKEYS.md#passkeys-in-the-iphone-app).
+
+### Adding a Passkey
+
+While signed in, ask `POST /api/v1/passkeys/options` for a `flowId` and `options`, then send the `flowId` and the phone's answer to `POST /api/v1/passkeys/verify`. The person has to have signed in within the last 10 minutes. After that the answer is `not_allowed` with "For your security, sign in again before adding a passkey." The flow ID only works for the sign-in that asked for it.
+
 ### App Sessions and Website Sessions
 
 The two are kept apart. An app token is refused as a website cookie, and a website session is refused as an app token. `/api/v1` never reads a cookie. Signing out on the website leaves phones signed in, and signing out on a phone leaves the website signed in.
 
 ### The App Integrity Gate
 
-Both code routes and both App Attest routes check this gate before they look at what you sent. Two exceptions come first: a body over 16 KB and broken JSON answer `bad_request` even when the gate is closed. `APP_ATTEST_MODE` picks one of three modes:
+Both code routes, both passkey sign-in routes and both App Attest routes check this gate before they look at what you sent. Two exceptions come first: a body over 16 KB and broken JSON answer `bad_request` even when the gate is closed. `APP_ATTEST_MODE` picks one of three modes:
 
-- **Closed (the default).** Blank or anything unrecognized. All four routes answer `unavailable` with "BandWagon for iPhone isn't available yet."
+- **Closed (the default).** Blank or anything unrecognized. All six routes answer `unavailable` with "BandWagon for iPhone isn't available yet."
 - **Enforce.** `APP_ATTEST_MODE=enforce` lets through only requests [signed by a registered copy of the app](#signing-a-sign-in-request). It needs a well formed `APPLE_TEAM_ID` and `IOS_BUNDLE_ID`, and Apple's root certificate has to match its known fingerprint. Without all of that the gate stays closed and the readiness check fails. The value has to be exactly `enforce`: `Enforce` or `enforce ` keeps the gate closed, and the readiness check fails to point it out.
 - **Off.** `APP_ATTEST_MODE=off` opens the gate for local development, tests and staging. It has no effect in production.
 
@@ -54,7 +68,7 @@ Production accepts only keys from Apple's production environment. Staging and lo
 
 ### Signing a Sign-In Request
 
-With the gate set to `enforce`, both code routes need three more headers. Ask for a new challenge for every request.
+With the gate set to `enforce`, both code routes and both passkey sign-in routes need three more headers. Ask for a new challenge for every request.
 
 | Header | What It Holds |
 | --- | --- |
@@ -72,6 +86,7 @@ POST
 ```
 
 - The path has no host and no query. Queries aren't signed, and these routes don't read them.
+- A request with no body is signed with the SHA-256 of nothing.
 - Sign the body exactly as it's sent, in plain UTF-8 with no byte order mark. The server hashes the text it read, so a body it can't read back byte for byte fails.
 - Each request works once. Its challenge is used up, and Apple's counter has to be higher than the last one the server saw. Send one signed request at a time, because two that arrive out of order cost the earlier one.
 
@@ -103,8 +118,8 @@ The app should decide what to do from `code`. `message` is written for people.
 | Code | Status | What It Means |
 | --- | --- | --- |
 | `bad_request` | 400 | Something sent was missing or wrong |
-| `not_signed_in` | 401 | No working sign-in, so sign in again |
-| `not_allowed` | 403 | No access to that community, or this copy of the app can't be checked |
+| `not_signed_in` | 401 | No working sign-in, so sign in again. Also a passkey that didn't work |
+| `not_allowed` | 403 | No access to that community, this copy of the app can't be checked, or adding a passkey needs a newer sign-in |
 | `not_found` | 404 | There's no such thing on this account |
 | `too_many_requests` | 429 | Slow down. `retry-after` says how many seconds to wait |
 | `unavailable` | 503 | This isn't open right now |
@@ -120,9 +135,11 @@ None of the API's own answers may be cached. Each one carries `cache-control: no
 - **Codes for one address:** 5 in 15 minutes for one email address or mobile number. The app and the website count their own, so neither uses up the other's.
 - **Wrong codes for one address:** 10 in 24 hours through the app, across all of its codes and every phone. After that even a right code gets the usual "That code didn't work" answer until the oldest wrong ones are a day past expiring. The website isn't affected, so the person can still sign in there.
 - **One copy of the app:** 10 codes an hour, 30 codes a day and 10 wrong codes a day. These follow the app's registered key, so they apply when the gate is set to `enforce`.
+- **Passkey sign-ins:** one copy of the app can start 20 an hour, counted by its registered key when the gate is set to `enforce`.
+- **Adding a passkey:** 10 tries an hour for each account, shared with the website.
 - **Everyone together:** `APP_SIGNIN_DAILY_CAP` codes a day through the app, 2000 when it's blank.
 
-Asking for too many codes is `too_many_requests` with `retry-after`. The hourly and daily counts are for clock hours and UTC days, and they live in Redis. If Redis is down, nobody gets past a count it can't check, and the answer is `unavailable`. With `enforce`, the App Attest check needs Redis first and answers `server_problem`. With `enforce` and no `REDIS_URL`, both code routes answer `unavailable`. With the gate off and no `REDIS_URL`, the counts kept in Redis are skipped.
+Asking for too many codes is `too_many_requests` with `retry-after`. The hourly and daily counts are for clock hours and UTC days, and they live in Redis. If Redis is down, nobody gets past a count it can't check, and the answer is `unavailable`. With `enforce`, the App Attest check needs Redis first and answers `server_problem`. With `enforce` and no `REDIS_URL`, both code routes and both passkey sign-in routes answer `unavailable`. With the gate off and no `REDIS_URL`, the counts kept in Redis are skipped.
 
 ## Routes
 
@@ -132,6 +149,10 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 | POST | `/api/v1/attest/register` | No | No | Registers this copy of the app's key |
 | POST | `/api/v1/auth/code/request` | No | No | Sends a sign-in code |
 | POST | `/api/v1/auth/code/verify` | No | No | Trades a code for an app session |
+| POST | `/api/v1/auth/passkey/options` | No | No | Starts a passkey sign-in |
+| POST | `/api/v1/auth/passkey/verify` | No | No | Trades a passkey's answer for an app session |
+| POST | `/api/v1/passkeys/options` | Yes | No | Starts adding a passkey |
+| POST | `/api/v1/passkeys/verify` | Yes | No | Finishes adding a passkey |
 | GET | `/api/v1/session` | Yes | No | Who's signed in, their household and communities |
 | DELETE | `/api/v1/session` | Yes | No | Signs this phone out |
 | GET | `/api/v1/devices` | Yes | No | Lists the phones signed in to the account |
@@ -168,7 +189,8 @@ App sign-in is closed in production today, so none of this is live. All of these
 - [ ] Sign-out and its audit row happen in one transaction, with the same lock order as device removal.
 - [x] The session and device are cleaned up if something fails after sign-in is committed.
 - [x] We've decided whether the app may finish a sign-up started on the website: it can't, but a managed student's first sign-in works.
-- [ ] Typed errors keep their status (for passkeys).
+- [x] Typed errors keep their status (for passkeys).
+- [ ] Passkey sign-in and adding a passkey are proven on a real iPhone. The tests use made-up passkeys.
 - [ ] A catch-all makes unknown v1 paths and wrong methods answer in the v1 shape.
 - [ ] The Redis limit check has a short timeout and a circuit breaker, and sends one error report for each outage instead of one for each request.
 - [ ] Phones with no live session are hidden or marked in the device list.

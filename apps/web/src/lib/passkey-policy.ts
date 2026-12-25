@@ -1,5 +1,6 @@
-// Passkey (WebAuthn) policy. Pure functions only (no imports) so tests can
-// load this file directly. Server wiring lives in passkeys.ts.
+// Passkey (WebAuthn) policy. Pure functions only (nothing but types imported)
+// so tests can load this file directly. Server wiring lives in passkeys.ts.
+import type { V1Code } from "./api-v1/policy.ts";
 
 export const PASSKEY_CHALLENGE_TTL_SECONDS = 300;
 export const PASSKEY_RECENT_SIGN_IN_MS = 10 * 60 * 1000;
@@ -7,6 +8,30 @@ export const PASSKEY_NICKNAME_MAX = 60;
 export const PASSKEY_MAX_PER_PERSON = 20;
 export const PASSKEY_FLOW_COOKIE = "bw_passkey_flow";
 export const PASSKEY_EXPLAINER = "Sign in with your face, fingerprint, or screen lock.";
+
+const V1_CODES: Record<number, V1Code> = {
+  400: "bad_request",
+  403: "not_allowed",
+  404: "not_found",
+  429: "too_many_requests",
+  503: "unavailable",
+};
+
+/** The website answers with code and status. The app's routes answer with v1Code. */
+export class PasskeyError extends Error {
+  code: string;
+  status: number;
+  v1Code: V1Code;
+  retryAfterSeconds?: number;
+  constructor(message: string, code = "passkey_error", status = 400, retryAfterSeconds?: number) {
+    super(message);
+    this.code = code;
+    this.status = status;
+    // To the app, passkeys being turned off isn't something missing (404).
+    this.v1Code = code === "disabled" ? "unavailable" : V1_CODES[status] ?? "bad_request";
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
 
 /** PASSKEYS_ENABLED defaults to on. "false", "0", "off", or "no" turns it off. */
 export function passkeysEnabled(value: string | undefined) {
@@ -100,6 +125,18 @@ export function resolvePasskeyRelyingParty(
 }
 
 /**
+ * The relying party for the iPhone app: the product site's, from APP_URL, or
+ * from the primary platform host when the website wouldn't accept APP_URL's.
+ * An iPhone signs https://<rpId> as the origin and sends no Origin header, so
+ * nothing here comes from the request.
+ */
+export function resolvePlatformRelyingParty(appUrl: string | undefined, config: PasskeyHostConfig): PasskeyRelyingParty | null {
+  const appHost = appUrl && URL.canParse(appUrl) ? new URL(appUrl).host : null;
+  const rp = resolvePasskeyRelyingParty(appHost, config, false) ?? resolvePasskeyRelyingParty(config.platformHosts[0], config, false);
+  return rp && { ...rp, origin: `https://${rp.rpId}`, hostname: rp.rpId };
+}
+
+/**
  * The browser's Origin header must match the relying party we computed from
  * the (validated) host. Missing or different origins are rejected.
  */
@@ -179,6 +216,17 @@ export function registrationFlowKey(sessionId: string) {
 
 export function authenticationFlowKey(flowId: string) {
   return `passkey:auth:${flowId}`;
+}
+
+// The app's flows have keys of their own. Its relying party equals the product
+// site's, so this is what keeps a flow from starting in one and ending in the other.
+
+export function appRegistrationFlowKey(sessionId: string, flowId: string) {
+  return `passkey:app-reg:${sessionId}:${flowId}`;
+}
+
+export function appAuthenticationFlowKey(flowId: string) {
+  return `passkey:app-auth:${flowId}`;
 }
 
 export function isValidFlowId(value: unknown): value is string {

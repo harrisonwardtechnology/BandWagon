@@ -4,7 +4,8 @@ import type { ZodTypeAny } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import {
   attestChallengeResponse, attestRegisterRequest, codeRequest, codeRequestResponse, codeVerifyRequest, codeVerifyResponse,
-  dashboardResponse, devicesResponse, okResponse, openApiResponse, pingResponse, problem, sessionResponse,
+  dashboardResponse, devicesResponse, okResponse, openApiResponse, passkeyOptionsResponse, passkeyRegisterRequest,
+  passkeyRegisterResponse, passkeyVerifyRequest, pingResponse, problem, sessionResponse,
 } from "./schemas.ts";
 
 type V1Route = {
@@ -24,6 +25,10 @@ export const v1Routes: V1Route[] = [
   { method: "POST", path: "/api/v1/attest/register", summary: "Register this copy of the app's key", auth: "none", organization: false, request: attestRegisterRequest, response: okResponse },
   { method: "POST", path: "/api/v1/auth/code/request", summary: "Send a sign-in code", auth: "none", organization: false, signed: true, request: codeRequest, response: codeRequestResponse },
   { method: "POST", path: "/api/v1/auth/code/verify", summary: "Trade a sign-in code for an app session", auth: "none", organization: false, signed: true, request: codeVerifyRequest, response: codeVerifyResponse },
+  { method: "POST", path: "/api/v1/auth/passkey/options", summary: "Start signing in with a passkey", auth: "none", organization: false, signed: true, response: passkeyOptionsResponse },
+  { method: "POST", path: "/api/v1/auth/passkey/verify", summary: "Trade a passkey's answer for an app session", auth: "none", organization: false, signed: true, request: passkeyVerifyRequest, response: codeVerifyResponse },
+  { method: "POST", path: "/api/v1/passkeys/options", summary: "Start adding a passkey to the account", auth: "session", organization: false, response: passkeyOptionsResponse },
+  { method: "POST", path: "/api/v1/passkeys/verify", summary: "Finish adding a passkey", auth: "session", organization: false, request: passkeyRegisterRequest, response: passkeyRegisterResponse },
   { method: "GET", path: "/api/v1/session", summary: "Who is signed in and their communities", auth: "session", organization: false, response: sessionResponse },
   { method: "DELETE", path: "/api/v1/session", summary: "Sign this phone out", auth: "session", organization: false, response: okResponse },
   { method: "GET", path: "/api/v1/devices", summary: "List the phones signed in to the account", auth: "session", organization: false, response: devicesResponse },

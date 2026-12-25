@@ -3,7 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
 import { buildOpenApiDocument, v1Routes } from "../src/lib/api-v1/openapi.ts";
-import { codeRequest, codeVerifyRequest } from "../src/lib/api-v1/schemas.ts";
+import { codeRequest, codeVerifyRequest, passkeyRegisterRequest, passkeyVerifyRequest } from "../src/lib/api-v1/schemas.ts";
 
 const api = new URL("../src/app/api/v1/", import.meta.url);
 
@@ -84,7 +84,7 @@ test("the sign-in routes describe the three App Attest headers, and no other rou
   const doc = buildOpenApiDocument() as any;
   for (const route of v1Routes) {
     const headers = doc.paths[route.path][route.method.toLowerCase()].parameters.map((p: any) => p.name).filter((name: string) => name.includes("Attest"));
-    const expected = route.path.startsWith("/api/v1/auth/code/") ? ["X-BandWagon-Attest-Key", "X-BandWagon-Attest-Challenge", "X-BandWagon-Attest-Assertion"] : [];
+    const expected = route.path.startsWith("/api/v1/auth/") ? ["X-BandWagon-Attest-Key", "X-BandWagon-Attest-Challenge", "X-BandWagon-Attest-Assertion"] : [];
     assert.deepEqual(headers, expected, route.path);
   }
 });
@@ -118,4 +118,15 @@ test("a sign-in identifier is at most 254 characters with no control characters"
   assert.equal(accepts("person@example.org\n"), false);
   assert.equal(accepts(""), false);
   assert.equal(codeRequest.safeParse({ identifier: "person@example.org", admin: true }).success, false);
+});
+
+test("passkey requests take a flow ID and a response, and refuse unknown fields", () => {
+  const sent = { flowId: "a".repeat(43), response: { id: "x", clientExtensionResults: {} } };
+  assert.equal(passkeyVerifyRequest.safeParse({ ...sent, device: { label: "iPhone", appVersion: "1.0.0" } }).success, true);
+  assert.equal(passkeyRegisterRequest.safeParse(sent).success, true);
+  for (const schema of [passkeyVerifyRequest, passkeyRegisterRequest]) {
+    assert.equal(schema.safeParse({ ...sent, admin: true }).success, false);
+    assert.equal(schema.safeParse({ ...sent, flowId: "a".repeat(65) }).success, false);
+    assert.equal(schema.safeParse({ ...sent, response: "x" }).success, false);
+  }
 });

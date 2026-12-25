@@ -1,5 +1,5 @@
 /**
- * The limits on signing in with a code through the app. They count by copy of
+ * The limits on signing in through the app. They count by copy of
  * the app, by address and for the whole service, never by network address.
  * Wrong codes for an address are counted in the database. The rest is in Redis.
  * Keep imports relative so unit tests can load this file.
@@ -16,6 +16,7 @@ const DAY = 24 * HOUR;
 const KEY_CODES_PER_HOUR = 10;
 const KEY_CODES_PER_DAY = 30;
 const KEY_WRONG_CODES_PER_DAY = 10;
+const KEY_PASSKEYS_PER_HOUR = 20;
 const ADDRESS_WRONG_CODES_PER_DAY = 10;
 const REFUSAL_MS = 600;
 
@@ -113,4 +114,11 @@ export async function checkSignInLimit(
 /** Counts a wrong code against the copy of the app that sent it. */
 export async function recordWrongCode(attestKeyId: string, counters: SignInCounters = redisCounters): Promise<void> {
   if (counters.configured()) await counted(counters.take(keyWrongCodes(attestKeyId), KEY_WRONG_CODES_PER_DAY, DAY));
+}
+
+/** Counts one started passkey sign-in against the copy of the app that asked. Without a checked key there's nothing to count by. */
+export async function checkPasskeyLimit(attestKeyId: string | null, counters: SignInCounters = redisCounters): Promise<LimitAnswer> {
+  requireSignInCounters(counters);
+  if (!attestKeyId || !counters.configured()) return { allowed: true, retryAfterSeconds: 0 };
+  return counted(counters.take(`app-passkeys:hour:${attestKeyId}`, KEY_PASSKEYS_PER_HOUR, HOUR));
 }

@@ -13,15 +13,25 @@ export const codeRequest = z.object({
     .describe("The email address or mobile number to send a sign-in code to."),
 }).strict();
 
+// The server tidies both values, so neither is turned down for how it looks.
+const device = z.object({
+  label: z.string().nullish().describe("The phone's name. Cut to 60 characters."),
+  appVersion: z.string().nullish().describe("Digits and dots, with an optional build number. Anything else isn't kept."),
+}).strict().optional();
+
 export const codeVerifyRequest = z.object({
   challengeId: z.string().max(64).describe("The challengeId from POST /api/v1/auth/code/request."),
   code: z.string().max(16).describe("The six digit code."),
-  // The server tidies both values, so neither is turned down for how it looks.
-  device: z.object({
-    label: z.string().nullish().describe("The phone's name. Cut to 60 characters."),
-    appVersion: z.string().nullish().describe("Digits and dots, with an optional build number. Anything else isn't kept."),
-  }).strict().optional(),
+  device,
 }).strict();
+
+// The passkey library checks what's inside a response, so its fields aren't pinned here.
+const passkeyFlowId = z.string().max(64).describe("The flowId that came with the options. It works once.");
+const passkeyAnswer = z.record(z.unknown()).describe("What the phone's passkey sheet gave back: the credential as WebAuthn JSON.");
+
+export const passkeyVerifyRequest = z.object({ flowId: passkeyFlowId, response: passkeyAnswer, device }).strict();
+
+export const passkeyRegisterRequest = z.object({ flowId: passkeyFlowId, response: passkeyAnswer }).strict();
 
 const base64 = z.string().min(1).regex(/^[A-Za-z0-9+/]+={0,2}$/);
 
@@ -42,6 +52,15 @@ export const attestChallengeResponse = z.object({
 }).strict();
 
 export const codeRequestResponse = z.object({ challengeId: id }).strict();
+
+export const passkeyOptionsResponse = z.object({
+  flowId: z.string().describe("Send it back with the phone's answer. Lasts 5 minutes and works once."),
+  options: z.object({ challenge: z.string() }).passthrough().describe("Hand this to the phone's passkey sheet as it is: WebAuthn options as JSON."),
+}).strict();
+
+export const passkeyRegisterResponse = z.object({
+  passkey: z.object({ id, nickname: z.string(), rpId: z.string().describe("The site the passkey belongs to.") }).strict(),
+}).strict();
 
 const community = z.object({
   id,

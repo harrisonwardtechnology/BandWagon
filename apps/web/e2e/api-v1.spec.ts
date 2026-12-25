@@ -7,13 +7,18 @@ import pg from "pg";
 import { POST as websiteOtp } from "../src/app/api/auth/otp/route";
 import { POST as appCodeRequest } from "../src/app/api/v1/auth/code/request/route";
 import { POST as appCodeVerify } from "../src/app/api/v1/auth/code/verify/route";
+import { POST as appPasskeyOptions } from "../src/app/api/v1/auth/passkey/options/route";
+import { POST as appPasskeyVerify } from "../src/app/api/v1/auth/passkey/verify/route";
 import * as schemas from "../src/lib/api-v1/schemas";
 import { issueChallenge, markChallengeUsed, registerKey, verifyRequestAssertion } from "../src/lib/app-attest/store";
+import { identityForSessionToken } from "../src/lib/auth";
 import { requestOtp, verifyOtp } from "../src/lib/auth-service";
 import { encryptSensitive } from "../src/lib/data-security";
 import { getDb } from "../src/lib/db";
 import { env } from "../src/lib/env";
+import { finishPasskeyRegistration, finishPasskeySignIn, startPasskeyRegistration, startPasskeySignIn } from "../src/lib/passkeys";
 import { getRedis } from "../src/lib/redis";
+import { softAppKey, softPasskey } from "./soft-passkey";
 
 // Request API only: these tests never open a browser page.
 const { Pool } = pg;
@@ -1083,8 +1088,8 @@ async function withEnv<T>(values: Record<string, string | undefined>, run: () =>
 type V1Handler = (request: Request, route: { params: Promise<Record<string, string>> }) => Promise<Response>;
 
 /** Sends a body to a v1 route in this process. */
-const send = (handler: V1Handler, body: string, headers: Record<string, string> = {}) =>
-  handler(new Request(`${baseURL}/api/v1/auth/code/request`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body }), { params: Promise.resolve({}) });
+const send = (handler: V1Handler, body: string, headers: Record<string, string> = {}, path = "/api/v1/auth/code/request") =>
+  handler(new Request(`${baseURL}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body }), { params: Promise.resolve({}) });
 const gateOff = { APP_ATTEST_MODE: "off", NODE_ENV: "test", NEXT_PUBLIC_ENVIRONMENT: undefined };
 const sendWithGateOff = (handler: V1Handler, data: unknown) => withEnv(gateOff, () => send(handler, JSON.stringify(data)));
 
@@ -1386,4 +1391,315 @@ test("when something fails after the sign-in, no session or phone is left behind
   expect(left.rowCount).toBe(1);
   expect(left.rows[0].session_ended).not.toBeNull();
   expect(left.rows[0].phone_removed).not.toBeNull();
+});
+
+// ---- Passkeys ----
+
+const refusedPasskey = { error: { code: "not_signed_in", message: "That passkey didn't work." } };
+const madeUpResponse = { id: "A".repeat(27), rawId: "A".repeat(27), type: "public-key", clientExtensionResults: {}, response: { clientDataJSON: "e30", authenticatorData: "AAAA", signature: "AAAA" } };
+const passkeyRow = async (credentialId: string) => (await pool.query("select id,person_id,rp_id,nickname,counter,last_used_at from webauthn_credentials where credential_id=$1", [credentialId])).rows[0];
+
+/** How many passkey challenges are waiting, wherever they're kept. */
+async function waitingPasskeyChallenges() {
+  const rows = (await pool.query("select count(*)::int as count from webauthn_challenges")).rows[0].count as number;
+  const redis = getRedis();
+  if (redis?.status === "wait") await redis.connect();
+  return rows + (redis ? (await redis.keys("bandwagon:webauthn:*")).length : 0);
+}
+
+const passkeyOptions = async () => {
+  const res = await api.post("/api/v1/auth/passkey/options");
+  expect(res.status()).toBe(200);
+  return (await res.json()) as { flowId: string; options: { challenge: string; rpId: string } };
+};
+const passkeyVerify = (data: unknown) => api.post("/api/v1/auth/passkey/verify", { data });
+
+/** Adds a passkey through the app for whoever this token belongs to. */
+async function addPasskey(token: string) {
+  const passkey = softPasskey();
+  const asked = await api.post("/api/v1/passkeys/options", { headers: bearer(token) });
+  expect(asked.status()).toBe(200);
+  const { flowId, options } = await asked.json();
+  const added = await api.post("/api/v1/passkeys/verify", { headers: bearer(token), data: { flowId, response: passkey.register(options) } });
+  expect(added.status()).toBe(200);
+  return { passkey, asked: { flowId, options }, added: await added.json() };
+}
+
+test("with the app gate closed, both passkey sign-in routes answer unavailable, store nothing and ask the database nothing", async () => {
+  const waiting = await waitingPasskeyChallenges();
+  const bodies = [["options", {}], ["verify", { flowId: "a".repeat(43), response: madeUpResponse }], ["verify", { admin: true }]] as const;
+  if (!appGateOpen) {
+    for (const [route, data] of bodies) {
+      const res = await api.post(`/api/v1/auth/passkey/${route}`, { data });
+      expect(res.status()).toBe(503);
+      expect(await res.json()).toEqual(gateClosed);
+    }
+  }
+  let queries = 0;
+  await withBroken(getDb() as never, "query", (query, ...args) => { queries++; return query(...args); }, () => withEnv({ APP_ATTEST_MODE: undefined }, async () => {
+    for (const [route, data] of bodies) {
+      const res = await send(route === "options" ? appPasskeyOptions : appPasskeyVerify, JSON.stringify(data));
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual(gateClosed);
+    }
+  }));
+  expect(queries).toBe(0);
+  expect(await waitingPasskeyChallenges()).toBe(waiting);
+});
+
+test("passkey options hold a flow ID and a challenge, with no cookie and no Origin needed", async () => {
+  test.skip(!appGateOpen, "the app gate is closed in this run");
+  const res = await api.post("/api/v1/auth/passkey/options");
+  expect(res.status()).toBe(200);
+  expect(res.headers()["set-cookie"]).toBeUndefined();
+  const body = await res.json();
+  expect(schemas.passkeyOptionsResponse.parse(body)).toEqual(body);
+  expect(body.flowId).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(body.options.challenge.length).toBeGreaterThan(20);
+  expect(body.options.userVerification).toBe("required");
+  expect((await passkeyOptions()).flowId).not.toBe(body.flowId);
+});
+
+test("a passkey added in the app signs the phone in, once", async () => {
+  test.skip(!appGateOpen, "the app gate is closed in this run");
+  const account = await seedAccount(`Adult Passkey ${runId}`, orgA);
+  const personId = await personIdFor(account);
+  const { passkey, asked, added } = await addPasskey((await seedAppSession(account)).token);
+  expect(schemas.passkeyOptionsResponse.parse(asked)).toEqual(asked);
+  expect(schemas.passkeyRegisterResponse.parse(added)).toEqual(added);
+  const stored = await passkeyRow(passkey.id);
+  expect(stored).toMatchObject({ id: added.passkey.id, person_id: personId, nickname: "iPhone" });
+
+  const { flowId, options } = await passkeyOptions();
+  expect(stored.rp_id).toBe(options.rpId);
+  const userHandle = Buffer.from(personId.replace(/-/g, ""), "hex").toString("base64url");
+  const data = { flowId, response: passkey.signIn(options, { counter: 5, userHandle }), device: { label: "  Pat's\u0007 iPhone  ", appVersion: "1.0.0" } };
+  const res = await passkeyVerify(data);
+  expect(res.status()).toBe(200);
+  expect(res.headers()["set-cookie"]).toBeUndefined();
+  const body = await res.json();
+  expect(schemas.codeVerifyResponse.parse(body)).toEqual(body);
+  expect(body.session.person.id).toBe(personId);
+  const phone = await pool.query("select s.client_kind,s.ip_hash,d.platform,d.label,d.app_version from auth_sessions s join app_devices d on d.id=s.device_id where s.token_hash=$1", [tokenHash(body.token)]);
+  expect(phone.rows).toEqual([{ client_kind: "ios", ip_hash: null, platform: "ios", label: "Pat's iPhone", app_version: "1.0.0" }]);
+  expect(await passkeyRow(passkey.id)).toMatchObject({ counter: "5" });
+
+  // The same request again, then a new one whose counter doesn't move.
+  const again = await passkeyVerify(data);
+  const next = await passkeyOptions();
+  const stuck = await passkeyVerify({ flowId: next.flowId, response: passkey.signIn(next.options, { counter: 5 }) });
+  for (const refused of [again, stuck]) {
+    expect(refused.status()).toBe(401);
+    expect(await refused.json()).toEqual(refusedPasskey);
+  }
+
+  const written = await pool.query(
+    "select metadata::text as text from audit_events where actor_person_id=$1 and action like 'auth.passkey%' union all select metadata::text from auth_events where person_id=$1", [personId],
+  );
+  expect(written.rowCount).toBeGreaterThanOrEqual(5);
+  for (const { text } of written.rows) {
+    for (const secret of ["Pat", passkey.id, body.token, flowId, options.challenge]) expect(text).not.toContain(secret);
+  }
+});
+
+test("every passkey that doesn't work gets the identical answer", async () => {
+  test.skip(!appGateOpen, "the app gate is closed in this run");
+  const account = await seedAccount(`Adult Refused ${runId}`, orgA);
+  const { passkey } = await addPasskey((await seedAppSession(account)).token);
+  const other = await addPasskey((await seedAppSession(accountB)).token);
+  const attempts: Array<(asked: Awaited<ReturnType<typeof passkeyOptions>>) => unknown> = [
+    ({ flowId }) => ({ flowId, response: madeUpResponse }),
+    ({ flowId }) => ({ flowId, response: {} }),
+    ({ flowId }) => ({ flowId, response: "nope" }),
+    ({ flowId }) => ({ flowId, response: { ...madeUpResponse, id: "\u0000" } }),
+    ({ flowId }) => ({ flowId }),
+    ({ options }) => ({ response: passkey.signIn(options) }),
+    ({ options }) => ({ flowId: "a".repeat(43), response: passkey.signIn(options) }),
+    ({ options }) => ({ flowId: "\u0000", response: passkey.signIn(options) }),
+    ({ flowId, options }) => ({ flowId, response: softPasskey().signIn(options) }), // nobody's passkey
+    ({ flowId, options }) => ({ flowId, response: { ...other.passkey.signIn(options), id: passkey.id, rawId: passkey.id } }), // someone else's signature
+    ({ flowId, options }) => ({ flowId, response: passkey.signIn({ ...options, challenge: "AAAA" }) }),
+    ({ flowId, options }) => ({ flowId, response: passkey.signIn(options, { origin: "https://evil.example" }) }),
+    ({ flowId, options }) => ({ flowId, response: passkey.signIn(options, { userHandle: "AAAA" }) }),
+  ];
+  for (const [i, attempt] of attempts.entries()) {
+    const res = await passkeyVerify(attempt(await passkeyOptions()));
+    expect(res.status(), `attempt ${i}`).toBe(401);
+    expect(await res.json(), `attempt ${i}`).toEqual(refusedPasskey);
+  }
+  await pool.query("update user_accounts set status='suspended' where id=$1", [account]);
+  const { flowId, options } = await passkeyOptions();
+  const suspended = await passkeyVerify({ flowId, response: passkey.signIn(options) });
+  expect(suspended.status()).toBe(401);
+  expect(await suspended.json()).toEqual(refusedPasskey);
+
+  const extra = await passkeyVerify({ flowId, response: madeUpResponse, admin: true });
+  expect(extra.status()).toBe(400);
+  expect(await extra.json()).toEqual(checkInput);
+});
+
+test("a flow ID works once, even when the first try was no good", async () => {
+  test.skip(!appGateOpen, "the app gate is closed in this run");
+  const { passkey } = await addPasskey((await seedAppSession(accountA)).token);
+  const { flowId, options } = await passkeyOptions();
+  expect((await passkeyVerify({ flowId, response: madeUpResponse })).status()).toBe(401);
+  const res = await passkeyVerify({ flowId, response: passkey.signIn(options) });
+  expect(res.status()).toBe(401);
+  expect(await res.json()).toEqual(refusedPasskey);
+});
+
+test("a passkey made on a community address signs in to the app, and app and website flows don't mix", async () => {
+  const hostname = `${runId.slice(-20).replace(/^-+/, "")}.bandwagon.club`;
+  await pool.query("insert into organization_domains(organization_id,hostname,domain_type,status) values($1,$2,'platform','active')", [orgA, hostname]);
+  const account = await seedAccount(`Adult Community ${runId}`, orgA);
+  const identity = (await identityForSessionToken((await seedWebSession(account)).token, ["web"]))!;
+  const fromSite = (host: string) => new Request(`https://${host}/api/auth/passkey`, { method: "POST", headers: { host, origin: `https://${host}` } });
+
+  await withEnv({ ...gateOff, APP_URL: "https://bandwagon.club" }, async () => {
+    const passkey = softPasskey();
+    const created = await startPasskeyRegistration(fromSite(hostname), identity);
+    await finishPasskeyRegistration(fromSite(hostname), identity, { response: passkey.register(created, `https://${hostname}`) });
+
+    const asked = await (await send(appPasskeyOptions, "")).json();
+    expect(asked.options.rpId).toBe("bandwagon.club");
+    const res = await send(appPasskeyVerify, JSON.stringify({ flowId: asked.flowId, response: passkey.signIn(asked.options) }));
+    expect(res.status).toBe(200);
+    expect((await res.json()).session.person.id).toBe(identity.personId);
+
+    // Same passkey, same address, and still a website flow can't finish in the app or the other way around.
+    const site = await startPasskeySignIn(fromSite("bandwagon.club"));
+    const crossed = await send(appPasskeyVerify, JSON.stringify({ flowId: site.flowId, response: passkey.signIn(site.options) }));
+    expect(crossed.status).toBe(401);
+    expect(await crossed.json()).toEqual(refusedPasskey);
+    const app = await (await send(appPasskeyOptions, "")).json();
+    const onSite = (flowId: string, options: { challenge: string; rpId?: string }) => finishPasskeySignIn(fromSite("bandwagon.club"), { flowId, response: passkey.signIn(options) });
+    await expect(onSite(app.flowId, app.options)).rejects.toThrow("We could not sign you in with that passkey.");
+    // The website still finishes its own.
+    expect((await onSite(site.flowId, site.options)).personId).toBe(identity.personId);
+  });
+});
+
+test("adding a passkey needs an app sign-in from the last ten minutes, and a flow ID from the same phone", async () => {
+  for (const path of ["/api/v1/passkeys/options", "/api/v1/passkeys/verify"]) {
+    for (const headers of [{}, bearer(webTokenA), { cookie: `bw_session=${webTokenA}` }] as Record<string, string>[]) {
+      expect((await api.post(path, { headers, data: {} })).status(), path).toBe(401);
+    }
+  }
+  const account = await seedAccount(`Adult Adding ${runId}`, orgA);
+  const { token } = await seedAppSession(account);
+  const { token: secondPhone } = await seedAppSession(account);
+  const ask = async (by: string) => (await api.post("/api/v1/passkeys/options", { headers: bearer(by) })).json();
+  const finish = (by: string, data: unknown) => api.post("/api/v1/passkeys/verify", { headers: bearer(by), data });
+  const expired = { error: { code: "bad_request", message: "That request expired. Try adding the passkey again." } };
+
+  const passkey = softPasskey();
+  const first = await ask(token);
+  const response = passkey.register(first.options);
+  for (const [by, flowId] of [[secondPhone, first.flowId], [token, "a".repeat(43)], [token, "\u0000"]]) {
+    const res = await finish(by, { flowId, response });
+    expect(res.status()).toBe(400);
+    expect(await res.json()).toEqual(expired);
+  }
+  expect((await finish(token, { flowId: first.flowId, response })).status()).toBe(200);
+  expect(await (await finish(token, { flowId: first.flowId, response })).json()).toEqual(expired);
+  for (const data of [{}, { flowId: first.flowId, response, nickname: "x" }]) expect(await (await finish(token, data)).json()).toEqual(checkInput);
+
+  const second = await ask(token);
+  expect(second.options.excludeCredentials.map((c: { id: string }) => c.id)).toEqual([passkey.id]);
+  await pool.query("update auth_sessions set created_at=now()-interval '11 minutes' where token_hash=$1", [tokenHash(token)]);
+  const tooOld = { error: { code: "not_allowed", message: "For your security, sign in again before adding a passkey." } };
+  for (const res of [await api.post("/api/v1/passkeys/options", { headers: bearer(token) }), await finish(token, { flowId: second.flowId, response: softPasskey().register(second.options) })]) {
+    expect(res.status()).toBe(403);
+    expect(await res.json()).toEqual(tooOld);
+  }
+});
+
+test("an account can start adding a passkey 10 times an hour, and the answer says how long to wait", async () => {
+  const account = await seedAccount(`Adult Eager ${runId}`, orgA);
+  const { token } = await seedAppSession(account);
+  const bucket = `passkey-reg:${account}`;
+  await pool.query("insert into auth_rate_limit_events(bucket,created_at) select $1,now()-interval '30 minutes' from generate_series(1,10)", [bucket]);
+  const res = await api.post("/api/v1/passkeys/options", { headers: bearer(token) });
+  expect(res.status()).toBe(429);
+  expect((await res.json()).error.code).toBe("too_many_requests");
+  const retryAfter = Number(res.headers()["retry-after"]);
+  expect(retryAfter).toBeGreaterThan(29 * 60);
+  expect(retryAfter).toBeLessThanOrEqual(30 * 60);
+  await pool.query("delete from auth_rate_limit_events where bucket=$1", [bucket]);
+});
+
+test("one copy of the app can start 20 passkey sign-ins an hour, and an unsigned request gets nothing", async () => {
+  test.skip(!process.env.REDIS_URL, "needs Redis");
+  const path = "/api/v1/auth/passkey/options";
+  const app = softAppKey("ABCDE12345.club.bandwagon.app");
+  const countedKeys = async () => (await getRedis()!.keys("v1:rl:*")).filter((name) => name.includes(app.keyId));
+  await pool.query("insert into app_attest_keys(key_id,public_key,environment) values($1,$2,'production')", [app.keyId, app.publicKey]);
+  try {
+    await withEnv({ APP_ATTEST_MODE: "enforce", APPLE_TEAM_ID: "ABCDE12345", IOS_BUNDLE_ID: "club.bandwagon.app" }, async () => {
+      const start = () => send(appPasskeyOptions, "", app.sign(path, "", issueChallenge()), path);
+      const waiting = await waitingPasskeyChallenges();
+      const unsigned = await send(appPasskeyOptions, "", {}, path);
+      expect(unsigned.status).toBe(403);
+      expect(await unsigned.json()).toEqual(refusedApp);
+      expect(await waitingPasskeyChallenges()).toBe(waiting);
+
+      expect((await start()).status).toBe(200);
+      const [hourly] = await countedKeys();
+      expect(await getRedis()!.get(hourly)).toBe("1");
+      await getRedis()!.set(hourly, "19", "KEEPTTL");
+      expect((await start()).status).toBe(200);
+      const stored = await waitingPasskeyChallenges();
+      const refused = await start();
+      expect(refused.status).toBe(429);
+      expect(await refused.json()).toEqual({ error: { code: "too_many_requests", message: "Too many passkey attempts. Try again later." } });
+      expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
+      expect(await waitingPasskeyChallenges()).toBe(stored);
+    });
+  } finally {
+    await pool.query("delete from app_attest_keys where key_id=$1", [app.keyId]);
+    const counted = await countedKeys();
+    if (counted.length) await getRedis()!.del(counted);
+  }
+});
+
+test("with passkeys turned off, the app hears that they're unavailable", async () => {
+  await withEnv({ ...gateOff, PASSKEYS_ENABLED: "false" }, async () => {
+    for (const [handler, data] of [[appPasskeyOptions, {}], [appPasskeyVerify, { flowId: "a".repeat(43), response: madeUpResponse }]] as const) {
+      const res = await send(handler, JSON.stringify(data));
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({ error: { code: "unavailable", message: "Passkeys are turned off" } });
+    }
+  });
+});
+
+test("when something fails after a passkey sign-in, no session or phone is left behind", async () => {
+  const account = await seedAccount(`Adult Passkey Cleanup ${runId}`, orgA);
+  const { passkey } = await addPasskey((await seedAppSession(account)).token);
+  // This process and the server can run with different settings, so both ends are set here.
+  await pool.query("update webauthn_credentials set rp_id='bandwagon.club' where credential_id=$1", [passkey.id]);
+  const failure = `forced failure ${runId}`;
+  const verify = async () => {
+    const asked = await (await send(appPasskeyOptions, "")).json();
+    return send(appPasskeyVerify, JSON.stringify({ flowId: asked.flowId, response: passkey.signIn(asked.options), device: { label: "Passkey Cleanup" } }));
+  };
+  const left = () => pool.query("select 1 from auth_sessions s join app_devices d on d.id=s.device_id where s.user_account_id=$1 and d.label='Passkey Cleanup' and (s.revoked_at is null or d.revoked_at is null)", [account]);
+  const made = async () => (await pool.query("select 1 from app_devices where user_account_id=$1 and label='Passkey Cleanup'", [account])).rowCount;
+  await withEnv({ ...gateOff, APP_URL: "https://bandwagon.club" }, async () => {
+    await withBroken(getDb() as never, "query", (query, ...args) => String(args[0]).includes("from organizations") ? Promise.reject(new TypeError(failure)) : query(...args), async () => {
+      const res = await verify();
+      expect(res.status).toBe(500);
+      expect((await res.json()).error.code).toBe("server_problem");
+    });
+    expect(await made()).toBe(1);
+    expect((await left()).rowCount).toBe(0);
+    // The account stops being able to sign in right after the passkey was accepted.
+    await withBroken(getDb() as never, "query", (query, ...args) => String(args[0]).includes("from auth_sessions s") ? Promise.resolve({ rows: [], rowCount: 0 }) : query(...args), async () => {
+      const res = await verify();
+      expect(res.status).toBe(401);
+      expect(await res.json()).toEqual(refusedPasskey);
+    });
+    expect(await made()).toBe(2);
+    expect((await left()).rowCount).toBe(0);
+  });
+  await pool.query("delete from application_errors where error_name='TypeError' and message like 'forced failure%'");
 });

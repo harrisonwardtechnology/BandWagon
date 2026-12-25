@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { problemFromError, V1Problem } from "../src/lib/api-v1/policy.ts";
-import { checkSignInLimit, CodeRefused, recordWrongCode, requireSignInCounters, withRefusalFloor, type SignInCounters } from "../src/lib/api-v1/sign-in-limits.ts";
+import { checkPasskeyLimit, checkSignInLimit, CodeRefused, recordWrongCode, requireSignInCounters, withRefusalFloor, type SignInCounters } from "../src/lib/api-v1/sign-in-limits.ts";
 
 const HOUR = 3600;
 const DAY = 86400;
@@ -184,4 +184,24 @@ test("a refused code takes at least 600 ms, and nothing else is slowed down", as
 
 test("a refused code says one thing", () => {
   assert.deepEqual(problemFromError(new CodeRefused()), { code: "bad_request", message: "That code didn't work. Check it, or ask for a new one.", unexpected: false });
+});
+
+test("one copy of the app can start 20 passkey sign-ins an hour, apart from its codes", async (t) => {
+  setEnv(t, { ...enforce, APP_SIGNIN_DAILY_CAP: undefined });
+  const { counters, endWindow } = memoryCounters();
+  for (let i = 0; i < 20; i++) assert.deepEqual(await checkPasskeyLimit("key-1", counters), allowed);
+  assert.deepEqual(await checkPasskeyLimit("key-1", counters), { allowed: false, retryAfterSeconds: HOUR });
+  assert.deepEqual(await checkPasskeyLimit("key-2", counters), allowed);
+  assert.deepEqual(await checkSignInLimit("code_request", ids("key-1"), { counters, db: noDatabase }), allowed);
+  endWindow(HOUR);
+  assert.deepEqual(await checkPasskeyLimit("key-1", counters), allowed);
+});
+
+test("passkey sign-ins with no app key aren't counted, and a count that fails lets nobody through", async (t) => {
+  setEnv(t, { APP_ATTEST_MODE: "off" });
+  assert.deepEqual(await checkPasskeyLimit(null, downCounters(new Error("down"))), allowed);
+  assert.deepEqual(await checkPasskeyLimit("key-1", noRedis), allowed);
+  await assert.rejects(checkPasskeyLimit("key-1", downCounters(new Error("down"))), (error) => problemFromError(error).code === "unavailable" && problemFromError(error).unexpected);
+  setEnv(t, enforce);
+  await assert.rejects(checkPasskeyLimit("key-1", noRedis), (error) => problemFromError(error).code === "unavailable");
 });
