@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
 import test from "node:test";
 import { parseBearer, parseJsonBody, parseOrganizationId, problemFromError, problemResponse, V1Problem } from "../src/lib/api-v1/policy.ts";
 
@@ -51,5 +53,83 @@ test("database, network and coding failures never show their own text", () => {
   const dropped = ["Connection is closed.", "Connection terminated unexpectedly", "Connection terminated due to connection timeout", "timeout exceeded when trying to connect"].map((message) => new Error(message));
   for (const error of [databaseError, networkError, redisRetryError, redisReplyError, ...dropped, new TypeError("x is undefined"), new AggregateError([networkError]), "a string", null, undefined]) {
     assert.deepEqual(problemFromError(error), { code: "server_problem", message: "Something went wrong. Try again.", unexpected: true });
+  }
+});
+
+const GENERIC = { code: "server_problem", message: "Something went wrong. Try again.", unexpected: true };
+
+test("system and library codes mark a failure as ours", () => {
+  for (const code of ["ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EPIPE", "ERR_INVALID_ARG_VALUE", "ERR_SSL_WRONG_VERSION_NUMBER", "CERT_HAS_EXPIRED", "SELF_SIGNED_CERT_IN_CHAIN", "UNABLE_TO_VERIFY_LEAF_SIGNATURE"]) {
+    assert.deepEqual(problemFromError(Object.assign(new Error("went away"), { code })), GENERIC, code);
+  }
+  // Named errors from src/lib carry their own lowercase codes, like PasskeyError.
+  const passkeyError = Object.assign(new Error("This passkey is already set up."), { code: "duplicate_passkey" });
+  assert.deepEqual(problemFromError(passkeyError), { code: "bad_request", message: "This passkey is already set up.", unexpected: false });
+});
+
+test("a value that can't be decrypted is our failure", () => {
+  const decipher = crypto.createDecipheriv("aes-256-gcm", crypto.randomBytes(32), crypto.randomBytes(12));
+  decipher.setAuthTag(crypto.randomBytes(16));
+  decipher.update(crypto.randomBytes(16));
+  let failure: unknown;
+  try { decipher.final(); } catch (error) { failure = error; }
+  assert.ok(failure instanceof Error);
+  assert.deepEqual(problemFromError(failure), GENERIC);
+});
+
+test("driver, configuration and encryption messages are never shown", () => {
+  for (const message of [
+    "Query read timeout",
+    "Client was closed and is not queryable",
+    "The server does not support SSL connections",
+    "There was an error establishing an SSL connection",
+    "Command timed out",
+    "timeout expired",
+    "Socket timeout. Expecting data, but didn't receive any in 5000ms.",
+    "Stream isn't writeable and enableOfflineQueue options is false",
+    "Cannot use a pool after calling end on the pool",
+    "SASL: SCRAM-SERVER-FINAL-MESSAGE: server signature is missing",
+    "Database is not configured",
+    "AUTH_SECRET or DATA_ENCRYPTION_KEY is required",
+    "TWILIO_PHONE_NUMBER is required to force SMS",
+    "Encrypted value cannot be opened with the configured data keys",
+    "Invalid encrypted value",
+    "Could not decrypt the address",
+    "VAPID keys are not configured",
+    "Redis is already connecting/connected",
+    "Invalid SQL alias",
+  ]) assert.deepEqual(problemFromError(new Error(message)), GENERIC, message);
+});
+
+test("messages src/lib writes for people still reach them", () => {
+  const messages: Record<string, string[]> = {
+    "src/lib/auth-service.ts": [
+      "Enter your name to create an account",
+      "Enter a valid email address",
+      "Too many verification requests. Try again shortly.",
+      "Verification code has expired",
+      "Incorrect verification code",
+      "Direct BandWagon accounts are limited to ages 13+",
+    ],
+    "src/lib/product.ts": [
+      "You are not a member of that organization",
+      "This resource belongs to another BandWagon organization",
+      "Enable your driver profile for this organization before offering a ride",
+      "Only the assigned driver can update the driving status",
+      "You cannot manage rides for that person",
+    ],
+    "src/lib/rides.ts": [
+      "Active guardian consent is required before coordinating rides for this student",
+      "Ride request is no longer open",
+      "Driver does not have enough seats for this request",
+      "Person is not authorized to accept an offer for this request",
+    ],
+  };
+  for (const [file, list] of Object.entries(messages)) {
+    const source = fs.readFileSync(file, "utf8");
+    for (const message of list) {
+      assert.ok(source.includes(message), `${file} no longer says "${message}"`);
+      assert.deepEqual(problemFromError(new Error(message)), { code: "bad_request", message, unexpected: false });
+    }
   }
 });

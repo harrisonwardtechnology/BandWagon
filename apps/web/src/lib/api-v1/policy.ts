@@ -75,15 +75,28 @@ const INTERNAL_ERROR_NAMES = new Set([
   "TimeoutError",
 ]);
 
-// Lost connections come from the PostgreSQL and Redis drivers as plain errors.
-// They're known by their text because the production build shortens class names.
-const LOST_CONNECTION_PATTERN = /^(Connection terminated|timeout exceeded when trying to connect|Client has encountered a connection error|Connection is closed|Reached the max retries per request limit)/;
+// Codes from the system, Node and TLS, like ECONNRESET, ERR_SSL_... or
+// CERT_HAS_EXPIRED. Named errors in src/lib use lowercase codes of their own.
+const SYSTEM_CODE_PATTERN = /^[A-Z][A-Z0-9_]+$/;
+
+// The PostgreSQL and Redis drivers and Node's crypto throw many failures as
+// plain errors. They're known by their text because the production build
+// shortens class names.
+const DRIVER_MESSAGE_PATTERN = /^(Connection terminated|Connection is closed|Client has|Client was closed|Command timed out|timeout\b|Reached the max retries per request limit|Stream isn't writeable|Cannot use a pool|Unsupported state or unable to authenticate data)/;
+
+// A backstop for anything that names our services, secrets or settings. No
+// message written for people should use these words.
+const INFRASTRUCTURE_PATTERN = /\b(sql|sasl|query|queries|queryable|database|redis|socket|ssl|tls|secrets?|(en|de)crypt\w*|not configured|data keys?)\b/i;
+const SETTING_NAME_PATTERN = /\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b/; // like AUTH_SECRET
 
 function isInternalFailure(error: Error) {
   // PostgreSQL errors carry a severity, network errors a syscall, and Redis errors a command.
   return INTERNAL_ERROR_NAMES.has(error.name)
-    || LOST_CONNECTION_PATTERN.test(error.message)
-    || "severity" in error || "syscall" in error || "command" in error;
+    || "severity" in error || "syscall" in error || "command" in error
+    || ("code" in error && typeof error.code === "string" && SYSTEM_CODE_PATTERN.test(error.code))
+    || DRIVER_MESSAGE_PATTERN.test(error.message)
+    || INFRASTRUCTURE_PATTERN.test(error.message)
+    || SETTING_NAME_PATTERN.test(error.message);
 }
 
 /**

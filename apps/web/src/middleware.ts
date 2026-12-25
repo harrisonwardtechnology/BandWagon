@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { legacyRedirectTarget, platformHostSet } from "@/lib/platform-hosts";
 import { hostKind, robotsHeaderFor } from "@/lib/seo-policy";
+import { supportModeBlocks } from "@/lib/support-mode-policy";
 
 const SUPPORT_COOKIE="bw_support";
-const SAFE_METHODS=new Set(["GET","HEAD","OPTIONS"]);
-const ALLOWED_WRITE_PATHS=new Set(["/api/admin/support-mode/end"]);
 
 // X-Robots-Tag keeps signed-in areas, token links, community (tenant) pages
 // other than the landing page, and all of staging out of search results.
@@ -21,7 +20,7 @@ export function middleware(request:NextRequest){
   const moved=legacyRedirectTarget({host,pathname,search:request.nextUrl.search,method:request.method});
   if(moved)return NextResponse.redirect(moved,308);
   const supportToken=request.cookies.get(SUPPORT_COOKIE)?.value;
-  if(!supportToken||SAFE_METHODS.has(request.method)||ALLOWED_WRITE_PATHS.has(pathname))return withRobotsHeader(NextResponse.next(),host,pathname);
+  if(!supportToken||!supportModeBlocks({method:request.method,pathname}))return withRobotsHeader(NextResponse.next(),host,pathname);
   if(pathname.startsWith('/api/')){
     return NextResponse.json({error:"Support Mode is read-only. End Support Mode before making changes."},{status:403,headers:{"x-bandwagon-support-mode":"read-only","X-Robots-Tag":"noindex, nofollow"}});
   }

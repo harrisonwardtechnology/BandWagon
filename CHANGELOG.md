@@ -5,7 +5,8 @@
 ### BandWagon for iPhone: API Foundation
 
 - **App sessions and devices.** Migration `063_app_devices.sql` adds an `app_devices` table and marks every session as website, iPhone, or Android. A website session never works as an app session, an app session never works as the site's cookie, and removing a device ends its sessions. Website and passkey sign-in work as before.
-- **One way into `/api/v1`.** Every app route goes through a single wrapper, `src/lib/api-v1/handler.ts`. It accepts an app sign-in token and never a cookie, confirms the person is an active member of the community named in `X-BandWagon-Organization`, and answers every problem in one shape. A community you aren't in and one that doesn't exist get the same answer. Database and network failures are reported and never shown.
+- **One way into `/api/v1`.** Every app route goes through a single wrapper, `src/lib/api-v1/handler.ts`. It accepts an app sign-in token and never a cookie, confirms the person is an active member of the community named in `X-BandWagon-Organization`, and answers every problem in one shape. A community you aren't in and one that doesn't exist get the same answer. Failures that look like ours (database, Redis, network, encryption or missing settings) are reported and answered with "Something went wrong. Try again." Other messages from `src/lib` are passed on as written.
+- **Support Mode and the app.** The Support Mode write block no longer covers `/api/v1/`, which never reads the support cookie. Every other API write is still blocked during Support Mode.
 - **Limits per account.** The app gets 120 requests a minute for each account, never counted by network address. Over that, the answer is 429 with `retry-after`. CI now gives the test server Redis so this is tested.
 - **First route: `GET /api/v1/ping`.** Confirms a sign-in and a community. `e2e/api-v1.spec.ts` covers the wrapper through it.
 

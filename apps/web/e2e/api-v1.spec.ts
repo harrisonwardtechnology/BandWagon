@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import http from "node:http";
 import { test, expect, request, type APIRequestContext, type APIResponse } from "@playwright/test";
 import pg from "pg";
 
@@ -125,6 +126,32 @@ test("cookies alone never sign in to v1, and a support cookie is ignored", async
   expect(cookieOnly.status()).toBe(401);
   const withSupport = await api.get("/api/v1/ping", { headers: { authorization: `Bearer ${appTokenA}`, cookie: "bw_support=anything", "x-bandwagon-organization": orgA } });
   expect(await withSupport.json()).toEqual({ ok: true, organizationId: orgA });
+});
+
+test("a support cookie doesn't block v1 writes, and still blocks every other API write", async () => {
+  // ping only has GET, so a write that gets past the middleware is a 405.
+  const v1Write = await api.post("/api/v1/ping", { headers: { cookie: "bw_support=anything" }, data: {} });
+  expect(v1Write.status()).toBe(405);
+  expect(v1Write.headers()["x-bandwagon-support-mode"]).toBeUndefined();
+
+  const siteWrite = await api.post("/api/product", { headers: { cookie: "bw_support=anything" }, data: {} });
+  expect(siteWrite.status()).toBe(403);
+  expect(siteWrite.headers()["x-bandwagon-support-mode"]).toBe("read-only");
+  expect(await siteWrite.json()).toEqual({ error: "Support Mode is read-only. End Support Mode before making changes." });
+});
+
+test("a v1 path can't be used to reach another API route past the support block", async () => {
+  // Sent raw, because fetch clients tidy these paths before sending them.
+  const { hostname, port } = new URL(baseURL);
+  for (const path of ["/api/v1/../product", "/api/v1/%2e%2e/product", "/api/v1/..%2fproduct", "/api/v1/..%2Fproduct"]) {
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = http.request({ hostname, port, path, method: "POST", headers: { cookie: "bw_support=anything", "content-type": "application/json" } }, (res) => { res.resume(); resolve(res.statusCode || 0); });
+      req.on("error", reject);
+      req.end("{}");
+    });
+    // The product route itself would answer 401 here, because nobody is signed in.
+    expect([403, 404, 405, 308], `${path} answered ${status}`).toContain(status);
+  }
 });
 
 test("broken authorization headers are 401, never 500", async () => {
