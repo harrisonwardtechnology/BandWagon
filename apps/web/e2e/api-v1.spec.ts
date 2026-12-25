@@ -661,17 +661,25 @@ test("a person in two communities sees only the one named in the header", async 
     const there = communities[1 - index];
     const res = await dashboard(appTokenBoth, here.organizationId);
     expect(res.status()).toBe(200);
-    // identity lists every community the person belongs to. Everything else is for this one.
-    const { identity, ...rest } = (await res.json()).dashboard;
-    expect([...identity.organizationIds].sort()).toEqual([orgA, orgB].sort());
+    const text = await res.text();
+    const rest = JSON.parse(text).dashboard;
     expect(ids(rest.organizations)).toEqual([here.organizationId]);
     expect(ids(rest.events)).toEqual([here.eventId]);
     expect(ids(rest.requests)).toEqual([here.own]);
     expect(ids(rest.rides)).toEqual([here.rideId]);
     expect(ids(rest.openRequests)).toEqual([here.neighbor]);
-    const text = JSON.stringify(rest);
     for (const id of [there.organizationId, there.eventId, there.rideId, there.own, there.neighbor]) expect(text).not.toContain(id);
   }
+});
+
+test("the dashboard leaves out the website's identity block", async () => {
+  const res = await dashboard(appTokenBoth, orgA);
+  expect(res.status()).toBe(200);
+  const text = await res.text();
+  expect(JSON.parse(text).dashboard).not.toHaveProperty("identity");
+  const session = (await pool.query("select id,user_account_id from auth_sessions where token_hash=$1", [tokenHash(appTokenBoth)])).rows[0];
+  expect(text).not.toContain(session.id);
+  expect(text).not.toContain(session.user_account_id);
 });
 
 test("family B cannot read community A", async () => {
