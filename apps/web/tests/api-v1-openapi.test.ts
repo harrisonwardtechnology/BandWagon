@@ -80,6 +80,15 @@ test("every operation carries the problem shape, and bodies and answers are desc
   assert.equal(doc.paths["/api/v1/devices/{id}"].delete.parameters[0].in, "path");
 });
 
+test("the sign-in routes describe the three App Attest headers, and no other route does", () => {
+  const doc = buildOpenApiDocument() as any;
+  for (const route of v1Routes) {
+    const headers = doc.paths[route.path][route.method.toLowerCase()].parameters.map((p: any) => p.name).filter((name: string) => name.includes("Attest"));
+    const expected = route.path.startsWith("/api/v1/auth/code/") ? ["X-BandWagon-Attest-Key", "X-BandWagon-Attest-Challenge", "X-BandWagon-Attest-Assertion"] : [];
+    assert.deepEqual(headers, expected, route.path);
+  }
+});
+
 test("the dashboard is an object whose fields aren't pinned yet", () => {
   const doc = buildOpenApiDocument() as any;
   const schema = doc.paths["/api/v1/dashboard"].get.responses["200"].content["application/json"].schema;

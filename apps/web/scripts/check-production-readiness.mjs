@@ -161,10 +161,20 @@ if (environment === "staging" && !sandbox) {
 if (environment === "production" && value("APP_ATTEST_MODE").toLowerCase() === "off") {
   failures.push("APP_ATTEST_MODE: must not be off in production (app sign-in would open without the App Attest check)");
 }
-// Enforcing App Attest checks each app against this app ID. Without it the gate stays closed.
+// The app compares the mode exactly, so "Enforce" or "enforce " quietly leaves the gate closed.
+{
+  const mode = value("APP_ATTEST_MODE").toLowerCase();
+  if (["enforce", "off"].includes(mode) && process.env.APP_ATTEST_MODE !== mode) {
+    failures.push(`APP_ATTEST_MODE: must be exactly "${mode}", with no capitals or spaces`);
+  }
+}
+// Enforcing App Attest checks each app against this app ID and Apple's root. Without either the gate stays closed.
 if (value("APP_ATTEST_MODE").toLowerCase() === "enforce") {
   requireValue("APPLE_TEAM_ID", { pattern: /^[A-Z0-9]{10}$/, description: "needed when APP_ATTEST_MODE=enforce" });
   requireValue("IOS_BUNDLE_ID", { pattern: /^[A-Za-z0-9.-]+$/, description: "needed when APP_ATTEST_MODE=enforce" });
+  // The same self-check the server runs. A file that's missing or can't be loaded counts as a failure.
+  const intact = await import("../src/lib/app-attest/apple-root.ts").then((root) => root.appleRootIsIntact()).catch(() => false);
+  if (!intact) failures.push("APP_ATTEST_MODE: Apple's App Attest root certificate is missing or isn't the expected one");
 }
 
 console.log(`BandWagon production readiness: ${requestedProfile} profile`);

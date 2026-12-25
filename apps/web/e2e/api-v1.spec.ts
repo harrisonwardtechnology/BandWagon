@@ -5,7 +5,7 @@ import Redis from "ioredis";
 import { test, expect, request, type APIRequestContext, type APIResponse } from "@playwright/test";
 import pg from "pg";
 import * as schemas from "../src/lib/api-v1/schemas";
-import { issueChallenge, markChallengeUsed, registerKey } from "../src/lib/app-attest/store";
+import { issueChallenge, markChallengeUsed, registerKey, verifyRequestAssertion } from "../src/lib/app-attest/store";
 import { encryptSensitive } from "../src/lib/data-security";
 import { getDb } from "../src/lib/db";
 import { env } from "../src/lib/env";
@@ -16,7 +16,7 @@ const { Pool } = pg;
 const databaseUrl = process.env.DATABASE_URL;
 const authSecret = process.env.AUTH_SECRET || process.env.DATA_ENCRYPTION_KEY;
 const baseURL = process.env.E2E_BASE_URL || "http://127.0.0.1:3000";
-// "closed" is how production runs until Apple's check ships. See docs/TEST_AUTOMATION.md.
+// "closed" is the default, and how production runs today. See docs/TEST_AUTOMATION.md.
 const appGateOpen = (process.env.E2E_EXPECT_APP_GATE || "closed") === "open";
 const runId = `e2e-v1-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
 const slugA = `${runId}-a`;
@@ -792,6 +792,7 @@ const attestInput = (name: string) => ({
   attestation: new Uint8Array(Buffer.from(fixtures.attestations[name].attestation, "base64")),
   challenge: fixtures.challenge as string,
 });
+const { method: signedMethod, path: signedPath, assertions: signed } = JSON.parse(attestFixture("assertions.json"));
 const refusedApp = { error: { code: "not_allowed", message: "This copy of BandWagon can't be checked. Update the app and try again." } };
 const attestKeyRow = async (keyId: string) => (await pool.query("select public_key,sign_count,environment,last_used_at,revoked_at from app_attest_keys where key_id=$1", [keyId])).rows[0];
 
@@ -815,30 +816,32 @@ async function storedSince(before: Awaited<ReturnType<typeof attestFootprint>>) 
 }
 const nothing = { keys: 0, used: 0, redis: 0 };
 
-/** Forgets that the fixture challenge was used, wherever that was remembered. */
-async function forgetFixtureChallenge() {
-  const [payload] = fixtures.challenge.split(".");
-  await pool.query("delete from app_attest_used_challenges where challenge=$1", [payload]);
+/** Forgets that the fixture challenges were used, wherever that was remembered. */
+async function forgetFixtureChallenges() {
+  const payloads = [fixtures.challenge, signed.first.challenge, signed.second.challenge].map((challenge: string) => challenge.split(".")[0]);
+  await pool.query("delete from app_attest_used_challenges where challenge=any($1::text[])", [payloads]);
   const redis = getRedis();
   if (redis?.status === "wait") await redis.connect();
-  await redis?.del(`v1:attest:used:${payload}`);
+  await redis?.del(payloads.map((payload) => `v1:attest:used:${payload}`));
 }
 
-/** Runs with the fixture's signing secret, and leaves no fixture key or used challenge behind. */
+/** Runs with the fixture's signing secret and app ID, and leaves no fixture key or used challenge behind. */
 async function withAttestFixtures(run: () => Promise<void>) {
-  const secret = process.env.AUTH_SECRET;
+  const { AUTH_SECRET, APPLE_TEAM_ID, IOS_BUNDLE_ID } = process.env;
   const clean = async () => {
     await pool.query("delete from app_attest_keys where key_id=any($1::text[])", [Object.values(fixtures.attestations).map((a) => (a as { keyId: string }).keyId)]);
-    await forgetFixtureChallenge();
+    await forgetFixtureChallenges();
   };
-  process.env.AUTH_SECRET = fixtures.authSecret;
+  Object.assign(process.env, { AUTH_SECRET: fixtures.authSecret, APPLE_TEAM_ID: "ABCDE12345", IOS_BUNDLE_ID: "club.bandwagon.app" });
   try {
     await clean();
     await run();
   } finally {
     await clean();
-    if (secret === undefined) delete process.env.AUTH_SECRET;
-    else process.env.AUTH_SECRET = secret;
+    for (const [name, value] of Object.entries({ AUTH_SECRET, APPLE_TEAM_ID, IOS_BUNDLE_ID })) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
   }
 }
 
@@ -870,6 +873,8 @@ test("200 challenge requests in a row leave nothing behind", async () => {
 
 test("a made-up attestation is refused and stores nothing", async () => {
   test.skip(!appGateOpen, "the app gate is closed in this run");
+  // Without an app ID the server refuses every registration, so this would pass without testing anything.
+  test.skip(!process.env.APPLE_TEAM_ID || !process.env.IOS_BUNDLE_ID, "start the server and these tests with the made-up APPLE_TEAM_ID and IOS_BUNDLE_ID in docs/TEST_AUTOMATION.md");
   const { challenge } = await (await api.post("/api/v1/attest/challenge")).json();
   const before = await attestFootprint();
   const { keyId, attestation } = fixtures.attestations.valid;
@@ -933,7 +938,7 @@ test("a verified key is stored once, and its challenge can't register another", 
     const other = attestInput("revocationAddress");
     expect(await registerKey(other, attestTrust)).toBe(false);
     expect(await attestKeyRow(other.keyId)).toBeUndefined();
-    await forgetFixtureChallenge();
+    await forgetFixtureChallenges();
     expect(await registerKey(other, attestTrust)).toBe(true);
   });
 });
@@ -958,12 +963,85 @@ test("registering a key again keeps its counter, and never brings back a revoked
     const valid = attestInput("valid");
     expect(await registerKey(valid, attestTrust)).toBe(true);
     await pool.query("update app_attest_keys set sign_count=7 where key_id=$1", [valid.keyId]);
-    await forgetFixtureChallenge();
+    await forgetFixtureChallenges();
     expect(await registerKey(valid, attestTrust)).toBe(true);
     expect((await attestKeyRow(valid.keyId)).sign_count).toBe("7");
     await pool.query("update app_attest_keys set revoked_at=now() where key_id=$1", [valid.keyId]);
-    await forgetFixtureChallenge();
+    await forgetFixtureChallenges();
     expect(await registerKey(valid, attestTrust)).toBe(false);
     expect((await attestKeyRow(valid.keyId)).revoked_at).not.toBeNull();
+  });
+});
+
+/** Checks a request signed by the "valid" fixture key, against the real database and Redis. */
+function checkSigned(name: string) {
+  const headers = {
+    "x-bandwagon-attest-key": fixtures.attestations.valid.keyId,
+    "x-bandwagon-attest-challenge": signed[name].challenge,
+    "x-bandwagon-attest-assertion": signed[name].assertion,
+  };
+  return verifyRequestAssertion(new Request(`${baseURL}${signedPath}`, { method: signedMethod, headers }), Buffer.from(signed[name].body, "base64").toString());
+}
+const signedRefusal = { ok: false, ...refusedApp.error };
+
+test("a registered key's signed request passes once and moves its counter", async () => {
+  await withAttestFixtures(async () => {
+    const { keyId } = attestInput("valid");
+    expect(await checkSigned("first")).toEqual(signedRefusal); // Not registered yet
+    expect(await registerKey(attestInput("valid"), attestTrust)).toBe(true);
+    expect(await checkSigned("first")).toEqual({ ok: true, attestKeyId: keyId });
+    const row = await attestKeyRow(keyId);
+    expect(row.sign_count).toBe("1");
+    expect(row.last_used_at).not.toBeNull();
+
+    expect(await checkSigned("first")).toEqual(signedRefusal);
+    expect(await checkSigned("sameCount")).toEqual(signedRefusal); // A fresh challenge with an old counter
+    expect(await checkSigned("second")).toEqual({ ok: true, attestKeyId: keyId });
+    expect((await attestKeyRow(keyId)).sign_count).toBe("2");
+  });
+});
+
+test("a used challenge is refused even when the counter would allow it", async () => {
+  await withAttestFixtures(async () => {
+    const { keyId } = attestInput("valid");
+    expect(await registerKey(attestInput("valid"), attestTrust)).toBe(true);
+    expect(await markChallengeUsed(signed.first.challenge)).toBe(true);
+    expect(await checkSigned("first")).toEqual(signedRefusal);
+    expect(await attestKeyRow(keyId)).toMatchObject({ sign_count: "0", last_used_at: null });
+  });
+});
+
+test("of two requests racing with the same counter, one passes", async () => {
+  await withAttestFixtures(async () => {
+    expect(await registerKey(attestInput("valid"), attestTrust)).toBe(true);
+    // Different challenges, so only the counter can tell them apart. Holding the
+    // key's row until both are waiting for it makes sure both have read the old counter.
+    const holder = await pool.connect();
+    let racing: ReturnType<typeof checkSigned>[] = [];
+    try {
+      await holder.query("begin");
+      await holder.query("select 1 from app_attest_keys where key_id=$1 for update", [attestInput("valid").keyId]);
+      racing = [checkSigned("first"), checkSigned("sameCount")];
+      const waiting = () => pool.query("select count(*)::int as count from pg_stat_activity where wait_event_type='Lock' and query like 'update app_attest_keys%'");
+      await expect.poll(async () => (await waiting()).rows[0].count).toBe(2);
+    } finally {
+      await holder.query("rollback");
+      holder.release();
+    }
+    const answers = await Promise.all(racing);
+    expect(answers.filter((answer) => answer.ok)).toHaveLength(1);
+    expect(answers).toContainEqual(signedRefusal);
+  });
+});
+
+test("a revoked key's signed request is refused and changes nothing", async () => {
+  await withAttestFixtures(async () => {
+    const { keyId } = attestInput("valid");
+    expect(await registerKey(attestInput("valid"), attestTrust)).toBe(true);
+    await pool.query("update app_attest_keys set revoked_at=now() where key_id=$1", [keyId]);
+    expect(await checkSigned("first")).toEqual(signedRefusal);
+    expect((await attestKeyRow(keyId)).sign_count).toBe("0");
+    await pool.query("update app_attest_keys set revoked_at=null where key_id=$1", [keyId]);
+    expect(await checkSigned("first")).toEqual({ ok: true, attestKeyId: keyId }); // Its challenge was left unused
   });
 });

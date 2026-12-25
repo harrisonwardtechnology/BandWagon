@@ -1,7 +1,7 @@
 import { v1 } from "@/lib/api-v1/handler";
 import { badInput, V1Problem } from "@/lib/api-v1/policy";
 import { attestRegisterRequest } from "@/lib/api-v1/schemas";
-import { appAttestTrust, registerKey } from "@/lib/app-attest/store";
+import { APP_REFUSED_MESSAGE, appAttestTrust, registerKey } from "@/lib/app-attest/store";
 import { APP_UNAVAILABLE_MESSAGE, integrityMode } from "@/lib/app-integrity";
 
 export const runtime = "nodejs";
@@ -16,6 +16,6 @@ export const POST = v1({ auth: "none", organization: false }, async ({ body }) =
   if (!input.success) throw badInput();
   const { keyId, attestation, challenge } = input.data;
   const registered = await registerKey({ keyId, attestation: Buffer.from(attestation, "base64"), challenge }, appAttestTrust(process.env));
-  if (!registered) throw new V1Problem("not_allowed", "This copy of BandWagon can't be checked. Update the app and try again.");
+  if (!registered) throw new V1Problem("not_allowed", APP_REFUSED_MESSAGE);
   return { ok: true };
 });

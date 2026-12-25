@@ -33,10 +33,10 @@ The two are kept apart. An app token is refused as a website cookie, and a websi
 Both code routes and both App Attest routes check this gate before they look at what you sent. Two exceptions come first: a body over 16 KB and broken JSON answer `bad_request` even when the gate is closed. `APP_ATTEST_MODE` picks one of three modes:
 
 - **Closed (the default).** Blank or anything unrecognized. All four routes answer `unavailable` with "BandWagon for iPhone isn't available yet."
-- **Enforce.** `APP_ATTEST_MODE=enforce` asks for Apple's App Attest check. It needs a well formed `APPLE_TEAM_ID` and `IOS_BUNDLE_ID`, otherwise the gate stays closed and the readiness check fails. Copies of the app can register in this mode, but the check on each sign-in request isn't built yet, so for now both code routes answer the same as closed.
+- **Enforce.** `APP_ATTEST_MODE=enforce` lets through only requests [signed by a registered copy of the app](#signing-a-sign-in-request). It needs a well formed `APPLE_TEAM_ID` and `IOS_BUNDLE_ID`, and Apple's root certificate has to match its known fingerprint. Without all of that the gate stays closed and the readiness check fails. The value has to be exactly `enforce`: `Enforce` or `enforce ` keeps the gate closed, and the readiness check fails to point it out.
 - **Off.** `APP_ATTEST_MODE=off` opens the gate for local development, tests and staging. It has no effect in production.
 
-`enforce` is the only way app sign-in can open in production, and someone has to set it on purpose. Until Apple's App Attest check ships, app sign-in stays closed there.
+`enforce` is the only way app sign-in can open in production, and someone has to set it on purpose. Everything under [Before App Sign-In Opens](#before-app-sign-in-opens) has to be done first.
 
 ### Registering a Copy of the App
 
@@ -49,6 +49,33 @@ Each copy of the app makes one key inside the phone's Secure Enclave and registe
 The server checks that the attestation leads to Apple's App Attest root certificate, was made for this challenge, belongs to our app and holds a new key. It never contacts an address named in a certificate. Everything that fails gets one answer: `not_allowed`, "This copy of BandWagon can't be checked. Update the app and try again." A refused registration stores nothing.
 
 Production accepts only keys from Apple's production environment. Staging and local servers accept development keys too. Every server needs `APPLE_TEAM_ID` and `IOS_BUNDLE_ID` to register a key, even with the gate off. Registering a key again changes nothing, and a revoked key stays revoked.
+
+### Signing a Sign-In Request
+
+With the gate set to `enforce`, both code routes need three more headers. Ask for a new challenge for every request.
+
+| Header | What It Holds |
+| --- | --- |
+| `X-BandWagon-Attest-Key` | The `keyId` that was registered |
+| `X-BandWagon-Attest-Challenge` | A fresh challenge from `POST /api/v1/attest/challenge`, exactly as it was sent |
+| `X-BandWagon-Attest-Assertion` | Apple's assertion, in base64 |
+
+The phone asks Apple for an assertion over the SHA-256 of this text, which is four lines joined by line breaks, with none at the end:
+
+```text
+POST
+/api/v1/auth/code/request
+<SHA-256 of the body, in base64url without padding>
+<the challenge>
+```
+
+- The path has no host and no query. Queries aren't signed, and these routes don't read them.
+- Sign the body exactly as it's sent, in plain UTF-8 with no byte order mark. The server hashes the text it read, so a body it can't read back byte for byte fails.
+- Each request works once. Its challenge is used up, and Apple's counter has to be higher than the last one the server saw. Send one signed request at a time, because two that arrive out of order cost the earlier one.
+
+A missing header, a key the server doesn't know or has revoked, an old or used challenge, a bad signature and a repeated counter all get one answer: `not_allowed`, "This copy of BandWagon can't be checked. Update the app and try again." Before showing that, the app can try once more with a new challenge.
+
+**Not proven yet:** we're assuming the phone library hands this text to Apple as UTF-8 and that Apple signs its SHA-256. The tests use made-up keys that follow that rule. Only a run on a real iPhone can prove it.
 
 ## The Community Header
 
@@ -122,7 +149,7 @@ Version 1 ignores the Support Mode cookie, so it can't show another person's inf
 
 App sign-in is closed in production today, so none of this is live. All of these must be true before `APP_ATTEST_MODE` is anything but closed in production:
 
-- [ ] The App Attest check is built and proven on a real iPhone. Registering a key is built. Checking each sign-in request isn't.
+- [ ] The App Attest check is built and proven on a real iPhone. Both halves are built, registering a key and checking each sign-in request, but neither has met a real iPhone.
 - [ ] A person has compared the fingerprint in `apps/web/src/lib/app-attest/apple-root.ts` with the Apple App Attestation Root CA on Apple's Private PKI page. Our copy came from two npm packages and not from Apple directly. Do this before setting `enforce`.
 - [ ] There's a cap on wrong codes for each address. Today it's 6 tries for each code and 5 codes in 15 minutes, which allows about 2,880 guesses a day against 900,000 possible codes.
 - [ ] App code requests can't use up a person's website sign-in codes. The two share one counter today.
@@ -179,11 +206,11 @@ Older code doesn't check what kind of session it's looking at, so it would accep
 
 The route tests are in `apps/web/e2e/api-v1.spec.ts`. They run with the gate closed or open, and [App Sign-In Gate: Two Ways to Run](TEST_AUTOMATION.md#app-sign-in-gate-two-ways-to-run) shows both.
 
-With the gate open (your own computer only):
+With the gate open (your own computer only). The team ID is made up, and the App Attest tests need it on both sides:
 
 ```sh
-APP_ATTEST_MODE=off npm run dev
-E2E_EXPECT_APP_GATE=open E2E_BASE_URL=http://127.0.0.1:3000 npm run test:e2e -- api-v1
+APP_ATTEST_MODE=off APPLE_TEAM_ID=ABCDE12345 IOS_BUNDLE_ID=club.bandwagon.app npm run dev
+E2E_EXPECT_APP_GATE=open APPLE_TEAM_ID=ABCDE12345 IOS_BUNDLE_ID=club.bandwagon.app E2E_BASE_URL=http://127.0.0.1:3000 npm run test:e2e -- api-v1
 ```
 
 With the gate closed:

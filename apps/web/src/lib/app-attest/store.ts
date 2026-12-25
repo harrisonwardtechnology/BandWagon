@@ -1,22 +1,31 @@
 /**
- * App Attest challenges and keys. A challenge is signed instead of stored, so
+ * App Attest challenges and keys, and the check on each signed request. A challenge is signed instead of stored, so
  * asking for one costs nothing, and only a used one is remembered.
  * Keep imports relative so unit tests can load this file.
  */
 import crypto from "node:crypto";
-import { isTestDeployment, type IntegrityEnv } from "../app-integrity.ts";
+// app-integrity.ts imports this file too, so use what comes from it inside functions only.
+import { isTestDeployment, type IntegrityEnv, type IntegrityResult } from "../app-integrity.ts";
 import { buildAppleAppSiteAssociation } from "../apple-app-site-association.ts";
 import { getDb } from "../db.ts";
 import { privateHmac } from "../private-hash.ts";
 import { getRedis } from "../redis.ts";
 import { APPLE_APP_ATTEST_ROOT_PEM } from "./apple-root.ts";
-import { AttestError, verifyAttestation, type AttestationInput, type AttestationTrust } from "./verify.ts";
+import { AttestError, signedPayload, verifyAssertion, verifyAttestation, type AttestationInput, type AttestationTrust, type AttestEnvironment } from "./verify.ts";
 
 const CHALLENGE_MS = 5 * 60_000;
 /** A used challenge is remembered a little past its expiry, in case two servers' clocks differ. */
 const USED_MARGIN_MS = 60_000;
 /** 24 bytes (16 random, then when it expires) and their signature. */
 const CHALLENGE_PATTERN = /^([A-Za-z0-9_-]{32})\.([0-9a-f]{64})$/;
+/** 32 bytes in base64. */
+const KEY_ID_PATTERN = /^[A-Za-z0-9+/]{43}=$/;
+const BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+/** In base64. A real one is about 200 characters. */
+const MAX_ASSERTION_LENGTH = 1024;
+
+/** What a copy of the app hears for every failed check, so it can't tell which one failed. */
+export const APP_REFUSED_MESSAGE = "This copy of BandWagon can't be checked. Update the app and try again.";
 
 function dbRequired() {
   const db = getDb();
@@ -94,4 +103,69 @@ export async function registerKey(input: AttestationInput, trust: AttestationTru
     [input.keyId,Buffer.from(verified.publicKey),verified.environment]
   );
   return stored.rowCount === 1;
+}
+
+export type AttestKey = { publicKey: Uint8Array; signCount: number; environment: AttestEnvironment; revoked: boolean };
+
+/** What checking a signed request reads and writes. Unit tests pass their own. */
+export type AssertionStore = {
+  findKey(keyId: string): Promise<AttestKey | null>;
+  /** True once for each challenge. */
+  markChallengeUsed(challenge: string): Promise<boolean>;
+  /** False when the key has already signed with this counter or a higher one, or has been revoked. */
+  advanceCounter(keyId: string, newCount: number): Promise<boolean>;
+};
+
+const assertionStore: AssertionStore = {
+  async findKey(keyId) {
+    const found = await dbRequired().query(`select public_key,sign_count,environment,revoked_at from app_attest_keys where key_id=$1`, [keyId]);
+    const row = found.rows[0];
+    return row ? { publicKey: row.public_key, signCount: Number(row.sign_count), environment: row.environment, revoked: row.revoked_at !== null } : null;
+  },
+  markChallengeUsed,
+  async advanceCounter(keyId, newCount) {
+    // The comparison is made while the row is locked, so of two requests racing with one counter only one gets through.
+    const advanced = await dbRequired().query(
+      `update app_attest_keys set sign_count=$2,last_used_at=now() where key_id=$1 and sign_count<$2 and revoked_at is null`,
+      [keyId,newCount]
+    );
+    return advanced.rowCount === 1;
+  },
+};
+
+/** The three App Attest headers, or null when one is missing or couldn't be right. */
+function readAssertionHeaders(headers: Headers) {
+  const keyId = headers.get("x-bandwagon-attest-key") ?? "";
+  const challenge = headers.get("x-bandwagon-attest-challenge") ?? "";
+  const assertion = headers.get("x-bandwagon-attest-assertion") ?? "";
+  if (!KEY_ID_PATTERN.test(keyId) || !assertion || assertion.length > MAX_ASSERTION_LENGTH || !BASE64_PATTERN.test(assertion)) return null;
+  return checkChallenge(challenge) ? { keyId, challenge, assertion: Buffer.from(assertion, "base64") } : null;
+}
+
+/**
+ * Whether a registered copy of the app signed this very request, just now and
+ * for the first time. What can be checked without the database comes first, and
+ * the challenge is only used up once the signature has verified.
+ */
+export async function verifyRequestAssertion(request: Request, bodyText: string, store: AssertionStore = assertionStore): Promise<IntegrityResult> {
+  const refused: IntegrityResult = { ok: false, code: "not_allowed", message: APP_REFUSED_MESSAGE };
+  const trust = appAttestTrust(process.env);
+  const sent = readAssertionHeaders(request.headers);
+  if (!trust || !sent) return refused;
+
+  const key = await store.findKey(sent.keyId);
+  if (!key || key.revoked || (key.environment === "development" && !trust.allowDevelopment)) return refused;
+
+  const payload = signedPayload(request.method, new URL(request.url).pathname, bodyText, sent.challenge);
+  let newCount: number;
+  try {
+    ({ newCount } = verifyAssertion({ assertion: sent.assertion, payload, publicKey: key.publicKey, storedCount: key.signCount }, trust.appId));
+  } catch (error) {
+    if (error instanceof AttestError) return refused;
+    throw error;
+  }
+
+  if (!(await store.markChallengeUsed(sent.challenge))) return refused;
+  if (!(await store.advanceCounter(sent.keyId, newCount))) return refused;
+  return { ok: true, attestKeyId: sent.keyId };
 }

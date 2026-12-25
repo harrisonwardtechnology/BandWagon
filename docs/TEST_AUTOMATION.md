@@ -44,16 +44,21 @@ The test requires the same `DATABASE_URL`, `DATABASE_SSL`, and `AUTH_SECRET` use
 
 ## App Sign-In Gate: Two Ways to Run
 
-The iPhone app's sign-in routes sit behind a gate (`src/lib/app-integrity.ts`) that stays closed until Apple's App Attest check ships. `e2e/api-v1.spec.ts` can test it both ways. `E2E_EXPECT_APP_GATE` tells the tests which answer to expect. It doesn't open or close anything.
+The iPhone app's sign-in routes sit behind a gate (`src/lib/app-integrity.ts`) that stays closed unless someone opens it. `e2e/api-v1.spec.ts` can test it both ways. `E2E_EXPECT_APP_GATE` tells the tests which answer to expect. It doesn't open or close anything.
 
 - **Closed (the default, and what CI runs).** Both code routes must answer 503 with "BandWagon for iPhone isn't available yet." and leave sign-in codes untouched. CI tests a production build, where `APP_ATTEST_MODE=off` can't open the gate, so CI proves production stays closed.
-- **Open (your own computer only).** Start the server with `APP_ATTEST_MODE=off npm run dev`, then run the tests with `E2E_EXPECT_APP_GATE=open`. This covers asking for a code, signing in, and the answers for codes that don't work.
+- **Open (your own computer only).** Start the server with the gate off, then run the tests with `E2E_EXPECT_APP_GATE=open`. Both need the same made-up `APPLE_TEAM_ID` and `IOS_BUNDLE_ID`, because without an app ID the server refuses every key and the refusal test is skipped. This covers asking for a code, signing in, and the answers for codes that don't work.
 
 ```sh
-E2E_EXPECT_APP_GATE=open E2E_BASE_URL=http://127.0.0.1:3000 npm run test:e2e -- api-v1
+# First terminal
+APP_ATTEST_MODE=off APPLE_TEAM_ID=ABCDE12345 IOS_BUNDLE_ID=club.bandwagon.app npm run dev
+# Second terminal
+E2E_EXPECT_APP_GATE=open APPLE_TEAM_ID=ABCDE12345 IOS_BUNDLE_ID=club.bandwagon.app E2E_BASE_URL=http://127.0.0.1:3000 npm run test:e2e -- api-v1
 ```
 
 The open tests need the same `DATA_ENCRYPTION_KEY` as the server. CI skips them, so run them locally after any change to app sign-in.
+
+The check on signed requests (`APP_ATTEST_MODE=enforce`) has no run of its own. `tests/app-integrity.test.ts` covers its rules, and `e2e/api-v1.spec.ts` runs it against the real database and Redis in both ways above.
 
 ## Still external
 

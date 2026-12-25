@@ -47,11 +47,16 @@ function certify(name, subject, extensions, days, issuer) {
     "-days", String(days), "-extfile", file(`${name}.ext`), "-out", file(`${name}.pem`));
 }
 
-const payload = Buffer.alloc(24);
-crypto.randomFillSync(payload, 0, 16);
-payload.writeBigUInt64BE(BigInt(CHALLENGE_EXPIRES), 16);
-const signed = payload.toString("base64url");
-const challenge = `${signed}.${crypto.createHmac("sha256", AUTH_SECRET).update(`attest-challenge:${signed}`).digest("hex")}`;
+/** A challenge the way the server issues one, good until 2100. */
+function newChallenge() {
+  const bytes = Buffer.alloc(24);
+  crypto.randomFillSync(bytes, 0, 16);
+  bytes.writeBigUInt64BE(BigInt(CHALLENGE_EXPIRES), 16);
+  const payload = bytes.toString("base64url");
+  return `${payload}.${crypto.createHmac("sha256", AUTH_SECRET).update(`attest-challenge:${payload}`).digest("hex")}`;
+}
+
+const challenge = newChallenge();
 
 const point = ({ x, y }) => Buffer.concat([Buffer.from([4]), x, y]);
 const coseKey = ({ x, y }) => Buffer.from(isoCBOR.encode(new Map([[1, 2], [3, -7], [-1, 1], [-2, new Uint8Array(x)], [-3, new Uint8Array(y)]])));
@@ -82,6 +87,26 @@ function attest(name, options = {}) {
   return { keyId: keyId.toString("base64"), attestation: Buffer.from(attestation).toString("base64") };
 }
 
+const REQUEST = { method: "POST", path: "/api/v1/auth/code/request" };
+const BODY = Buffer.from('{"identifier":"someone@example.org"}');
+
+/**
+ * A request signed the way the phone does it. What gets signed is written out
+ * here and not imported from src, so the fixtures pin the format down.
+ */
+function sign(keyName, signedChallenge, count, body = BODY) {
+  const counter = Buffer.alloc(4);
+  counter.writeUInt32BE(count);
+  // 0x40 says a key follows, and none does, so a WebAuthn parser can't read this.
+  const authenticatorData = Buffer.concat([sha256(Buffer.from(APP_ID)), Buffer.from([0x40]), counter]);
+  const text = `${REQUEST.method}\n${REQUEST.path}\n${sha256(body).toString("base64url")}\n${signedChallenge}`;
+  const nonce = sha256(authenticatorData, sha256(Buffer.from(text)));
+  // sign() hashes the nonce once more, and so does Apple.
+  const signature = crypto.sign("sha256", nonce, fs.readFileSync(file(`${keyName}.key`)));
+  const assertion = isoCBOR.encode(new Map([["signature", new Uint8Array(signature)], ["authenticatorData", new Uint8Array(authenticatorData)]]));
+  return { challenge: signedChallenge, count, body: body.toString("base64"), assertion: Buffer.from(assertion).toString("base64") };
+}
+
 try {
   // The two roots share a name, so only the signature tells them apart.
   const ROOT = "/CN=Fixture App Attestation Root CA/O=Fixture/ST=Texas";
@@ -106,10 +131,30 @@ try {
     signedByAnAppKey: attest("signedByAnAppKey", { issuer: "valid" }),
   };
 
+  const [one, two] = [newChallenge(), newChallenge()];
+  const assertions = {
+    first: sign("valid", one, 1),
+    second: sign("valid", two, 2),
+    sameCount: sign("valid", two, 1),
+    countZero: sign("valid", one, 0),
+    highestCount: sign("valid", one, 0xffffffff),
+    // Bodies whose bytes the server can't get back from the text it reads.
+    byteOrderMark: sign("valid", one, 1, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), BODY])),
+    invalidUtf8: sign("valid", one, 1, Buffer.from('{"identifier":"some\xffone@example.org"}', "latin1")),
+    // Good in every way, for the key named "development".
+    development: sign("development", one, 1),
+  };
+  const publicKeyOf = (name) => {
+    const { x, y } = crypto.createPublicKey(fs.readFileSync(file(`${name}.key`))).export({ format: "jwk" });
+    return point({ x: Buffer.from(x, "base64url"), y: Buffer.from(y, "base64url") }).toString("base64");
+  };
+  const publicKeys = { valid: publicKeyOf("valid"), development: publicKeyOf("development") };
+
   fs.mkdirSync(out, { recursive: true });
   fs.copyFileSync(file("root.pem"), path.join(out, "test-root.pem"));
   fs.copyFileSync(file("other-root.pem"), path.join(out, "other-root.pem"));
   fs.writeFileSync(path.join(out, "attestations.json"), `${JSON.stringify({ appId: APP_ID, authSecret: AUTH_SECRET, challenge, attestations }, null, 2)}\n`);
+  fs.writeFileSync(path.join(out, "assertions.json"), `${JSON.stringify({ ...REQUEST, publicKeys, assertions }, null, 2)}\n`);
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
 }

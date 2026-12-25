@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 
 const script = new URL("../scripts/check-production-readiness.mjs", import.meta.url);
 
-function run(env: Record<string, string | undefined>, profile = "core") {
-  return spawnSync(process.execPath, [script.pathname, `--profile=${profile}`], {
+function run(env: Record<string, string | undefined>, profile = "core", scriptPath = script.pathname) {
+  return spawnSync(process.execPath, [scriptPath, `--profile=${profile}`], {
     encoding: "utf8",
     env: { NODE_ENV: "test", PATH: process.env.PATH, ...env },
   });
@@ -106,4 +109,49 @@ test("enforcing App Attest needs a well formed app ID", () => {
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stderr, new RegExp(`${name}: (missing|invalid format)`));
   }
+});
+
+test("a gate mode that's almost right is a failure, not a quiet closed gate", () => {
+  const appId = { APPLE_TEAM_ID: "ABCDE12345", IOS_BUNDLE_ID: "club.bandwagon.app" };
+  for (const environment of ["production", "staging"]) {
+    for (const mode of ["Enforce", "enforce ", " ENFORCE\n", "Off", "off ", "OFF"]) {
+      const result = run({ ...core, ...appId, NEXT_PUBLIC_ENVIRONMENT: environment, APP_ATTEST_MODE: mode });
+      assert.equal(result.status, 1, JSON.stringify(mode));
+      assert.match(result.stderr, /APP_ATTEST_MODE: must be exactly "(enforce|off)"/, JSON.stringify(mode));
+    }
+  }
+});
+
+test("enforcing App Attest needs Apple's root certificate to be intact", (t) => {
+  // A copy of the script beside a root file we can break, laid out like the app.
+  const app = mkdtempSync(path.join(tmpdir(), "readiness-"));
+  t.after(() => rmSync(app, { recursive: true, force: true }));
+  const rootFile = path.join(app, "src/lib/app-attest/apple-root.ts");
+  const scriptCopy = path.join(app, "scripts/check-production-readiness.mjs");
+  mkdirSync(path.dirname(rootFile), { recursive: true });
+  cpSync(script, scriptCopy);
+  const good = readFileSync(new URL("../src/lib/app-attest/apple-root.ts", import.meta.url), "utf8");
+  const testRoot = readFileSync(new URL("./fixtures/app-attest/test-root.pem", import.meta.url), "utf8");
+  const enforce = { ...core, APP_ATTEST_MODE: "enforce", APPLE_TEAM_ID: "ABCDE12345", IOS_BUNDLE_ID: "club.bandwagon.app" };
+
+  writeFileSync(rootFile, good);
+  const ready = run(enforce, "core", scriptCopy);
+  assert.equal(ready.status, 0, ready.stderr);
+  assert.equal(ready.stderr.includes("FAIL"), false);
+
+  const swapped = good.replace(/-----BEGIN[^`]+/, testRoot);
+  assert.notEqual(swapped, good);
+  for (const broken of [good.replace("MIIC", "MIID"), swapped, "export {};", null]) {
+    if (broken === null) rmSync(rootFile);
+    else writeFileSync(rootFile, broken);
+    const result = run(enforce, "core", scriptCopy);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /APP_ATTEST_MODE: Apple's App Attest root certificate is missing or isn't the expected one/);
+    // Only enforcing needs it.
+    assert.equal(run(core, "core", scriptCopy).status, 0);
+  }
+});
+
+test("the image carries the root certificate the readiness check reads", () => {
+  assert.match(readFileSync(new URL("../Dockerfile", import.meta.url), "utf8"), /COPY --from=builder .*\/app\/src\/lib\/app-attest\/apple-root\.ts \.\/src\/lib\/app-attest\/apple-root\.ts\n/);
 });

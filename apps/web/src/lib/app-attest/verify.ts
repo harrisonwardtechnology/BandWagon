@@ -1,7 +1,8 @@
 /**
  * Checks an App Attest attestation: Apple's word that a key was made inside the
- * Secure Enclave of a real device by our own app. It follows the nine steps in
- * Apple's "Validating apps that connect to your server".
+ * Secure Enclave of a real device by our own app. Then checks assertions: the
+ * requests that key signs afterwards. Both follow the steps in Apple's
+ * "Validating apps that connect to your server".
  *
  * Pure: no database, no environment and no network. The caller passes in the
  * roots to trust. The certificate chain is checked with node:crypto and not
@@ -10,7 +11,7 @@
  * chain when it's given no roots.
  */
 import crypto, { X509Certificate } from "node:crypto";
-import { convertCOSEtoPKCS, decodeAttestationObject, getCertificateInfo, parseAuthenticatorData } from "@simplewebauthn/server/helpers";
+import { convertCOSEtoPKCS, decodeAttestationObject, getCertificateInfo, isoCBOR, parseAuthenticatorData } from "@simplewebauthn/server/helpers";
 
 export type AttestReason =
   | "bad_format"
@@ -19,12 +20,14 @@ export type AttestReason =
   | "wrong_app"
   | "wrong_key"
   | "counter_not_zero"
-  | "wrong_environment";
+  | "wrong_environment"
+  | "bad_signature"
+  | "counter_replayed";
 
 export class AttestError extends Error {
   reason: AttestReason;
   constructor(reason: AttestReason) {
-    super(`App Attest attestation refused: ${reason}`);
+    super(`App Attest check refused: ${reason}`);
     this.name = "AttestError";
     this.reason = reason;
   }
@@ -63,7 +66,7 @@ function refuseUnless(condition: unknown, reason: AttestReason): asserts conditi
   if (!condition) throw new AttestError(reason);
 }
 
-/** Runs a parser over what was sent. Whatever it throws means the bytes weren't an attestation. */
+/** Runs a parser over what was sent. Whatever it throws means the bytes weren't what they should be. */
 function parse<T>(read: () => T): T {
   try {
     return read();
@@ -169,4 +172,56 @@ export async function verifyAttestation(
   refuseUnless(credentialPublicKey && publicKey.equals(parse(() => convertCOSEtoPKCS(credentialPublicKey))), "wrong_key");
 
   return { publicKey: new Uint8Array(publicKey), environment };
+}
+
+export type AssertionInput = {
+  assertion: Uint8Array;
+  /** What the phone should have signed, from signedPayload. */
+  payload: string;
+  /** The attested key: 65 bytes, as verifyAttestation returned it. */
+  publicKey: Uint8Array;
+  storedCount: number;
+};
+
+/** An app ID's SHA-256 (32 bytes), flags (1) and a counter (4). */
+const AUTHENTICATOR_DATA_BYTES = 37;
+
+/** The text a phone signs for one request. The body is hashed as UTF-8. */
+export function signedPayload(method: string, path: string, bodyText: string, challenge: string): string {
+  return [method.toUpperCase(), path, sha256(Buffer.from(bodyText)).toString("base64url"), challenge].join("\n");
+}
+
+function readAssertion(bytes: Uint8Array) {
+  return parse(() => {
+    const object: unknown = isoCBOR.decodeFirst(new Uint8Array(bytes));
+    refuseUnless(object instanceof Map, "bad_format");
+    const signature: unknown = object.get("signature");
+    const authenticatorData: unknown = object.get("authenticatorData");
+    refuseUnless(signature instanceof Uint8Array && authenticatorData instanceof Uint8Array, "bad_format");
+    refuseUnless(authenticatorData.length >= AUTHENTICATOR_DATA_BYTES, "bad_format");
+    // Read by position. parseAuthenticatorData expects a key when the flags
+    // promise one, and an assertion never carries it.
+    const data = Buffer.from(authenticatorData);
+    return { signature, authenticatorData: data, appIdHash: data.subarray(0, 32), counter: data.readUInt32BE(33) };
+  });
+}
+
+/** Throws a plain error, not an AttestError, when the stored key can't be read: that's our mistake and not the sender's. */
+function keyFromPoint(point: Uint8Array) {
+  const bytes = Buffer.from(point);
+  const [x, y] = [bytes.subarray(1, 33), bytes.subarray(33)].map((half) => half.toString("base64url"));
+  return crypto.createPublicKey({ key: { kty: "EC", crv: "P-256", x, y }, format: "jwk" });
+}
+
+/** The assertion's counter, to be stored. Throws AttestError unless this key signed this payload for our app, for the first time. */
+export function verifyAssertion({ assertion, payload, publicKey, storedCount }: AssertionInput, appId: string): { newCount: number } {
+  const key = keyFromPoint(publicKey);
+  const { signature, authenticatorData, appIdHash, counter } = readAssertion(assertion);
+
+  // The signature is over the nonce, which signing hashes once more.
+  const nonce = sha256(authenticatorData, sha256(Buffer.from(payload)));
+  refuseUnless(crypto.verify("sha256", nonce, key, signature), "bad_signature");
+  refuseUnless(sha256(Buffer.from(appId)).equals(appIdHash), "wrong_app");
+  refuseUnless(counter > storedCount, "counter_replayed");
+  return { newCount: counter };
 }

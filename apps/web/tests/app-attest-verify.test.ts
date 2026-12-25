@@ -4,8 +4,9 @@ import { readFileSync } from "node:fs";
 import net from "node:net";
 import test from "node:test";
 import { isoCBOR } from "@simplewebauthn/server/helpers";
-import { APPLE_APP_ATTEST_ROOT_PEM } from "../src/lib/app-attest/apple-root.ts";
-import { AttestError, verifyAttestation, type AttestationInput, type AttestationTrust, type AttestReason } from "../src/lib/app-attest/verify.ts";
+import { readBodyText } from "../src/lib/api-v1/policy.ts";
+import { APPLE_APP_ATTEST_ROOT_PEM, appleRootIsIntact } from "../src/lib/app-attest/apple-root.ts";
+import { AttestError, signedPayload, verifyAssertion, verifyAttestation, type AttestationInput, type AttestationTrust, type AttestReason } from "../src/lib/app-attest/verify.ts";
 
 // Made by scripts/make-app-attest-fixtures.mjs. Nothing in them is real.
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/app-attest/${name}`, import.meta.url), "utf8");
@@ -133,3 +134,113 @@ test("the committed Apple root is the real one", () => {
   assert.equal(root.subject, "CN=Apple App Attestation Root CA\nO=Apple Inc.\nST=California");
   assert.ok(root.ca && root.verify(root.publicKey));
 });
+
+test("the root's self-check notices a missing, broken or swapped certificate", () => {
+  assert.equal(appleRootIsIntact(), true);
+  for (const pem of ["", "not a certificate", APPLE_APP_ATTEST_ROOT_PEM.replace("MIIC", "MIID"), testRootPem]) {
+    assert.equal(appleRootIsIntact(pem), false, pem.slice(0, 40));
+  }
+});
+
+// ---- Signed Requests ----
+
+const { method, path, publicKeys, assertions } = JSON.parse(fixture("assertions.json"));
+const bytesOf = (base64: string) => new Uint8Array(Buffer.from(base64, "base64"));
+const publicKey = bytesOf(publicKeys.valid);
+const signed = (name: string) => ({
+  assertion: bytesOf(assertions[name].assertion),
+  payload: signedPayload(method, path, Buffer.from(assertions[name].body, "base64").toString(), assertions[name].challenge),
+  publicKey,
+  storedCount: 0,
+});
+const first = signed("first");
+
+test("the signed text is the method, path, body hash and challenge on four lines", () => {
+  // SHA-256 of nothing, in base64url.
+  assert.equal(signedPayload("post", "/api/v1/ping", "", "abc"), "POST\n/api/v1/ping\n47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU\nabc");
+});
+
+test("the key that signs requests is the one that was attested", async () => {
+  assert.deepEqual((await verifyAttestation(valid, trust)).publicKey, publicKey);
+});
+
+test("a valid assertion passes and moves the counter", () => {
+  assert.deepEqual(verifyAssertion(first, appId), { newCount: 1 });
+  assert.deepEqual(verifyAssertion({ ...signed("second"), storedCount: 1 }, appId), { newCount: 2 });
+  assert.deepEqual(verifyAssertion({ ...signed("highestCount"), storedCount: 0xfffffffe }, appId), { newCount: 0xffffffff });
+});
+
+test("the same assertion again is a replay, and so is any count that isn't higher", () => {
+  assert.throws(() => verifyAssertion({ ...first, storedCount: 1 }, appId), refusedFor("counter_replayed"));
+  assert.throws(() => verifyAssertion({ ...first, storedCount: 5 }, appId), refusedFor("counter_replayed"));
+  assert.throws(() => verifyAssertion(signed("countZero"), appId), refusedFor("counter_replayed"));
+});
+
+test("a different method, path, body or challenge breaks the signature", () => {
+  const { challenge } = assertions.first;
+  const body = Buffer.from(assertions.first.body, "base64").toString();
+  for (const payload of [
+    signedPayload("GET", path, body, challenge),
+    signedPayload("POST", "/api/v1/session", body, challenge),
+    signedPayload("POST", `${path}/`, body, challenge),
+    signedPayload("POST", path, `${body} `, challenge),
+    signedPayload("POST", path, "", challenge),
+    signedPayload("POST", path, body, "x"),
+    signedPayload("POST", path, body, assertions.second.challenge),
+  ]) {
+    assert.throws(() => verifyAssertion({ ...first, payload }, appId), refusedFor("bad_signature"), payload);
+  }
+});
+
+test("another key's signature and another app's ID are refused", () => {
+  assert.throws(() => verifyAssertion({ ...first, publicKey: bytesOf(publicKeys.development) }, appId), refusedFor("bad_signature"));
+  assert.throws(() => verifyAssertion(signed("development"), appId), refusedFor("bad_signature"));
+  assert.throws(() => verifyAssertion(first, "ABCDE12345.com.example.other"), refusedFor("wrong_app"));
+});
+
+/** The first assertion with some of its parts swapped. */
+function reassembled(change: { signature?: unknown; authenticatorData?: unknown }) {
+  const parts = isoCBOR.decodeFirst<Map<string, any>>(new Uint8Array(first.assertion));
+  for (const [name, value] of Object.entries(change)) parts.set(name, value);
+  return { ...first, assertion: isoCBOR.encode(parts as any) };
+}
+
+test("any changed byte of the signed data is refused", () => {
+  const { authenticatorData } = Object.fromEntries(isoCBOR.decodeFirst<Map<string, Uint8Array>>(new Uint8Array(first.assertion)));
+  assert.deepEqual(verifyAssertion(reassembled({}), appId), { newCount: 1 });
+  for (let i = 0; i < authenticatorData.length; i++) {
+    const changed = new Uint8Array(authenticatorData);
+    changed[i] ^= 1;
+    assert.throws(() => verifyAssertion(reassembled({ authenticatorData: changed }), appId), refusedFor("bad_signature"), `byte ${i}`);
+  }
+});
+
+test("anything that isn't an assertion is refused", () => {
+  const cbor = (value: unknown) => isoCBOR.encode(value as any);
+  for (const assertion of [new Uint8Array(), new Uint8Array([1, 2, 3]), new Uint8Array(300).fill(0x81), cbor("text"), cbor([1]), cbor(new Map()), first.assertion.slice(0, -1)]) {
+    assert.throws(() => verifyAssertion({ ...first, assertion }, appId), refusedFor("bad_format"), Buffer.from(assertion).toString("hex"));
+  }
+  for (const change of [{ signature: "text" }, { signature: undefined }, { authenticatorData: "text" }, { authenticatorData: new Uint8Array(36) }]) {
+    assert.throws(() => verifyAssertion(reassembled(change), appId), refusedFor("bad_format"));
+  }
+  for (const signature of [new Uint8Array(), new Uint8Array([1, 2, 3]), new Uint8Array(64)]) {
+    assert.throws(() => verifyAssertion(reassembled({ signature }), appId), refusedFor("bad_signature"));
+  }
+});
+
+test("a stored key that can't be read is our fault, not a refusal", () => {
+  assert.throws(() => verifyAssertion({ ...first, publicKey: new Uint8Array(65) }, appId), (error) => !(error instanceof AttestError));
+});
+
+for (const name of ["byteOrderMark", "invalidUtf8"]) {
+  test(`a body whose bytes are lost when it's read as text fails its signature: ${name}`, async () => {
+    const bytes = bytesOf(assertions[name].body);
+    const { challenge } = assertions[name];
+    // The phone did sign these exact bytes...
+    const bodyHash = crypto.createHash("sha256").update(bytes).digest("base64url");
+    assert.deepEqual(verifyAssertion({ ...signed(name), payload: `${method}\n${path}\n${bodyHash}\n${challenge}` }, appId), { newCount: 1 });
+    // ...but the server hashes the text it read, which is no longer them.
+    const text = await readBodyText(new Request(`https://bandwagon.club${path}`, { method, body: bytes }));
+    assert.throws(() => verifyAssertion({ ...signed(name), payload: signedPayload(method, path, text, challenge) }, appId), refusedFor("bad_signature"));
+  });
+}

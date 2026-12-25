@@ -1,12 +1,13 @@
 /**
  * The App Integrity Gate. App sign-in routes call checkAppIntegrity before they
  * do anything else. It has three modes: closed turns every request away,
- * enforce requires Apple's App Attest check, and off lets everything through
- * anywhere that isn't production. The app can register its key (see
- * app-attest/store.ts), but the check on each request isn't written yet, so
- * enforce turns every request away too.
+ * enforce lets through only requests signed by a registered copy of the app
+ * (see app-attest/store.ts), and off lets everything through anywhere that
+ * isn't production.
  */
 
+import { APPLE_APP_ATTEST_ROOT_PEM, appleRootIsIntact } from "./app-attest/apple-root.ts";
+import { verifyRequestAssertion, type AssertionStore } from "./app-attest/store.ts";
 import { buildAppleAppSiteAssociation } from "./apple-app-site-association.ts";
 
 export type IntegrityMode = "closed" | "enforce" | "off";
@@ -38,22 +39,25 @@ export function isTestDeployment(env: IntegrityEnv): boolean {
 
 /**
  * Closed by default. APP_ATTEST_MODE is compared exactly, with no trimming or
- * case folding, so a typo leaves the gate closed. enforce also needs a well
- * formed app ID, which is what Apple's answer is checked against. off never
- * opens outside a test deployment.
+ * case folding, so a typo leaves the gate closed. enforce also needs the two
+ * things Apple's answer is checked against: a well formed app ID and Apple's own
+ * root certificate. off never opens outside a test deployment.
  */
-export function integrityMode(env: IntegrityEnv): IntegrityMode {
+export function integrityMode(env: IntegrityEnv, appleRootPem: string = APPLE_APP_ATTEST_ROOT_PEM): IntegrityMode {
   if (env.APP_ATTEST_MODE === "enforce") {
     // The same test of the two values that publishes the app's association file.
-    return buildAppleAppSiteAssociation({ teamId: env.APPLE_TEAM_ID, bundleId: env.IOS_BUNDLE_ID }) ? "enforce" : "closed";
+    const appId = buildAppleAppSiteAssociation({ teamId: env.APPLE_TEAM_ID, bundleId: env.IOS_BUNDLE_ID });
+    return appId && appleRootIsIntact(appleRootPem) ? "enforce" : "closed";
   }
   return env.APP_ATTEST_MODE === "off" && isTestDeployment(env) ? "off" : "closed";
 }
 
-/** The request and its body text, exactly as sent, are for the App Attest check. Nothing reads them yet. */
-export async function checkAppIntegrity(request: Request, bodyText: string): Promise<IntegrityResult> {
+/** Whether this request may go on. bodyText is the body exactly as it was read, because the app signs it. Only unit tests pass a store. */
+export async function checkAppIntegrity(request: Request, bodyText: string, store?: AssertionStore): Promise<IntegrityResult> {
   // Pass process.env whole: Next bakes a directly named NEXT_PUBLIC_ variable
   // into the build, and the gate has to read what the server is running with.
-  if (integrityMode(process.env) === "off") return { ok: true, attestKeyId: null };
+  const mode = integrityMode(process.env);
+  if (mode === "off") return { ok: true, attestKeyId: null };
+  if (mode === "enforce") return verifyRequestAssertion(request, bodyText, store);
   return { ok: false, code: "unavailable", message: APP_UNAVAILABLE_MESSAGE };
 }
