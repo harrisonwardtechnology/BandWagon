@@ -25,6 +25,7 @@ There's no Sentry SDK and no third-party script. BandWagon posts Sentry "envelop
 |---|---|---|
 | Server | Every unhandled request error (the `onRequestError` hook). If `ERROR_MONITOR_INGEST_SECRET` isn't set, the error still goes to GlitchTip directly. | `server` |
 | Browser | Uncaught errors and unhandled promise rejections on BandWagon pages. They go through `/api/client-errors`, never straight from the browser to GlitchTip. | `browser` |
+| iPhone app | Problems the app reports. They go through `/api/v1/client-errors`, never straight from the phone to GlitchTip. See [Reporting a Problem](../API-V1.md#reporting-a-problem). | `app` |
 | Worker | Background jobs that fail every retry and go "dead". | `worker` |
 | Scheduled tasks | Any failed run (ride reminders, calendar sync, privacy maintenance, and so on). Tagged with `task`. | `scheduled-task` |
 | Process | Unhandled promise rejections and uncaught exceptions. | `server` / `worker` |

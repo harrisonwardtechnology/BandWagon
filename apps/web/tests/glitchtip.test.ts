@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { buildEnvelope, buildGlitchTipEvent, createThrottle, glitchTipAuthHeader, parseGlitchTipDsn, parseStackFrames, safeRoute } from "../src/lib/glitchtip-policy.ts";
+import { buildEnvelope, buildGlitchTipEvent, cleanReportText, createThrottle, glitchTipAuthHeader, parseGlitchTipDsn, parseStackFrames, safeRoute } from "../src/lib/glitchtip-policy.ts";
 
 test("DSNs parse into the envelope endpoint", () => {
   const dsn = parseGlitchTipDsn("https://abc123@glitchtip.bandwagon.club/7");
@@ -57,6 +57,28 @@ test("the throttle sends each fingerprint once per window and caps the total", (
   assert.equal(allow("c"), false, "cap reached");
   t = 60_000;
   assert.equal(allow("a"), true, "new window");
+});
+
+test("report text is cut and its control characters become spaces", () => {
+  assert.equal(cleanReportText("a\u0000b\u007fc\nd\te", 100), "a b c\nd\te");
+  assert.equal(cleanReportText("x".repeat(50), 10), "x".repeat(10));
+  assert.equal(cleanReportText(undefined, 10), "");
+});
+
+test("the website and the app clean reports the same way", async () => {
+  for (const path of ["client-errors", "v1/client-errors"]) {
+    const route = await readFile(new URL(`../src/app/api/${path}/route.ts`, import.meta.url), "utf8");
+    assert.match(route, /cleanReportText\(/, path);
+    assert.match(route, /8 \* 1024/, path);
+    assert.doesNotMatch(route, /insert into|recordApplicationError/i, path);
+  }
+});
+
+test("app reports are JavaScript, under a source of their own", () => {
+  const event = buildGlitchTipEvent({ eventId: "e3", source: "app", name: "Error", message: "x", route: "/rides?code=1" });
+  assert.equal(event.platform, "javascript");
+  assert.equal(event.tags.source, "app");
+  assert.equal(event.transaction, "/rides");
 });
 
 test("safeRoute drops query strings and fragments", () => {

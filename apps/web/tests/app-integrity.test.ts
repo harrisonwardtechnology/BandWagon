@@ -127,8 +127,12 @@ function fakeStore(key: Partial<AttestKey> = {}) {
   return { store, stored, used, calls };
 }
 
+/** Sets an enforcing server up, and returns what it logs. */
 function enforce(t: TestContext, env: Record<string, string | undefined> = {}) {
+  const logged: unknown[][] = [];
+  t.mock.method(console, "warn", (...line: unknown[]) => { logged.push(line); });
   setEnv(t, { APP_ATTEST_MODE: "enforce", NODE_ENV: "production", NEXT_PUBLIC_ENVIRONMENT: undefined, AUTH_SECRET: authSecret, ...appId, ...env });
+  return logged;
 }
 
 const refused = { ok: false, code: "not_allowed", message: "This copy of BandWagon can't be checked. Update the app and try again." };
@@ -231,6 +235,35 @@ test("the same request sent many times at once passes once", async (t) => {
   const answers = await Promise.all(Array.from({ length: 5 }, () => checkAppIntegrity(signedRequest(), textOf("first"), store)));
   assert.equal(answers.filter((answer) => answer.ok).length, 1);
   assert.equal(answers.filter((answer) => !answer.ok && answer.message === refused.message).length, 4);
+});
+
+test("each refused signed request logs one reason code and nothing else", async (t) => {
+  const logged = enforce(t);
+  const other = attestations.counterOne.keyId;
+  const refusals: [string, Request, Partial<AssertionStore>, Partial<AttestKey>][] = [
+    ["unknown_key", signedRequest("first", { headers: { "x-bandwagon-attest-key": other } }), {}, {}],
+    ["unknown_key", signedRequest(), {}, { revoked: true }],
+    ["unknown_key", signedRequest(), {}, { environment: "development" }],
+    ["bad_format", signedRequest("first", { headers: { "x-bandwagon-attest-assertion": "not base64!" } }), {}, {}],
+    ["bad_format", signedRequest("first", { headers: { "x-bandwagon-attest-assertion": "AQID" } }), {}, {}],
+    ["bad_challenge", signedRequest("first", { headers: { "x-bandwagon-attest-challenge": "made-up" } }), {}, {}],
+    ["bad_challenge", signedRequest(), { markChallengeUsed: async () => false }, {}],
+    ["bad_signature", signedRequest("first", { path: "/api/v1/auth/code/verify" }), {}, {}],
+    ["counter_replayed", signedRequest(), {}, { signCount: 1 }],
+    ["counter_replayed", signedRequest(), { advanceCounter: async () => false }, {}],
+  ];
+  for (const [reason, request, broken, key] of refusals) {
+    logged.length = 0;
+    assert.deepEqual(await checkAppIntegrity(request, textOf("first"), { ...fakeStore(key).store, ...broken }), refused, reason);
+    assert.deepEqual(logged, [["App Attest refused a request", { reason }]]);
+  }
+});
+
+test("a request that passes and one that was never signed log nothing", async (t) => {
+  const logged = enforce(t);
+  assert.equal((await checkAppIntegrity(signedRequest(), textOf("first"), fakeStore().store)).ok, true);
+  assert.deepEqual(await checkAppIntegrity(signInRequest(), "{}", fakeStore().store), refused);
+  assert.deepEqual(logged, []);
 });
 
 test("a development key passes where development keys are accepted", async (t) => {

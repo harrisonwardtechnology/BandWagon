@@ -4,14 +4,15 @@
  * Keep imports relative so unit tests can load this file.
  */
 import crypto from "node:crypto";
+import type Redis from "ioredis";
 // app-integrity.ts imports this file too, so use what comes from it inside functions only.
-import { isTestDeployment, type IntegrityEnv, type IntegrityResult } from "../app-integrity.ts";
+import { integrityMode, isTestDeployment, type IntegrityEnv, type IntegrityResult } from "../app-integrity.ts";
 import { buildAppleAppSiteAssociation } from "../apple-app-site-association.ts";
 import { getDb } from "../db.ts";
 import { privateHmac } from "../private-hash.ts";
-import { getRedis } from "../redis.ts";
+import { getRedis, withRedisTimeout } from "../redis.ts";
 import { APPLE_APP_ATTEST_ROOT_PEM } from "./apple-root.ts";
-import { AttestError, signedPayload, verifyAssertion, verifyAttestation, type AttestationInput, type AttestationTrust, type AttestEnvironment } from "./verify.ts";
+import { AttestError, signedPayload, verifyAssertion, verifyAttestation, type AttestationInput, type AttestationTrust, type AttestEnvironment, type AttestReason } from "./verify.ts";
 
 const CHALLENGE_MS = 5 * 60_000;
 /** A used challenge is remembered a little past its expiry, in case two servers' clocks differ. */
@@ -57,9 +58,14 @@ export function checkChallenge(challenge: string): boolean {
   return readChallenge(challenge) !== null;
 }
 
+async function rememberInRedis(redis: Redis, payload: string, keepUntil: number): Promise<boolean> {
+  if (redis.status === "wait") await redis.connect();
+  return (await redis.set(`v1:attest:used:${payload}`, "1", "PX", keepUntil - Date.now(), "NX")) === "OK";
+}
+
 /**
  * Uses a challenge up. True once, then false. Call it only after what the
- * challenge protects has verified. When Redis is configured but down this
+ * challenge protects has verified. When Redis is configured but down or hung this
  * throws, because looking anywhere else could let a challenge be used twice.
  */
 export async function markChallengeUsed(challenge: string): Promise<boolean> {
@@ -67,10 +73,7 @@ export async function markChallengeUsed(challenge: string): Promise<boolean> {
   if (!read) return false;
   const keepUntil = read.expiresAt + USED_MARGIN_MS;
   const redis = getRedis();
-  if (redis) {
-    if (redis.status === "wait") await redis.connect();
-    return (await redis.set(`v1:attest:used:${read.payload}`, "1", "PX", keepUntil - Date.now(), "NX")) === "OK";
-  }
+  if (redis) return withRedisTimeout(rememberInRedis(redis, read.payload, keepUntil));
   const marked = await dbRequired().query(
     `insert into app_attest_used_challenges (challenge,expires_at) values ($1,$2) on conflict (challenge) do nothing`,
     [read.payload,new Date(keepUntil)]
@@ -85,6 +88,11 @@ export function appAttestTrust(env: IntegrityEnv): AttestationTrust | null {
   return { roots: [APPLE_APP_ATTEST_ROOT_PEM], appId: association.webcredentials.apps[0], allowDevelopment: isTestDeployment(env) };
 }
 
+/** Leaves the reason in the server's log and nothing about who was refused. The app is never told. */
+function logRefusal(what: "a request" | "a registration", reason: AttestReason) {
+  if (integrityMode(process.env) === "enforce") console.warn(`App Attest refused ${what}`, { reason });
+}
+
 /** Stores an app install's key once its attestation verifies. False, with nothing stored, when it's refused. */
 export async function registerKey(input: AttestationInput, trust: AttestationTrust | null): Promise<boolean> {
   if (!trust || !checkChallenge(input.challenge)) return false;
@@ -92,8 +100,9 @@ export async function registerKey(input: AttestationInput, trust: AttestationTru
   try {
     verified = await verifyAttestation(input, trust);
   } catch (error) {
-    if (error instanceof AttestError) return false;
-    throw error;
+    if (!(error instanceof AttestError)) throw error;
+    logRefusal("a registration", error.reason);
+    return false;
   }
   if (!(await markChallengeUsed(input.challenge))) return false;
   // Registering a key again keeps its counter, so old assertions stay used, and never brings back a revoked key.
@@ -133,13 +142,36 @@ const assertionStore: AssertionStore = {
   },
 };
 
-/** The three App Attest headers, or null when one is missing or couldn't be right. */
+const isUsable = (key: AttestKey | null, allowDevelopment: boolean): key is AttestKey =>
+  key !== null && !key.revoked && (key.environment !== "development" || allowDevelopment);
+
+/** Whether a copy of the app registered this key and it still counts. Anyone can send a key ID, so this proves nothing about who's asking. */
+export async function isUsableKey(keyId: string): Promise<boolean> {
+  return KEY_ID_PATTERN.test(keyId) && isUsable(await assertionStore.findKey(keyId), isTestDeployment(process.env));
+}
+
+/** The three App Attest headers. Throws AttestError when one is missing or couldn't be right. */
 function readAssertionHeaders(headers: Headers) {
   const keyId = headers.get("x-bandwagon-attest-key") ?? "";
   const challenge = headers.get("x-bandwagon-attest-challenge") ?? "";
   const assertion = headers.get("x-bandwagon-attest-assertion") ?? "";
-  if (!KEY_ID_PATTERN.test(keyId) || !assertion || assertion.length > MAX_ASSERTION_LENGTH || !BASE64_PATTERN.test(assertion)) return null;
-  return checkChallenge(challenge) ? { keyId, challenge, assertion: Buffer.from(assertion, "base64") } : null;
+  if (!KEY_ID_PATTERN.test(keyId) || !assertion || assertion.length > MAX_ASSERTION_LENGTH || !BASE64_PATTERN.test(assertion)) throw new AttestError("bad_format");
+  if (!checkChallenge(challenge)) throw new AttestError("bad_challenge");
+  return { keyId, challenge, assertion: Buffer.from(assertion, "base64") };
+}
+
+/** The key that signed this request. Throws AttestError when the request is refused. */
+async function signingKey(request: Request, bodyText: string, trust: AttestationTrust, store: AssertionStore): Promise<string> {
+  const sent = readAssertionHeaders(request.headers);
+  const key = await store.findKey(sent.keyId);
+  if (!isUsable(key, trust.allowDevelopment)) throw new AttestError("unknown_key");
+
+  const payload = signedPayload(request.method, new URL(request.url).pathname, bodyText, sent.challenge);
+  const { newCount } = verifyAssertion({ assertion: sent.assertion, payload, publicKey: key.publicKey, storedCount: key.signCount }, trust.appId);
+
+  if (!(await store.markChallengeUsed(sent.challenge))) throw new AttestError("bad_challenge");
+  if (!(await store.advanceCounter(sent.keyId, newCount))) throw new AttestError("counter_replayed");
+  return sent.keyId;
 }
 
 /**
@@ -150,22 +182,13 @@ function readAssertionHeaders(headers: Headers) {
 export async function verifyRequestAssertion(request: Request, bodyText: string, store: AssertionStore = assertionStore): Promise<IntegrityResult> {
   const refused: IntegrityResult = { ok: false, code: "not_allowed", message: APP_REFUSED_MESSAGE };
   const trust = appAttestTrust(process.env);
-  const sent = readAssertionHeaders(request.headers);
-  if (!trust || !sent) return refused;
-
-  const key = await store.findKey(sent.keyId);
-  if (!key || key.revoked || (key.environment === "development" && !trust.allowDevelopment)) return refused;
-
-  const payload = signedPayload(request.method, new URL(request.url).pathname, bodyText, sent.challenge);
-  let newCount: number;
+  // Without an assertion it was never signed, so there's no reason worth logging.
+  if (!trust || !request.headers.get("x-bandwagon-attest-assertion")) return refused;
   try {
-    ({ newCount } = verifyAssertion({ assertion: sent.assertion, payload, publicKey: key.publicKey, storedCount: key.signCount }, trust.appId));
+    return { ok: true, attestKeyId: await signingKey(request, bodyText, trust, store) };
   } catch (error) {
-    if (error instanceof AttestError) return refused;
-    throw error;
+    if (!(error instanceof AttestError)) throw error;
+    logRefusal("a request", error.reason);
+    return refused;
   }
-
-  if (!(await store.markChallengeUsed(sent.challenge))) return refused;
-  if (!(await store.advanceCounter(sent.keyId, newCount))) return refused;
-  return { ok: true, attestKeyId: sent.keyId };
 }

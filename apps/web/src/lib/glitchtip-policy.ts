@@ -48,6 +48,11 @@ export function parseStackFrames(stack: string | null | undefined): Frame[] {
   return frames.reverse();
 }
 
+/** Text a browser or phone sent about a problem: control characters become spaces and the rest is cut. buildGlitchTipEvent redacts it. */
+export function cleanReportText(value: unknown, max: number) {
+  return String(value ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ").slice(0, max);
+}
+
 /** Drop query strings and fragments, then redact, so ride refs in paths are the most that leaks. */
 export function safeRoute(value: string | null | undefined) {
   return redactApplicationErrorText(String(value || "unknown").split(/[?#]/)[0]).slice(0, 300);
@@ -60,7 +65,7 @@ export type GlitchTipEventInput = {
   route?: string | null;
   method?: string | null;
   level?: "fatal" | "error" | "warning" | "info";
-  source: "server" | "browser" | "worker" | "scheduled-task";
+  source: "server" | "browser" | "app" | "worker" | "scheduled-task";
   tags?: Record<string, string | number | boolean | null | undefined>;
   environment?: string;
   release?: string | null;
@@ -84,7 +89,7 @@ export function buildGlitchTipEvent(input: GlitchTipEventInput) {
   return {
     event_id: input.eventId,
     timestamp: (input.timestamp || new Date()).toISOString(),
-    platform: input.source === "browser" ? "javascript" : "node",
+    platform: input.source === "browser" || input.source === "app" ? "javascript" : "node",
     level: input.level || "error",
     logger: `bandwagon.${input.source}`,
     environment: input.environment || "production",

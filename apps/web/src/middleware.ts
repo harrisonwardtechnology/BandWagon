@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { problemResponse } from "@/lib/api-v1/policy";
+import { isWrongV1Method } from "@/lib/api-v1/route-methods";
 import { legacyRedirectTarget, platformHostSet } from "@/lib/platform-hosts";
 import { hostKind, robotsHeaderFor } from "@/lib/seo-policy";
 import { supportModeBlocks } from "@/lib/support-mode-policy";
@@ -19,6 +21,8 @@ export function middleware(request:NextRequest){
   const pathname=request.nextUrl.pathname;
   const moved=legacyRedirectTarget({host,pathname,search:request.nextUrl.search,method:request.method});
   if(moved)return NextResponse.redirect(moved,308);
+  // Next answers a method a route doesn't have with an empty 405, and never tries the v1 catch-all for it.
+  if(isWrongV1Method(request.method,pathname))return problemResponse("bad_request","That can't be done at this address.");
   const supportToken=request.cookies.get(SUPPORT_COOKIE)?.value;
   if(!supportToken||!supportModeBlocks({method:request.method,pathname}))return withRobotsHeader(NextResponse.next(),host,pathname);
   if(pathname.startsWith('/api/')){

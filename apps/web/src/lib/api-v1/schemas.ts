@@ -20,7 +20,7 @@ const device = z.object({
 }).strict().optional();
 
 export const codeVerifyRequest = z.object({
-  challengeId: z.string().max(64).describe("The challengeId from POST /api/v1/auth/code/request."),
+  challengeId: id.describe("The challengeId from POST /api/v1/auth/code/request."),
   code: z.string().max(16).describe("The six digit code."),
   device,
 }).strict();
@@ -43,6 +43,14 @@ export const attestRegisterRequest = z.object({
 
 export const deletionRequest = z.object({
   confirmation: z.string().max(100).describe("The words DELETE MY ACCOUNT, typed by the person."),
+}).strict();
+
+/** Long text is cut, not refused. The route holds the whole body to 8 KB. */
+export const clientErrorRequest = z.object({
+  message: z.string().min(1).describe("What went wrong. Cut to 1,000 characters."),
+  stack: z.string().nullish().describe("Where in the code. Cut to 6,000 characters."),
+  screen: z.string().nullish().describe("The screen's route, without anything personal in it. Cut to 300 characters."),
+  appVersion: z.string().describe("Digits and dots, with an optional build number."),
 }).strict();
 
 // ---- Answers ----

@@ -22,7 +22,12 @@ export type AttestReason =
   | "counter_not_zero"
   | "wrong_environment"
   | "bad_signature"
-  | "counter_replayed";
+  | "counter_replayed"
+  // These two are about a request's key and challenge, which store.ts looks up.
+  /** Never registered, revoked, or a development key where those aren't accepted. */
+  | "unknown_key"
+  /** Not one of ours, expired or used before. */
+  | "bad_challenge";
 
 export class AttestError extends Error {
   reason: AttestReason;

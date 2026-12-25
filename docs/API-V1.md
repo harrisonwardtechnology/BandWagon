@@ -48,7 +48,7 @@ The two are kept apart. An app token is refused as a website cookie, and a websi
 
 Both code routes, both passkey sign-in routes and both App Attest routes check this gate before they look at what you sent. Two exceptions come first: a body over 16 KB and broken JSON answer `bad_request` even when the gate is closed. `APP_ATTEST_MODE` picks one of three modes:
 
-- **Closed (the default).** Blank or anything unrecognized. All six routes answer `unavailable` with "BandWagon for iPhone isn't available yet."
+- **Closed (the default).** Blank or anything unrecognized. All six routes answer `unavailable` with "BandWagon for iPhone isn't available yet." So does [reporting a problem](#reporting-a-problem).
 - **Enforce.** `APP_ATTEST_MODE=enforce` lets through only requests [signed by a registered copy of the app](#signing-a-sign-in-request). It needs a well formed `APPLE_TEAM_ID` and `IOS_BUNDLE_ID`, and Apple's root certificate has to match its known fingerprint. Without all of that the gate stays closed and the readiness check fails. The value has to be exactly `enforce`: `Enforce` or `enforce ` keeps the gate closed, and the readiness check fails to point it out.
 - **Off.** `APP_ATTEST_MODE=off` opens the gate for local development, tests and staging. It has no effect in production.
 
@@ -92,6 +92,8 @@ POST
 
 A missing header, a key the server doesn't know or has revoked, an old or used challenge, a bad signature and a repeated counter all get one answer: `not_allowed`, "This copy of BandWagon can't be checked. Update the app and try again." Before showing that, the app can try once more with a new challenge.
 
+With the gate set to `enforce`, the server's log says why each signed request or registration was refused, as one short code like `bad_signature` or `unknown_key`. It never holds the key, the address or a token. Look there first when a real iPhone is refused.
+
 **Not proven yet:** we're assuming the phone library hands this text to Apple as UTF-8 and that Apple signs its SHA-256. The tests use made-up keys that follow that rule. Only a run on a real iPhone can prove it.
 
 ## The Community Header
@@ -103,7 +105,7 @@ Routes about one community need `X-BandWagon-Organization` set to that community
 
 ## Sending Requests
 
-Send JSON, no larger than 16 KB. The sign-in and App Attest registration routes refuse fields they don't know.
+Send JSON, no larger than 16 KB, or 8 KB for a problem report. The sign-in, App Attest registration and problem report routes refuse fields they don't know.
 
 ## Problems
 
@@ -117,30 +119,31 @@ The app should decide what to do from `code`. `message` is written for people.
 
 | Code | Status | What It Means |
 | --- | --- | --- |
-| `bad_request` | 400 | Something sent was missing or wrong |
+| `bad_request` | 400 | Something sent was missing or wrong, or this path doesn't have that method |
 | `not_signed_in` | 401 | No working sign-in, so sign in again. Also a passkey that didn't work |
 | `not_allowed` | 403 | No access to that community, this copy of the app can't be checked, adding a passkey needs a newer sign-in, or something blocks deleting the account |
-| `not_found` | 404 | There's no such thing on this account |
+| `not_found` | 404 | There's no such thing on this account, or no such path |
 | `too_many_requests` | 429 | Slow down. `retry-after` says how many seconds to wait |
 | `unavailable` | 503 | This isn't open right now |
 | `server_problem` | 500 | Something failed on our side |
 
-A path that doesn't exist, or a method a path doesn't offer, is answered by the web server and doesn't use this shape.
+A path under `/api/v1/` that doesn't exist is `not_found`, whatever is sent to it. A real path with a method it doesn't have is `bad_request`, because version 1 has no code for a 405. Neither needs a sign-in or touches the database. The first comes from the catch-all route, `src/app/api/v1/[...rest]/route.ts`. The second comes from the middleware, because Next never tries a catch-all when the path is real. A new route or method has to be added to `src/lib/api-v1/route-methods.ts` too, or the middleware refuses it. A unit test checks that.
 
-None of the API's own answers may be cached. Each one carries `cache-control: no-store, private` and `x-robots-tag: noindex, nofollow`. Unknown paths and wrong methods are answered by the web server itself, so don't expect the API's headers on them.
+None of the API's answers may be cached. Each one carries `cache-control: no-store, private` and `x-robots-tag: noindex, nofollow`, unknown paths and wrong methods included.
 
 ## Limits
 
-- **Signed-in requests:** 120 a minute for each account, shared by all of that account's phones. Limits are never counted by network address. If Redis is down, requests are let through and the failure is reported.
+- **Signed-in requests:** 120 a minute for each account, shared by all of that account's phones. Limits are never counted by network address. If Redis is down, requests are let through. After 3 failures in a row the server stops asking Redis for 30 seconds, then tries it with one request at a time. An outage is reported once, when that starts, and not again until Redis has answered.
 - **Codes for one address:** 5 in 15 minutes for one email address or mobile number. The app and the website count their own, so neither uses up the other's.
 - **Wrong codes for one address:** 10 in 24 hours through the app, across all of its codes and every phone. After that even a right code gets the usual "That code didn't work" answer until the oldest wrong ones are a day past expiring. The website isn't affected, so the person can still sign in there.
 - **One copy of the app:** 10 codes an hour, 30 codes a day and 10 wrong codes a day. These follow the app's registered key, so they apply when the gate is set to `enforce`.
 - **Passkey sign-ins:** one copy of the app can start 20 an hour, counted by its registered key when the gate is set to `enforce`.
 - **Adding a passkey:** 10 tries an hour for each account, shared with the website.
 - **Data exports:** 5 an hour for each account through the app.
+- **Problem reports:** 20 an hour for each account, or for each copy of the app when nobody is signed in. With the gate off, reports with neither share 60 an hour. If Redis is down, reports are let through.
 - **Everyone together:** `APP_SIGNIN_DAILY_CAP` codes a day through the app, 2000 when it's blank.
 
-Asking for too many codes is `too_many_requests` with `retry-after`. The hourly and daily counts are for clock hours and UTC days, and they live in Redis. If Redis is down, nobody gets past a count it can't check, and the answer is `unavailable`. With `enforce`, the App Attest check needs Redis first and answers `server_problem`. With `enforce` and no `REDIS_URL`, both code routes and both passkey sign-in routes answer `unavailable`. With the gate off and no `REDIS_URL`, the counts kept in Redis are skipped.
+Asking for too many codes is `too_many_requests` with `retry-after`. The hourly and daily counts are for clock hours and UTC days, and they live in Redis. If Redis is down, nobody gets past a sign-in or export count that can't be checked, and the answer is `unavailable`. Every limit and the used-challenge check wait 150 ms for Redis at most, so a hung Redis counts as down and can't hold a request or a database connection. With `enforce`, the App Attest check needs Redis first and answers `server_problem`. With `enforce` and no `REDIS_URL`, both code routes and both passkey sign-in routes answer `unavailable`. With the gate off and no `REDIS_URL`, the counts kept in Redis are skipped.
 
 ## Routes
 
@@ -164,6 +167,7 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 | DELETE | `/api/v1/account/deletion/{id}` | Yes | No | Cancels a scheduled deletion |
 | GET | `/api/v1/dashboard` | Yes | Yes | A family's rides in one community |
 | GET | `/api/v1/ping` | Yes | Yes | Checks a sign-in and a community |
+| POST | `/api/v1/client-errors` | No | No | Reports a problem in the app |
 | GET | `/api/v1/openapi.json` | No | No | The OpenAPI document |
 
 ## Phones on an Account
@@ -187,6 +191,18 @@ These four routes do what Privacy and Data does on the website, for the person w
 
 Each export, scheduled deletion and cancellation writes the same audit row as on the website.
 
+## Reporting a Problem
+
+`POST /api/v1/client-errors` takes `message`, `appVersion` and, when there are any, `stack` and `screen`. The answer is `{ "ok": true }`. The whole body can be 8 KB. `appVersion` has to look like `1.0.0` or `1.0.0 (14)`.
+
+- Signed in, send the bearer token as usual. Not signed in, send `X-BandWagon-Attest-Key` with the registered key's ID. The request isn't signed, so the key only decides whose count it goes on.
+- With neither, or with a key that's unknown or revoked, the answer is `not_allowed`. Only a server with the gate off takes those.
+- The report goes to GlitchTip and isn't stored in BandWagon. It's cleaned the same way as the website's reports: email addresses, phone numbers, six digit codes and tokens are taken out. Nothing says which account or key it came from. The app still shouldn't put anything personal in `message` or `screen`.
+
+## Failed Code Deliveries
+
+The app's code request answers before the email or text is sent, so a delivery that fails can't be shown to the person. The server closes that code, so it can't be used, and reports "A sign-in code couldn't be delivered" with the challenge ID and the channel (`app`) only.
+
 ## Support Mode
 
 Version 1 ignores the Support Mode cookie, so it can't show another person's information through Support Mode. Paths under `/api/v1/` are also exempt from the Support Mode write block. Every other API write is still blocked during Support Mode, apart from ending Support Mode.
@@ -197,28 +213,28 @@ App sign-in is closed in production today, so none of this is live. All of these
 
 - [ ] The App Attest check is built and proven on a real iPhone. Both halves are built, registering a key and checking each sign-in request, but neither has met a real iPhone.
 - [ ] A person has compared the fingerprint in `apps/web/src/lib/app-attest/apple-root.ts` with the Apple App Attestation Root CA on Apple's Private PKI page. Our copy came from two npm packages and not from Apple directly. Do this before setting `enforce`.
+- [ ] The readiness check (`npm run release:check-env`) has passed inside the built image with the production settings and `APP_ATTEST_MODE=enforce`.
 - [x] There's a cap on wrong codes for each address: 10 in 24 hours through the app.
 - [x] App code requests can't use up a person's website sign-in codes.
 - [x] There's a cap on how many code requests and wrong tries one app install can make, and a daily total.
 - [x] A lost phone can be signed out from the website, under Settings, Security.
-- [ ] Failed code deliveries are reported, without the address or the code.
-- [ ] A test shows that an undelivered code is closed.
+- [x] Failed code deliveries are reported, without the address or the code.
+- [x] A test shows that an undelivered code is closed.
 - [x] Refused codes take a fixed minimum time to answer.
 - [x] Sign-out and its audit row happen in one transaction, with the same lock order as device removal.
 - [x] The session and device are cleaned up if something fails after sign-in is committed.
 - [x] We've decided whether the app may finish a sign-up started on the website: it can't, but a managed student's first sign-in works.
 - [x] Typed errors keep their status (for passkeys).
 - [ ] Passkey sign-in and adding a passkey are proven on a real iPhone. The tests use made-up passkeys.
-- [ ] A catch-all makes unknown v1 paths and wrong methods answer in the v1 shape.
-- [ ] The Redis limit check has a short timeout and a circuit breaker, and sends one error report for each outage instead of one for each request.
+- [x] Unknown v1 paths and wrong methods answer in the v1 shape.
+- [x] The Redis limit check has a short timeout and a circuit breaker, and sends one error report for each outage instead of one for each request.
 - [x] Phones with no live session are hidden or marked in the device list.
-- [ ] The OpenAPI document is polished before the app builds a client from it: `challengeId` and `{id}` marked as UUIDs, operation IDs and the `retry-after` header.
+- [x] The OpenAPI document is polished before the app builds a client from it: `challengeId` and `{id}` marked as UUIDs, operation IDs and the `retry-after` header.
 
 ## Later
 
 - Derive the v1 TypeScript types from the schemas.
 - Purge removed phones with old sessions.
-- Group error reports by route template.
 - Build the OpenAPI document once instead of for each request.
 - Move to a typed, people-facing error before ride writes arrive.
 - Scope `people` in the dashboard to the selected community.

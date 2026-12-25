@@ -5,6 +5,7 @@ import { decryptSensitive, encryptSensitive, lookupHash } from "@/lib/data-secur
 import { sendEmailNotification } from "@/lib/email-send";
 import { sendTwilioNotification } from "@/lib/twilio-send";
 import { normalizePhone } from "@/lib/accounts";
+import { recordApplicationError } from "@/lib/error-monitoring";
 import { checkSignInLimit, recordWrongCode } from "@/lib/api-v1/sign-in-limits";
 import { sessionLifetimeDays, TooManyRequestsError } from "@/lib/auth-policy";
 import type { AppClient, ClientKind } from "@/lib/session-client-policy";
@@ -259,9 +260,18 @@ export async function requestOtp(input: {
     if (deliverCode && !accepted) await db.query(`update auth_otp_challenges set consumed_at=now() where id=$1`, [id]);
   };
 
+  /** Nobody is waiting for the answer any more, so a code that wasn't sent is reported. The error never says who it was for, and neither does the reason we were given. */
+  const deliverUnattended = async () => {
+    if (await deliver() || !deliverCode) return;
+    // If closing the challenge fails here, it expires unused like any other.
+    await Promise.allSettled([
+      closeUndelivered(false),
+      recordApplicationError(new Error("A sign-in code couldn't be delivered"), { metadata: { challengeId: id, channel } }),
+    ]);
+  };
+
   let deliveryAccepted = false;
-  // If closing the challenge fails here, it expires unused like any other.
-  if (input.deliverInBackground) void deliver().then(closeUndelivered).catch(() => {});
+  if (input.deliverInBackground) void deliverUnattended();
   else deliveryAccepted = await deliver();
 
   const minimumResponseMs = 500;

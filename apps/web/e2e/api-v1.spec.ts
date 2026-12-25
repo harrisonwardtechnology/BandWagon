@@ -8,8 +8,12 @@ import { POST as websiteOtp } from "../src/app/api/auth/otp/route";
 import { GET as appExport } from "../src/app/api/v1/account/export/route";
 import { POST as appCodeRequest } from "../src/app/api/v1/auth/code/request/route";
 import { POST as appCodeVerify } from "../src/app/api/v1/auth/code/verify/route";
+import { POST as appClientErrors } from "../src/app/api/v1/client-errors/route";
+import { DELETE as appDeviceRemoval } from "../src/app/api/v1/devices/[id]/route";
+import { GET as appPing } from "../src/app/api/v1/ping/route";
 import { POST as appPasskeyOptions } from "../src/app/api/v1/auth/passkey/options/route";
 import { POST as appPasskeyVerify } from "../src/app/api/v1/auth/passkey/verify/route";
+import { v1Routes } from "../src/lib/api-v1/openapi";
 import * as schemas from "../src/lib/api-v1/schemas";
 import { issueChallenge, markChallengeUsed, registerKey, verifyRequestAssertion } from "../src/lib/app-attest/store";
 import { identityForSessionToken } from "../src/lib/auth";
@@ -265,9 +269,9 @@ test("cookies alone never sign in to v1, and a support cookie is ignored", async
 });
 
 test("a support cookie doesn't block v1 writes, and still blocks every other API write", async () => {
-  // ping only has GET, so a write that gets past the middleware is a 405.
+  // ping only has GET, so a write that isn't blocked is a bad request.
   const v1Write = await api.post("/api/v1/ping", { headers: { cookie: "bw_support=anything" }, data: {} });
-  expect(v1Write.status()).toBe(405);
+  expect(v1Write.status()).toBe(400);
   expect(v1Write.headers()["x-bandwagon-support-mode"]).toBeUndefined();
 
   const siteWrite = await api.post("/api/product", { headers: { cookie: "bw_support=anything" }, data: {} });
@@ -2011,4 +2015,299 @@ test("removing a phone while it signs out never fails", async () => {
     expect(audits, `audit rows ${round}`).toBe(1);
   }
   expect((await signedOutAudits(personId)).rowCount! + (await pool.query("select 1 from audit_events where actor_person_id=$1 and action='app_device_removed'", [personId])).rowCount!).toBe(rounds);
+});
+
+// ---- Edges ----
+
+const noSuchPath = { error: { code: "not_found", message: "There's nothing at this address." } };
+const wrongMethod = { error: { code: "bad_request", message: "That can't be done at this address." } };
+const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+const expectPrivate = (res: APIResponse, name: string) => {
+  expect(res.headers()["cache-control"], name).toBe("no-store, private");
+  expect(res.headers()["x-robots-tag"], name).toBe("noindex, nofollow");
+};
+
+test("an unknown v1 path is not found in the v1 shape, whatever is sent to it", async () => {
+  for (const path of ["/api/v1/nope", "/api/v1/devices/a/b", "/api/v1/auth", "/api/v1/account/nope?x=1"]) {
+    for (const method of [...METHODS, "OPTIONS"]) {
+      const res = await api.fetch(path, { method });
+      expect(res.status(), `${method} ${path}`).toBe(404);
+      expect(await res.json()).toEqual(noSuchPath);
+      expectPrivate(res, `${method} ${path}`);
+    }
+  }
+  const head = await api.head("/api/v1/nope");
+  expect(head.status()).toBe(404);
+  expectPrivate(head, "HEAD");
+  for (const data of ["{broken", "a".repeat(20 * 1024)]) {
+    const res = await api.post("/api/v1/nope", { headers: { "content-type": "application/json", authorization: "Bearer nonsense" }, data: Buffer.from(data) });
+    expect(res.status()).toBe(404);
+    expect(await res.json()).toEqual(noSuchPath);
+  }
+});
+
+const madeUpPath = (path: string) => path.replace("{id}", "00000000-0000-4000-8000-000000000000");
+
+test("every v1 route answers a method it doesn't have as a bad request", async () => {
+  for (const path of new Set(v1Routes.map((route) => route.path))) {
+    const has = v1Routes.filter((route) => route.path === path).map((route) => route.method as string);
+    for (const method of METHODS.filter((name) => !has.includes(name))) {
+      const res = await api.fetch(madeUpPath(path), { method });
+      expect(res.status(), `${method} ${path}`).toBe(400);
+      expect(await res.json(), `${method} ${path}`).toEqual(wrongMethod);
+      expectPrivate(res, `${method} ${path}`);
+    }
+  }
+});
+
+test("no real v1 route or method is answered by the catch-all", async () => {
+  // Nobody is signed in and nothing is sent, so none of these can change anything.
+  for (const { method, path } of v1Routes) {
+    const res = await api.fetch(madeUpPath(path), { method });
+    const body = await res.json();
+    expect(body, `${method} ${path}`).not.toEqual(noSuchPath);
+    expect(body, `${method} ${path}`).not.toEqual(wrongMethod);
+    expect([200, 400, 401, 403, 503], `${method} ${path} answered ${res.status()}`).toContain(res.status());
+  }
+  expect((await api.head("/api/v1/openapi.json")).status()).toBe(200);
+});
+
+const hung = () => new Promise<never>(() => {});
+const redisHung = "Redis didn't answer within 150 ms";
+const forgetReport = (message: string) => pool.query("delete from application_errors where message=$1 returning route_path,occurrence_count::int as times,metadata", [message]);
+
+test("a hung Redis slows the account limit down three times, then not at all, and is reported once", async () => {
+  test.skip(!process.env.REDIS_URL, "needs Redis");
+  await forgetReport(redisHung);
+  const ping = () => appPing(new Request(`${baseURL}/api/v1/ping`, { headers: { ...bearer(appTokenA), "x-bandwagon-organization": orgA } }), { params: Promise.resolve({}) });
+  expect((await ping()).status).toBe(200);
+  await withBroken(getRedis() as never, "incr", hung, async () => {
+    for (let i = 0; i < 3; i++) {
+      const startedAt = performance.now();
+      expect((await ping()).status).toBe(200);
+      expect(performance.now() - startedAt).toBeLessThan(1500);
+    }
+    const startedAt = performance.now();
+    for (let i = 0; i < 10; i++) expect((await ping()).status).toBe(200);
+    // Waiting on Redis each time would take at least 1,500 ms.
+    expect(performance.now() - startedAt).toBeLessThan(1400);
+  });
+  expect((await forgetReport(redisHung)).rows).toEqual([{ route_path: "/api/v1/ping", times: 1, metadata: {} }]);
+});
+
+test("with Redis hung, app sign-in answers unavailable soon and holds no database connection", async () => {
+  test.skip(!process.env.REDIS_URL, "needs Redis");
+  await forgetReport(redisHung);
+  const identifier = `hung-${runId}@example.org`;
+  const { challengeId, code, wrongCode } = await seedCode(accountA);
+  const verify = (sent: string) => verifyOtp({ challengeId, code: sent, channel: "app", attestKeyId: `hung-${runId}` });
+  const soon = async (run: () => Promise<unknown>) => {
+    const startedAt = performance.now();
+    await run();
+    expect(performance.now() - startedAt).toBeLessThan(1500);
+  };
+  await withBroken(getRedis() as never, "incr", hung, async () => {
+    await soon(async () => {
+      const res = await sendWithGateOff(appCodeRequest, { identifier });
+      expect(res.status).toBe(503);
+      expect((await res.json()).error.code).toBe("unavailable");
+    });
+    // The right code needs no count written, so only a wrong one gets this far.
+    await soon(() => expect(verify(wrongCode)).rejects.toMatchObject({ code: "unavailable" }));
+  });
+  await withBroken(getRedis() as never, "get", hung, () => soon(() => expect(verify(code)).rejects.toMatchObject({ code: "unavailable" })));
+  expect(await challengesFor(identifier)).toBe(0);
+  expect((await challengeRow(challengeId)).consumed_at).toBeNull();
+  const db = getDb()!;
+  expect(db.totalCount - db.idleCount).toBe(0);
+  expect((await forgetReport(redisHung)).rows).toHaveLength(1);
+});
+
+test("a challenge can't be used while Redis is hung", async () => {
+  test.skip(!process.env.REDIS_URL, "needs Redis");
+  await withBroken(getRedis() as never, "set", hung, async () => {
+    const startedAt = performance.now();
+    await expect(markChallengeUsed(issueChallenge())).rejects.toThrow(redisHung);
+    expect(performance.now() - startedAt).toBeLessThan(1000);
+  });
+});
+
+const undelivered = "A sign-in code couldn't be delivered";
+
+test("a code that couldn't be delivered is closed, and reported without the address", async () => {
+  await forgetReport(undelivered);
+  const account = await seedAccount(`Adult Undelivered ${runId}`, orgA);
+  const address = `undelivered-${runId}@example.org`;
+  await pool.query("insert into emails(person_id,normalized_email,verified_at,visibility) values($1,$2,now(),'hidden')", [await personIdFor(account), address]);
+  const realFetch = globalThis.fetch;
+  // With no mail service set up nothing is sent. With one, it's refused here.
+  globalThis.fetch = async () => Response.json({ data: { error: `${address} was rejected` } }, { status: 400 });
+  let challengeId = "";
+  try {
+    const res = await sendWithGateOff(appCodeRequest, { identifier: address });
+    expect(res.status).toBe(200);
+    challengeId = (await res.json()).challengeId;
+    await expect.poll(async () => (await challengeRow(challengeId)).consumed_at).not.toBeNull();
+    // Someone without an account was never sent anything, so there's nothing to report.
+    expect((await sendWithGateOff(appCodeRequest, { identifier: `nobody-${runId}@example.org` })).status).toBe(200);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+
+  // Nobody ever saw the code, so give it one we know.
+  const code = "123456";
+  await pool.query("update auth_otp_challenges set code_hash=$2 where id=$1", [challengeId, crypto.createHmac("sha256", authSecret!).update(`${challengeId}:${code}`).digest("hex")]);
+  const res = await sendWithGateOff(appCodeVerify, { challengeId, code });
+  expect(res.status).toBe(400);
+  expect(await res.json()).toEqual(refusedCode);
+  expect((await pool.query("select 1 from auth_sessions where user_account_id=$1", [account])).rowCount).toBe(0);
+
+  const report = await pool.query("select * from application_errors where message=$1", [undelivered]);
+  expect(report.rows).toHaveLength(1);
+  expect(Number(report.rows[0].occurrence_count)).toBe(1);
+  expect(report.rows[0].metadata).toEqual({ challengeId, channel: "app" });
+  expect(JSON.stringify(report.rows[0])).not.toContain("undelivered-");
+  await forgetReport(undelivered);
+});
+
+test("error reports group by route and leave out the ID in the path", async () => {
+  const failure = "forced grouping failure"; // The run ID would be redacted as a phone number
+  await forgetReport(failure);
+  // pg's own query() calls connect with a callback. Only revokeDevice calls it without one.
+  await withBroken(getDb() as never, "connect", (connect, ...args) => args.length ? connect(...args) : Promise.reject(new TypeError(failure)), async () => {
+    for (const id of [crypto.randomUUID(), crypto.randomUUID()]) {
+      const res = await appDeviceRemoval(new Request(`${baseURL}/api/v1/devices/${id}`, { method: "DELETE", headers: bearer(appTokenA) }), { params: Promise.resolve({ id }) });
+      expect(res.status).toBe(500);
+    }
+  });
+  expect((await forgetReport(failure)).rows).toEqual([{ route_path: "/api/v1/devices/[id]", times: 2, metadata: {} }]);
+});
+
+/** Stands in for GlitchTip and keeps the events it's sent. */
+async function withGlitchTip(run: (events: Record<string, any>[]) => Promise<void>) {
+  const events: Record<string, any>[] = [];
+  const server = http.createServer(async (req, res) => {
+    let text = "";
+    for await (const chunk of req) text += chunk;
+    events.push(JSON.parse(text.split("\n")[2]));
+    res.end("{}");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as { port: number };
+  try {
+    await withEnv({ GLITCHTIP_DSN: `http://made-up@127.0.0.1:${port}/1` }, () => run(events));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+let reportNumber = 0;
+/** GlitchTip gets the same error once a minute, so each report says something new. */
+const appReport = (change: Record<string, unknown> = {}) => ({ message: `report ${++reportNumber} in ${runId}`, appVersion: "1.0.0 (14)", ...change });
+const postReport = (data: unknown, headers: Record<string, string> = {}) => send(appClientErrors, JSON.stringify(data), headers, "/api/v1/client-errors");
+
+test("with the app gate closed, a problem report answers unavailable and goes nowhere", async () => {
+  await withGlitchTip((events) => withEnv({ APP_ATTEST_MODE: undefined }, async () => {
+    await withBroken(getDb() as never, "query", () => { throw new Error("the database was asked"); }, async () => {
+      for (const data of [appReport(), { anything: true }]) {
+        const res = await postReport(data, bearer(appTokenA));
+        expect(res.status).toBe(503);
+        expect(await res.json()).toEqual(gateClosed);
+      }
+    });
+    expect(events).toEqual([]);
+  }));
+});
+
+test("a problem report is scrubbed, sent on and stored nowhere", async () => {
+  const errors = async () => (await pool.query("select coalesce(sum(occurrence_count),0)::int as count from application_errors")).rows[0].count;
+  const before = await errors();
+  await withGlitchTip((events) => withEnv(gateOff, async () => {
+    const res = await postReport(appReport({
+      message: `Can't reach jane@example.com at +1 (469) 555-0123, code 482913 ${runId}`,
+      stack: "Error: jane@example.com\n    at load (/app/main.jsbundle:10:5)",
+      screen: "/rides?token=secret123",
+    }), bearer(appTokenA));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(events).toHaveLength(1);
+    expect(events[0].tags).toMatchObject({ source: "app", app_version: "1.0.0 (14)", route: "/rides" });
+    expect(events[0].exception.values[0].stacktrace.frames).toHaveLength(1);
+    const text = JSON.stringify(events[0]);
+    for (const leak of ["jane@", "555-0123", "482913", "secret123", accountA, appTokenA]) expect(text).not.toContain(leak);
+  }));
+  expect(await errors()).toBe(before);
+});
+
+test("a problem report that's too big or not right is a bad request", async () => {
+  await withGlitchTip((events) => withEnv(gateOff, async () => {
+    const bad = [{}, [], appReport({ message: "" }), appReport({ message: " \u0000 " }), appReport({ appVersion: undefined }), appReport({ appVersion: "latest" }), appReport({ email: "x" }), appReport({ stack: "x".repeat(8 * 1024) }), appReport({ stack: "\u20ac".repeat(3 * 1024) })];
+    for (const data of bad) {
+      const res = await postReport(data, bearer(appTokenA));
+      expect(res.status, JSON.stringify(data).slice(0, 80)).toBe(400);
+      expect((await res.json()).error.code).toBe("bad_request");
+    }
+    expect(events).toEqual([]);
+  }));
+});
+
+/** Sends reports until one is refused, and says how many got through. */
+async function reportsAllowed(headers: Record<string, string>, limit: number) {
+  for (let sent = 0; sent <= limit; sent++) {
+    const res = await postReport(appReport(), headers);
+    if (res.status === 429) {
+      expect(Number(res.headers.get("retry-after"))).toBeGreaterThan(0);
+      return sent;
+    }
+    expect(res.status).toBe(200);
+  }
+  return Infinity;
+}
+
+test("problem reports are limited by account, by copy of the app, and together when there's neither", async () => {
+  test.skip(!process.env.REDIS_URL, "needs Redis");
+  test.setTimeout(90_000);
+  // The limits count by clock hour. Don't start right before it turns over.
+  const secondsLeft = 3600 - (Date.now() / 1000) % 3600;
+  if (secondsLeft < 30) await new Promise((resolve) => setTimeout(resolve, (secondsLeft + 0.5) * 1000));
+  const { keyId } = attestInput("valid");
+  const withKey = { "x-bandwagon-attest-key": keyId };
+  const clean = async () => {
+    const counted = await getRedis()!.keys("v1:rl:client-errors:*");
+    if (counted.length) await getRedis()!.del(counted);
+  };
+  const { account, token } = await seedAccountOnPhone("Adult Reporter");
+  const secondPhone = (await seedAppSession(account, "Second iPhone")).token;
+  await withGlitchTip(async () => {
+    try {
+      await clean();
+      await withEnv(gateOff, async () => {
+        // Signed in, the account is what's counted, whatever key comes along.
+        expect(await reportsAllowed({ ...bearer(token), ...withKey }, 20)).toBe(20);
+        expect((await postReport(appReport(), bearer(secondPhone))).status).toBe(429);
+        expect((await postReport(appReport(), bearer(appTokenB))).status).toBe(200);
+        // With nothing to go by, or a key nobody registered, everyone shares one count.
+        for (let i = 0; i < 10; i++) expect((await postReport(appReport(), withKey)).status).toBe(200);
+        expect(await reportsAllowed({}, 60)).toBe(50);
+      });
+
+      await withEnv({ APP_ATTEST_MODE: "enforce" }, () => withAttestFixtures(async () => {
+        const refusedWith = async (headers: Record<string, string>) => {
+          const res = await postReport(appReport(), headers);
+          expect(res.status).toBe(403);
+          expect(await res.json()).toEqual(refusedApp);
+        };
+        await refusedWith({});
+        await refusedWith(withKey); // Not registered yet
+        await refusedWith({ "x-bandwagon-attest-key": "made-up" });
+        await refusedWith(bearer("A".repeat(43)));
+        expect(await registerKey(attestInput("valid"), attestTrust)).toBe(true);
+        expect(await reportsAllowed(withKey, 20)).toBe(20);
+        await pool.query("update app_attest_keys set revoked_at=now() where key_id=$1", [keyId]);
+        await refusedWith(withKey);
+      }));
+    } finally {
+      await clean();
+    }
+  });
 });
