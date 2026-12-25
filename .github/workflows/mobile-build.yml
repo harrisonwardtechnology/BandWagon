@@ -18,7 +18,12 @@ jobs:
       EXPO_NO_TELEMETRY: "1"
 
     steps:
-      # Not configured is not a failure: skip with a notice instead of a red run.
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Not configured is not a failure: skip with a notice instead of a red run,
+      # and before a build is spent. Sending to TestFlight without a person at the
+      # keyboard needs the App Store Connect app ID (ascAppId) in eas.json.
       - name: Check configuration
         id: config
         working-directory: .
@@ -29,13 +34,13 @@ jobs:
             echo "::notice title=iPhone build skipped::Set the repository secret EXPO_TOKEN to turn on iPhone builds. See docs/mobile/SETUP-GUIDE.md, Bag 1."
             echo "iPhone build skipped: the repository secret EXPO_TOKEN is not set." >> "$GITHUB_STEP_SUMMARY"
             echo "configured=false" >> "$GITHUB_OUTPUT"
+          elif ! node -e 'const e=require("./apps/mobile/eas.json");process.exit(/^[0-9]+$/.test((e.submit&&e.submit.production&&e.submit.production.ios&&e.submit.production.ios.ascAppId)||"")?0:1)'; then
+            echo "::notice title=iPhone build skipped::Add the App Store Connect app ID (ascAppId) to apps/mobile/eas.json first. See docs/mobile/SETUP-GUIDE.md, Bag 4."
+            echo "iPhone build skipped: ascAppId is not set in apps/mobile/eas.json." >> "$GITHUB_STEP_SUMMARY"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
           else
             echo "configured=true" >> "$GITHUB_OUTPUT"
           fi
-
-      - name: Checkout
-        if: steps.config.outputs.configured == 'true'
-        uses: actions/checkout@v4
 
       - name: Use Node.js 22
         if: steps.config.outputs.configured == 'true'

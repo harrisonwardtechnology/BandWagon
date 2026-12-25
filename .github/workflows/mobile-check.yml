@@ -5,6 +5,8 @@ on:
     paths:
       - "apps/mobile/**"
       - ".github/workflows/mobile-check.yml"
+      - ".github/workflows/mobile-build.yml"
+      - "docs/mobile/**"
   push:
     branches:
       - main
@@ -35,6 +37,12 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: apps/mobile/package-lock.json
+
+      # These guard the build workflow and the setup guide. They only use Node built-ins,
+      # so they run before any install and even when only those files changed.
+      - name: Guard tests for the build workflow and setup guide
+        working-directory: apps/web
+        run: node --test --experimental-strip-types tests/ci-workflows.test.ts tests/mobile-setup-guide.test.ts tests/mobile-docs.test.ts
 
       - name: Install dependencies
         run: npm ci

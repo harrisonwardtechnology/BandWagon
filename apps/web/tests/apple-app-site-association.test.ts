@@ -46,3 +46,9 @@ test("the primary host never redirects the file, with or without a query string"
     );
   }
 });
+
+test("stray spaces around pasted values are trimmed", () => {
+  assert.deepEqual(buildAppleAppSiteAssociation({ teamId: " ABCDE12345\n", bundleId: "club.bandwagon.app " }), {
+    webcredentials: { apps: ["ABCDE12345.club.bandwagon.app"] },
+  });
+});
