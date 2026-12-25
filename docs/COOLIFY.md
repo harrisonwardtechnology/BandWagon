@@ -42,6 +42,8 @@
 | `NEXT_PUBLIC_UMAMI_SRC` | `https://stats.harrisonward.net/script.js` | Only set if the Umami script lives somewhere else. Build-time value. |
 | `GLITCHTIP_DSN` | from GlitchTip project settings | Turns on GlitchTip error tracking. Blank means off. Set on every role, as a secret, never in git. See [operations/ERROR-MONITORING.md](operations/ERROR-MONITORING.md). |
 | `GLITCHTIP_ENVIRONMENT` | `production` or `staging` | Environment tag on every event. |
+| `APPLE_TEAM_ID` | 10 letters and numbers | Apple Developer Team ID for the iPhone app. With `IOS_BUNDLE_ID`, turns on `/.well-known/apple-app-site-association` so passkeys work in the app. Blank means the file answers 404. Never in git. See [mobile/SETUP-GUIDE.md](mobile/SETUP-GUIDE.md). |
+| `IOS_BUNDLE_ID` | `club.bandwagon.app` | Bundle ID of the iPhone app. |
 | `MESSAGING_SANDBOX` | `false` | `true` sends SMS and email only to `SANDBOX_ALLOWED_PHONES` and `SANDBOX_ALLOWED_EMAILS`. Never true in production; the readiness check fails if it is. |
 | `PLATFORM_HOSTNAMES` | `bandwagon.club,www.bandwagon.club` | Product-site hostnames, primary first. |
 | `TENANT_BASE_DOMAIN` | `bandwagon.club` | Parent domain for new tenant hostnames. |

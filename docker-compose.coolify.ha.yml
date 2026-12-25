@@ -26,6 +26,8 @@ x-app-env: &app-env
   NOTIFICATION_DELIVERY: queue
   # GlitchTip error tracking. Blank = off. Set the DSN in Coolify, never in git.
   GLITCHTIP_DSN: ${GLITCHTIP_DSN:-}
+  APPLE_TEAM_ID: ${APPLE_TEAM_ID:-}
+  IOS_BUNDLE_ID: ${IOS_BUNDLE_ID:-}
   GLITCHTIP_ENVIRONMENT: ${GLITCHTIP_ENVIRONMENT:-production}
   # Add the rest of your production variables (Twilio, SMTP2GO, S3, Google,
   # Stripe, VAPID, Turnstile...) in Coolify; they are shared by every role.

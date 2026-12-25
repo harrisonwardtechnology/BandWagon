@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { buildAppleAppSiteAssociation } from "../src/lib/apple-app-site-association.ts";
+
+test("builds the passkey association for the iPhone app", () => {
+  assert.deepEqual(buildAppleAppSiteAssociation({ teamId: "ABCDE12345", bundleId: "club.bandwagon.app" }), {
+    webcredentials: { apps: ["ABCDE12345.club.bandwagon.app"] },
+  });
+});
+
+test("returns null when either value is missing or malformed", () => {
+  for (const input of [
+    { teamId: undefined, bundleId: "club.bandwagon.app" },
+    { teamId: "", bundleId: "club.bandwagon.app" },
+    { teamId: "ABCDE12345", bundleId: undefined },
+    { teamId: "abcde12345", bundleId: "club.bandwagon.app" },
+    { teamId: "ABCDE1234", bundleId: "club.bandwagon.app" },
+    { teamId: "ABCDE12345", bundleId: "club bandwagon app" },
+  ]) assert.equal(buildAppleAppSiteAssociation(input), null);
+});
+
+test("the route serves JSON, 404s when unset, and never redirects", async () => {
+  const route = await readFile(new URL("../src/app/.well-known/apple-app-site-association/route.ts", import.meta.url), "utf8");
+  assert.match(route, /content-type["']?\s*:\s*["']application\/json/i);
+  assert.match(route, /status:\s*404/);
+  assert.doesNotMatch(route, /redirect\(/);
+  assert.match(route, /force-dynamic/);
+});
+
+test("compose files pass the variables through without real values", async () => {
+  for (const file of ["docker-compose.coolify.example.yml", "docker-compose.coolify.ha.yml", "docker-compose.coolify.staging.yml"]) {
+    const compose = await readFile(new URL(`../../../${file}`, import.meta.url), "utf8");
+    // The example file lists variables as "- KEY=value"; the other two use "KEY: value".
+    assert.match(compose, /(- APPLE_TEAM_ID=|APPLE_TEAM_ID: )\$\{APPLE_TEAM_ID:-\}/);
+    assert.match(compose, /(- IOS_BUNDLE_ID=|IOS_BUNDLE_ID: )\$\{IOS_BUNDLE_ID:-\}/);
+  }
+});
+
+test("the primary host never redirects the file, with or without a query string", async () => {
+  const { legacyRedirectTarget } = await import("../src/lib/platform-hosts.ts");
+  for (const search of ["", "?x=1"]) {
+    assert.equal(
+      legacyRedirectTarget({ host: "bandwagon.club", pathname: "/.well-known/apple-app-site-association", search, method: "GET" }),
+      null,
+    );
+  }
+});
+
+test("stray spaces around pasted values are trimmed", () => {
+  assert.deepEqual(buildAppleAppSiteAssociation({ teamId: " ABCDE12345\n", bundleId: "club.bandwagon.app " }), {
+    webcredentials: { apps: ["ABCDE12345.club.bandwagon.app"] },
+  });
+});

@@ -2,6 +2,13 @@
 
 ## v1.0.0-rc1 - Unreleased
 
+### BandWagon for iPhone: Setup
+
+- **Blank iPhone app.** `apps/mobile` is a new Expo project named BandWagon (`club.bandwagon.app`), iPhone only, light and dark by device setting, with every label in one string catalog. It shows the name, the tagline and "Sign-In Is Coming Soon". No tracking packages and no over-the-air updates.
+- **Apple site association file.** `/.well-known/apple-app-site-association` tells Apple the iPhone app belongs to `bandwagon.club`, so passkeys made on the site will work in the app. It answers 404 until `APPLE_TEAM_ID` and `IOS_BUNDLE_ID` are set. The three compose files and `docs/COOLIFY.md` carry both variables.
+- **Workflows.** `Mobile Check` runs type checks and tests on Linux when `apps/mobile` changes. `Mobile Build` starts by hand only, asks Expo's build service for an iPhone build, sends it to TestFlight, and skips with a notice until `EXPO_TOKEN` is set. No Mac runners.
+- **Docs.** `docs/mobile/SETUP-GUIDE.md` walks through the accounts, keys, first build and TestFlight in five bags. The V2 roadmap records the December 2026 decision to start the iPhone app now.
+
 ### December 2026 Security Updates
 
 - **Next.js 15.5.29.** Moves the web app from 15.5.23 to 15.5.29, past the 15.5.28 floor the Coolify image scan asked for. Patch release only, no code changes. Typecheck, all 322 tests and a full build pass.
