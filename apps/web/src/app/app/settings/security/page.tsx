@@ -23,6 +23,15 @@ type Status = {
   passkeys: Passkey[];
 };
 
+type Phone = {
+  id: string;
+  label: string;
+  lastSeenAt: string;
+  signedIn: boolean;
+};
+
+type Phones = { devices: Phone[]; readOnly: boolean };
+
 const tab = { padding: "9px 12px", borderRadius: 9, background: "var(--surface-3)", color: "var(--text-2)", textDecoration: "none", fontWeight: 800 } as const;
 const activeTab = { ...tab, background: "var(--btn-solid)", color: "var(--on-btn-solid)" } as const;
 const primary = { border: 0, borderRadius: 10, padding: "11px 15px", fontWeight: 850, cursor: "pointer", background: "var(--btn-solid)", color: "var(--on-btn-solid)" } as const;
@@ -41,10 +50,13 @@ export default function SecuritySettingsPage() {
   const [message, setMessage] = useState("");
   const [working, setWorking] = useState("");
   const [editing, setEditing] = useState<{ id: string; value: string } | null>(null);
+  const [phones, setPhones] = useState<Phones | null>(null);
+  const [phonesError, setPhonesError] = useState("");
 
   useEffect(() => {
     setSupported(browserSupportsWebAuthn());
     void load();
+    void loadPhones();
   }, []);
 
   async function load() {
@@ -53,6 +65,24 @@ export default function SecuritySettingsPage() {
     if (response.status === 401) { window.location.href = "/login?next=/app/settings/security"; return; }
     if (!response.ok) { setMessage(data.error || "Unable to load your passkeys."); return; }
     setStatus(data);
+  }
+
+  async function loadPhones() {
+    const response = await fetch("/api/auth/devices", { cache: "no-store" });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) { setPhonesError(data.error || "Unable to load your phones."); return; }
+    setPhonesError("");
+    setPhones(data);
+  }
+
+  async function removePhone(phone: Phone) {
+    if (!window.confirm(`Remove "${phone.label}"? It will be signed out of your account.`)) return;
+    setWorking(`phone:${phone.id}`); setMessage("");
+    const response = await fetch(`/api/auth/devices/${encodeURIComponent(phone.id)}`, { method: "DELETE" });
+    const data = await response.json().catch(() => ({}));
+    setWorking("");
+    setMessage(response.ok ? `Removed "${phone.label}".` : data.error || "Unable to remove the phone.");
+    await loadPhones();
   }
 
   async function addPasskey() {
@@ -171,6 +201,25 @@ export default function SecuritySettingsPage() {
                 <button onClick={() => remove(passkey)} disabled={working === `remove:${passkey.id}`} style={{ ...secondary, color: "var(--text-danger)", borderColor: "var(--line-danger)" }}>Remove</button>
               </div>}
             </div>}
+          </li>)}
+        </ul>}
+    </section>
+
+    <section style={{ ...appCardStyle, marginBottom: 18 }}>
+      <h2 id="your-phones" style={{ marginTop: 0 }}>Your Phones</h2>
+      <p style={{ color: "var(--text-3)" }}>Phones signed in to BandWagon for iPhone. If one is lost, remove it to sign it out.</p>
+      {phonesError ? <p style={{ color: "var(--text-danger)", margin: 0 }}>{phonesError}</p>
+        : !phones ? <p style={{ color: "var(--text-muted)", margin: 0 }}>Loading…</p>
+        : phones.devices.length === 0 ? <p style={{ color: "var(--text-muted)", margin: 0 }}>No Phones Are Signed In</p>
+        // The role keeps Safari reading this as a list without bullets.
+        : <ul role="list" aria-labelledby="your-phones" style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 12 }}>
+          {phones.devices.map((phone) => <li key={phone.id} style={{ border: "1px solid var(--line)", borderRadius: 12, padding: 14, display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+            <div>
+              <div style={{ fontWeight: 850 }}>{phone.label}</div>
+              <div style={{ fontSize: 13, color: "var(--text-muted)", marginTop: 3 }}>Last used {formatDate(phone.lastSeenAt)}</div>
+              {!phone.signedIn && <div style={{ fontSize: 13, fontWeight: 750, color: "var(--text-muted)", marginTop: 3 }}>Signed Out</div>}
+            </div>
+            {!phones.readOnly && <button onClick={() => removePhone(phone)} disabled={working === `phone:${phone.id}`} aria-label={`Remove ${phone.label}`} style={{ ...secondary, color: "var(--text-danger)", borderColor: "var(--line-danger)" }}>Remove</button>}
           </li>)}
         </ul>}
     </section>

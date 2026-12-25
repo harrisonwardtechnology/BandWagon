@@ -101,6 +101,7 @@ export const devicesResponse = z.object({
     createdAt: moment,
     lastSeenAt: moment,
     current: z.boolean(),
+    signedIn: z.boolean().describe("False when the phone has no working session left."),
   }).strict()),
 }).strict();
 

@@ -168,11 +168,13 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 
 ## Phones on an Account
 
-`GET /api/v1/devices` lists the account's phones, newest first, with each one's name, platform, app version, when it was added and when it was last seen. `current` marks the phone that's asking.
+`GET /api/v1/devices` lists the account's phones, newest first, with each one's name, platform, app version, when it was added and when it was last seen. `current` marks the phone that's asking. `signedIn` is false when the phone has no working session left: every one is revoked, expired or unused for too long. Such a phone stays listed until it's removed.
 
 `DELETE /api/v1/devices/{id}` removes a phone, which signs that phone out. It can be the phone that's asking. Someone else's phone and one that doesn't exist get the same `not_found` answer.
 
-Signing out with `DELETE /api/v1/session` also takes the phone off the list.
+Signing out with `DELETE /api/v1/session` also takes the phone off the list. The sign-out and its `app_signed_out` audit row happen together or not at all. Sign-out and removal lock the session before the phone, so the two can run at once.
+
+The website does the same from **Settings, Security**, under **Your Phones**, so a lost phone can be signed out without it. It uses `GET /api/auth/devices` and `DELETE /api/auth/devices/{id}`, which take the website sign-in cookie and never a bearer token. Removal follows the same rules and writes the same audit row. In Support Mode the list is read-only. These two routes are for the website and aren't part of version 1.
 
 ## The Account's Data and Deletion
 
@@ -198,18 +200,18 @@ App sign-in is closed in production today, so none of this is live. All of these
 - [x] There's a cap on wrong codes for each address: 10 in 24 hours through the app.
 - [x] App code requests can't use up a person's website sign-in codes.
 - [x] There's a cap on how many code requests and wrong tries one app install can make, and a daily total.
-- [ ] A lost phone can be signed out from the website. Today only another signed-in phone can remove it, and an app session lasts up to 30 days, or 14 days without use.
+- [x] A lost phone can be signed out from the website, under Settings, Security.
 - [ ] Failed code deliveries are reported, without the address or the code.
 - [ ] A test shows that an undelivered code is closed.
 - [x] Refused codes take a fixed minimum time to answer.
-- [ ] Sign-out and its audit row happen in one transaction, with the same lock order as device removal.
+- [x] Sign-out and its audit row happen in one transaction, with the same lock order as device removal.
 - [x] The session and device are cleaned up if something fails after sign-in is committed.
 - [x] We've decided whether the app may finish a sign-up started on the website: it can't, but a managed student's first sign-in works.
 - [x] Typed errors keep their status (for passkeys).
 - [ ] Passkey sign-in and adding a passkey are proven on a real iPhone. The tests use made-up passkeys.
 - [ ] A catch-all makes unknown v1 paths and wrong methods answer in the v1 shape.
 - [ ] The Redis limit check has a short timeout and a circuit breaker, and sends one error report for each outage instead of one for each request.
-- [ ] Phones with no live session are hidden or marked in the device list.
+- [x] Phones with no live session are hidden or marked in the device list.
 - [ ] The OpenAPI document is polished before the app builds a client from it: `challengeId` and `{id}` marked as UUIDs, operation IDs and the `retry-after` header.
 
 ## Later

@@ -12,6 +12,13 @@ export type WhatsNewEntry = {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    date: "2026-12-25",
+    title: "Your Phones",
+    items: [
+      "Settings, Security now lists the phones signed in to your account. When BandWagon for iPhone opens, you can sign out a lost phone from the website.",
+    ],
+  },
+  {
     date: "2026-10-04",
     title: "A Fresh Look, Day Or Night",
     items: [
