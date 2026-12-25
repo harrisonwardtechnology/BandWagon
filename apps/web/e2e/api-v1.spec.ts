@@ -1,0 +1,162 @@
+import crypto from "node:crypto";
+import { test, expect, request, type APIRequestContext, type APIResponse } from "@playwright/test";
+import pg from "pg";
+
+// Request API only: these tests never open a browser page.
+const { Pool } = pg;
+const databaseUrl = process.env.DATABASE_URL;
+const authSecret = process.env.AUTH_SECRET || process.env.DATA_ENCRYPTION_KEY;
+const baseURL = process.env.E2E_BASE_URL || "http://127.0.0.1:3000";
+const runId = `e2e-v1-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
+const slugA = `${runId}-a`;
+const slugB = `${runId}-b`;
+
+test.skip(!databaseUrl || !authSecret, "DATABASE_URL and AUTH_SECRET are required");
+
+const pool = new Pool({ connectionString: databaseUrl, ssl: process.env.DATABASE_SSL === "true" ? { rejectUnauthorized: false } : false });
+const createdOrganizations: string[] = [];
+const createdPeople: string[] = [];
+const createdHouseholds: string[] = [];
+let api: APIRequestContext;
+let orgA = "";
+let orgB = "";
+let appTokenA = "";
+let appTokenB = "";
+let webTokenA = "";
+let appTokenLimit = "";
+
+function tokenHash(token: string) {
+  return crypto.createHmac("sha256", authSecret!).update(`session:${token}`).digest("hex");
+}
+
+async function seedOrganization(slug: string) {
+  const org = await pool.query(
+    "insert into organizations(name,display_name,slug,status,discoverability,pickup_verification_mode) values($1,$1,$2,'active','unlisted','off') returning id",
+    [`BandWagon ${slug}`, slug],
+  );
+  createdOrganizations.push(org.rows[0].id);
+  return org.rows[0].id as string;
+}
+
+/** An active adult member of one community. Returns the user account id. */
+async function seedAccount(displayName: string, organizationId: string) {
+  const household = await pool.query("insert into households(name,status) values($1,'active') returning id", [`${displayName} Household`]);
+  createdHouseholds.push(household.rows[0].id);
+  const person = await pool.query("insert into people(household_id,display_name,person_type,status) values($1,$2,'adult','active') returning id", [household.rows[0].id, displayName]);
+  createdPeople.push(person.rows[0].id);
+  const account = await pool.query("insert into user_accounts(person_id,status,onboarding_completed_at) values($1,'active',now()) returning id", [person.rows[0].id]);
+  await pool.query("insert into memberships(organization_id,person_id,role,status,membership_source) values($1,$2,'member','active','e2e')", [organizationId, person.rows[0].id]);
+  return account.rows[0].id as string;
+}
+
+async function seedAppSession(userAccountId: string, label = "Test iPhone"): Promise<{ token: string; deviceId: string }> {
+  const token = crypto.randomBytes(32).toString("base64url");
+  const device = await pool.query("insert into app_devices(user_account_id,platform,label) values($1,'ios',$2) returning id", [userAccountId, label]);
+  await pool.query("insert into auth_sessions(user_account_id,token_hash,expires_at,client_kind,device_id) values($1,$2,now()+interval '1 day','ios',$3)", [userAccountId, tokenHash(token), device.rows[0].id]);
+  return { token, deviceId: device.rows[0].id };
+}
+
+async function seedWebSession(userAccountId: string): Promise<{ token: string }> {
+  const token = crypto.randomBytes(32).toString("base64url");
+  await pool.query("insert into auth_sessions(user_account_id,token_hash,expires_at) values($1,$2,now()+interval '1 day')", [userAccountId, tokenHash(token)]);
+  return { token };
+}
+
+test.beforeAll(async () => {
+  api = await request.newContext({ baseURL });
+  orgA = await seedOrganization(slugA);
+  orgB = await seedOrganization(slugB);
+  const accountA = await seedAccount(`Adult A ${runId}`, orgA);
+  const accountB = await seedAccount(`Adult B ${runId}`, orgB);
+  const accountLimit = await seedAccount(`Adult Limit ${runId}`, orgA);
+  appTokenA = (await seedAppSession(accountA)).token;
+  appTokenB = (await seedAppSession(accountB)).token;
+  webTokenA = (await seedWebSession(accountA)).token;
+  appTokenLimit = (await seedAppSession(accountLimit)).token;
+});
+
+test.afterAll(async () => {
+  if (createdOrganizations.length) await pool.query("delete from organizations where id=any($1::uuid[])", [createdOrganizations]);
+  if (createdPeople.length) await pool.query("delete from people where id=any($1::uuid[])", [createdPeople]);
+  if (createdHouseholds.length) await pool.query("delete from households where id=any($1::uuid[])", [createdHouseholds]);
+  await pool.end();
+  await api?.dispose();
+});
+
+test("an app token with its own community works", async () => {
+  const res = await api.get("/api/v1/ping", { headers: { authorization: `Bearer ${appTokenA}`, "x-bandwagon-organization": orgA } });
+  expect(res.status()).toBe(200);
+  expect(await res.json()).toEqual({ ok: true, organizationId: orgA });
+});
+
+test("another community and a made-up community get the identical answer", async () => {
+  const other = await api.get("/api/v1/ping", { headers: { authorization: `Bearer ${appTokenA}`, "x-bandwagon-organization": orgB } });
+  const fake = await api.get("/api/v1/ping", { headers: { authorization: `Bearer ${appTokenA}`, "x-bandwagon-organization": "00000000-0000-4000-8000-000000000000" } });
+  expect(other.status()).toBe(403);
+  expect(fake.status()).toBe(403);
+  expect(await other.text()).toBe(await fake.text());
+});
+
+test("the community check holds in the other direction too", async () => {
+  const own = await api.get("/api/v1/ping", { headers: { authorization: `Bearer ${appTokenB}`, "x-bandwagon-organization": orgB } });
+  expect(await own.json()).toEqual({ ok: true, organizationId: orgB });
+  const other = await api.get("/api/v1/ping", { headers: { authorization: `Bearer ${appTokenB}`, "x-bandwagon-organization": orgA } });
+  expect(other.status()).toBe(403);
+});
+
+test("missing community header is a bad request", async () => {
+  const res = await api.get("/api/v1/ping", { headers: { authorization: `Bearer ${appTokenA}` } });
+  expect(res.status()).toBe(400);
+  expect((await res.json()).error.code).toBe("bad_request");
+});
+
+test("a website token is refused as a bearer token", async () => {
+  const res = await api.get("/api/v1/ping", { headers: { authorization: `Bearer ${webTokenA}`, "x-bandwagon-organization": orgA } });
+  expect(res.status()).toBe(401);
+});
+
+test("an app token is refused as a website cookie", async () => {
+  const res = await api.get("/api/auth/session", { headers: { cookie: `bw_session=${appTokenA}` } });
+  expect(res.status()).toBe(401);
+});
+
+test("cookies alone never sign in to v1, and a support cookie is ignored", async () => {
+  const cookieOnly = await api.get("/api/v1/ping", { headers: { cookie: `bw_session=${webTokenA}`, "x-bandwagon-organization": orgA } });
+  expect(cookieOnly.status()).toBe(401);
+  const withSupport = await api.get("/api/v1/ping", { headers: { authorization: `Bearer ${appTokenA}`, cookie: "bw_support=anything", "x-bandwagon-organization": orgA } });
+  expect(await withSupport.json()).toEqual({ ok: true, organizationId: orgA });
+});
+
+test("broken authorization headers are 401, never 500", async () => {
+  for (const authorization of ["", "Bearer", "bearer abc", `Bearer ${"A".repeat(5000)}`]) {
+    const res = await api.get("/api/v1/ping", { headers: { authorization, "x-bandwagon-organization": orgA } });
+    expect(res.status()).toBe(401);
+    expect((await res.json()).error.code).toBe("not_signed_in");
+  }
+});
+
+test("good answers and problems both carry the private headers", async () => {
+  const good = await api.get("/api/v1/ping", { headers: { authorization: `Bearer ${appTokenA}`, "x-bandwagon-organization": orgA } });
+  const refused = await api.get("/api/v1/ping");
+  expect([good.status(), refused.status()]).toEqual([200, 401]);
+  for (const res of [good, refused]) {
+    expect(res.headers()["cache-control"]).toBe("no-store, private");
+    expect(res.headers()["x-robots-tag"]).toBe("noindex, nofollow");
+  }
+});
+
+test("the per account limit answers 429 with retry-after", async () => {
+  test.skip(!process.env.REDIS_URL, "needs Redis");
+  test.setTimeout(90_000);
+  // The limit counts by clock minute. Start early in one so all 125 calls land in it.
+  const secondsLeft = 60 - (Date.now() / 1000) % 60;
+  if (secondsLeft < 30) await new Promise((resolve) => setTimeout(resolve, (secondsLeft + 0.5) * 1000));
+  let last: APIResponse | undefined;
+  for (let i = 0; i < 125; i++) last = await api.get("/api/v1/ping", { headers: { authorization: `Bearer ${appTokenLimit}`, "x-bandwagon-organization": orgA } });
+  expect(last!.status()).toBe(429);
+  expect((await last!.json()).error.code).toBe("too_many_requests");
+  expect(Number(last!.headers()["retry-after"])).toBeGreaterThan(0);
+  // Another account in the same community isn't slowed down.
+  const other = await api.get("/api/v1/ping", { headers: { authorization: `Bearer ${appTokenA}`, "x-bandwagon-organization": orgA } });
+  expect(other.status()).toBe(200);
+});
