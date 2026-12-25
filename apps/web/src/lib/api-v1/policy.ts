@@ -92,8 +92,9 @@ export function parseJsonBody(text: string): unknown {
   }
 }
 
-export function problemResponse(code: V1Code, message: string): Response {
-  return Response.json({ error: { code, message } }, { status: STATUS[code], headers: PRIVATE_HEADERS });
+export function problemResponse(code: V1Code, message: string, retryAfterSeconds?: number): Response {
+  const headers = retryAfterSeconds === undefined ? PRIVATE_HEADERS : { ...PRIVATE_HEADERS, "retry-after": String(retryAfterSeconds) };
+  return Response.json({ error: { code, message } }, { status: STATUS[code], headers });
 }
 
 // Failures of the code or its services. src/lib never throws these on purpose,
@@ -132,13 +133,20 @@ function isInternalFailure(error: Error) {
     || SETTING_NAME_PATTERN.test(error.message);
 }
 
+/** TooManyRequestsError in src/lib/auth-policy.ts, known by its fields because this file has no imports. */
+function isLimitRefusal(error: unknown): error is Error & { retryAfterSeconds: number } {
+  return error instanceof Error && "code" in error && error.code === "too_many_requests"
+    && "retryAfterSeconds" in error && typeof error.retryAfterSeconds === "number";
+}
+
 /**
  * What to answer when a route throws. src/lib explains refusals with a plain
  * Error whose message is written for people, so that message is passed on.
  * `unexpected` means the failure should be reported.
  */
-export function problemFromError(error: unknown): { code: V1Code; message: string; unexpected: boolean } {
+export function problemFromError(error: unknown): { code: V1Code; message: string; unexpected: boolean; retryAfterSeconds?: number } {
   if (error instanceof V1Problem) return { code: error.code, message: error.message, unexpected: false };
+  if (isLimitRefusal(error)) return { code: "too_many_requests", message: error.message, unexpected: false, retryAfterSeconds: error.retryAfterSeconds };
   if (error instanceof Error && error.message && !isInternalFailure(error)) {
     return { code: "bad_request", message: error.message, unexpected: false };
   }

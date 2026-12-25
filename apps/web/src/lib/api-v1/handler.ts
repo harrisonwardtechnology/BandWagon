@@ -1,5 +1,6 @@
 import { identityForSessionToken, type SessionIdentity } from "@/lib/auth";
 import { recordApplicationError } from "@/lib/error-monitoring";
+import { isActiveCommunity } from "@/lib/api-v1/communities";
 import { parseBearer, parseJsonBody, parseOrganizationId, PRIVATE_HEADERS, problemFromError, problemResponse, readBodyText, V1Problem } from "@/lib/api-v1/policy";
 import { takeToken } from "@/lib/api-v1/rate-limit";
 
@@ -52,11 +53,7 @@ export function v1(options: V1Options, fn: (ctx: V1Context) => Promise<unknown>)
         if (!identity) throw new V1Problem("not_signed_in", "Sign in to keep going.");
 
         const { allowed, retryAfterSeconds } = await takeAccountToken(identity.userAccountId, options.limit?.perMinute ?? DEFAULT_PER_MINUTE, request);
-        if (!allowed) {
-          const response = problemResponse("too_many_requests", "You're going a little fast. Wait a moment and try again.");
-          response.headers.set("retry-after", String(retryAfterSeconds));
-          return response;
-        }
+        if (!allowed) return problemResponse("too_many_requests", "You're going a little fast. Wait a moment and try again.", retryAfterSeconds);
       }
 
       let organizationId: string | null = null;
@@ -64,7 +61,8 @@ export function v1(options: V1Options, fn: (ctx: V1Context) => Promise<unknown>)
         organizationId = parseOrganizationId(request.headers.get("x-bandwagon-organization"));
         if (!organizationId) throw new V1Problem("bad_request", "Choose a community and try again.");
         // No identity means no membership, so a route can't ask for a community without a sign-in.
-        if (!identity?.organizationIds.includes(organizationId)) throw new V1Problem("not_allowed", "You don't have access to that community.");
+        // One answer for not a member, not active and not real, so it never says which.
+        if (!identity?.organizationIds.includes(organizationId) || !(await isActiveCommunity(organizationId))) throw new V1Problem("not_allowed", "You don't have access to that community.");
       }
 
       const body = request.method === "GET" || request.method === "HEAD" ? null : parseJsonBody(await readBodyText(request));
@@ -73,7 +71,7 @@ export function v1(options: V1Options, fn: (ctx: V1Context) => Promise<unknown>)
     } catch (error) {
       const problem = problemFromError(error);
       if (problem.unexpected) await report(error, request);
-      return problemResponse(problem.code, problem.message);
+      return problemResponse(problem.code, problem.message, problem.retryAfterSeconds);
     }
   };
 }

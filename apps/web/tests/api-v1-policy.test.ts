@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import test from "node:test";
+import { TooManyRequestsError } from "../src/lib/auth-policy.ts";
 import { parseBearer, parseJsonBody, parseOrganizationId, parseUuid, problemFromError, problemResponse, readBodyText, V1Problem } from "../src/lib/api-v1/policy.ts";
 
 const token = "A".repeat(43);
@@ -176,4 +177,17 @@ test("the app's code request never waits for delivery, which would show that an 
     const source = fs.readFileSync(`src/app/api/v1/auth/code/${file}/route.ts`, "utf8");
     assert.ok(source.indexOf("await checkAppIntegrity(") > 0 && source.indexOf("await checkAppIntegrity(") < source.indexOf(call), file);
   }
+});
+
+test("a limit refusal from src/lib is a 429 with retry-after", async () => {
+  const problem = problemFromError(new TooManyRequestsError("Too many verification requests. Try again shortly.", 90));
+  assert.deepEqual(problem, { code: "too_many_requests", message: "Too many verification requests. Try again shortly.", unexpected: false, retryAfterSeconds: 90 });
+  const response = problemResponse(problem.code, problem.message, problem.retryAfterSeconds);
+  assert.equal(response.status, 429);
+  assert.equal(response.headers.get("retry-after"), "90");
+  assert.equal(response.headers.get("cache-control"), "no-store, private");
+  assert.deepEqual(await response.json(), { error: { code: "too_many_requests", message: "Too many verification requests. Try again shortly." } });
+  // It's known by its type, not by its words.
+  assert.equal(problemFromError(new Error("Too many verification requests. Try again shortly.")).code, "bad_request");
+  assert.equal(problemResponse("bad_request", "x").headers.get("retry-after"), null);
 });

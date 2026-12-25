@@ -5,7 +5,7 @@ import { decryptSensitive, encryptSensitive, lookupHash } from "@/lib/data-secur
 import { sendEmailNotification } from "@/lib/email-send";
 import { sendTwilioNotification } from "@/lib/twilio-send";
 import { normalizePhone } from "@/lib/accounts";
-import { sessionLifetimeDays } from "@/lib/auth-policy";
+import { sessionLifetimeDays, TooManyRequestsError } from "@/lib/auth-policy";
 import type { AppClient, ClientKind } from "@/lib/session-client-policy";
 
 const OTP_TTL_MINUTES = 10;
@@ -169,19 +169,25 @@ export async function requestOtp(input: {
     }
 
     const identifierRate = await client.query(
-      `select count(*)::int as count from auth_otp_challenges
+      `select count(*)::int as count,extract(epoch from now()-min(created_at))::float8 as oldest_age_seconds from auth_otp_challenges
         where identifier_lookup=$1 and created_at > now()-($2||' minutes')::interval`,
       [normalized.lookup,String(OTP_RATE_WINDOW_MINUTES)]
     );
     const ipRate = ipHash
       ? await client.query(
-          `select count(*)::int as count from auth_otp_challenges
+          `select count(*)::int as count,extract(epoch from now()-min(created_at))::float8 as oldest_age_seconds from auth_otp_challenges
             where request_ip_hash=$1 and created_at > now()-($2||' minutes')::interval`,
           [ipHash,String(OTP_RATE_WINDOW_MINUTES)]
         )
-      : { rows: [{ count: 0 }] };
-    if (Number(identifierRate.rows[0]?.count || 0) >= OTP_IDENTIFIER_LIMIT || Number(ipRate.rows[0]?.count || 0) >= OTP_IP_LIMIT) {
-      throw new Error("Too many verification requests. Try again shortly.");
+      : { rows: [{ count: 0, oldest_age_seconds: 0 }] };
+    const reached = [
+      { row: identifierRate.rows[0], limit: OTP_IDENTIFIER_LIMIT },
+      { row: ipRate.rows[0], limit: OTP_IP_LIMIT },
+    ].filter(({ row, limit }) => Number(row?.count || 0) >= limit);
+    if (reached.length) {
+      // There's room again once the oldest request leaves the window.
+      const waits = reached.map(({ row }) => OTP_RATE_WINDOW_MINUTES * 60 - Number(row?.oldest_age_seconds || 0));
+      throw new TooManyRequestsError("Too many verification requests. Try again shortly.", Math.max(...waits));
     }
 
     await client.query(

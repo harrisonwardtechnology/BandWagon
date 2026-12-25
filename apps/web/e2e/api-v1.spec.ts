@@ -137,6 +137,22 @@ test("another community and a made-up community get the identical answer", async
   expect(await other.text()).toBe(await fake.text());
 });
 
+test("a member of a community that isn't active gets the same answer as for a made-up one", async () => {
+  const organizationId = await seedOrganization(`${runId}-suspended`);
+  const { token } = await seedAppSession(await seedAccount(`Adult Suspended ${runId}`, organizationId));
+  const ping = (id: string) => api.get("/api/v1/ping", { headers: { ...bearer(token), "x-bandwagon-organization": id } });
+  expect((await ping(organizationId)).status()).toBe(200);
+  const fake = await ping("00000000-0000-4000-8000-000000000000");
+  expect(fake.status()).toBe(403);
+  const fakeBody = await fake.text();
+  for (const status of ["suspended", "pending", "decommissioning", "Active"]) {
+    await pool.query("update organizations set status=$2 where id=$1", [organizationId, status]);
+    const res = await ping(organizationId);
+    expect(res.status(), status).toBe(403);
+    expect(await res.text(), status).toBe(fakeBody);
+  }
+});
+
 test("the community check holds in the other direction too", async () => {
   const own = await api.get("/api/v1/ping", { headers: { authorization: `Bearer ${appTokenB}`, "x-bandwagon-organization": orgB } });
   expect(await own.json()).toEqual({ ok: true, organizationId: orgB });
@@ -253,6 +269,22 @@ test("a code request answers with a challenge ID and nothing else, even for an u
     const res = await api.post("/api/v1/auth/code/request", { data: { identifier } });
     expect(res.status()).toBe(200);
     expect(Object.keys(await res.json())).toEqual(["challengeId"]);
+  }
+});
+
+test("the sixth code request in 15 minutes is a 429 with retry-after, account or not", async () => {
+  test.skip(!appGateOpen, "the app gate is closed in this run");
+  const known = `limit-known-${runId}@example.org`;
+  await pool.query("insert into emails(person_id,normalized_email,verified_at,visibility) values((select person_id from user_accounts where id=$1),$2,now(),'hidden')", [accountA, known]);
+  for (const identifier of [`limit-nobody-${runId}@example.org`, known]) {
+    const ask = () => api.post("/api/v1/auth/code/request", { data: { identifier } });
+    for (let i = 0; i < 5; i++) expect((await ask()).status()).toBe(200);
+    const refused = await ask();
+    expect(refused.status()).toBe(429);
+    expect(await refused.json()).toEqual({ error: { code: "too_many_requests", message: "Too many verification requests. Try again shortly." } });
+    const retryAfter = Number(refused.headers()["retry-after"]);
+    expect(retryAfter).toBeGreaterThan(14 * 60);
+    expect(retryAfter).toBeLessThanOrEqual(15 * 60);
   }
 });
 

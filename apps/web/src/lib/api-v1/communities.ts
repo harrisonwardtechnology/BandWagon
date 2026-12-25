@@ -17,6 +17,14 @@ export type V1Session = {
   communities: V1Community[];
 };
 
+/** Memberships outlive a community that is suspended or closing, so v1 checks both. */
+export async function isActiveCommunity(organizationId: string): Promise<boolean> {
+  const db = getDb();
+  if (!db) throw new Error("Database is not configured");
+  const result = await db.query(`select 1 from organizations where id=$1 and status='active'`, [organizationId]);
+  return Boolean(result.rowCount);
+}
+
 /** The active communities this person is an active member of, by name. */
 export async function listCommunities(identity: SessionIdentity): Promise<V1Community[]> {
   const db = getDb();
