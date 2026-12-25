@@ -1,34 +1,49 @@
 /**
  * The App Integrity Gate. App sign-in routes call checkAppIntegrity before they
- * do anything else. Apple's App Attest check needs a build on a real iPhone, so
- * it isn't written yet: until it is, the gate turns every request away unless
- * it has been switched off somewhere that isn't production.
+ * do anything else. It has three modes: closed turns every request away,
+ * enforce requires Apple's App Attest check, and off lets everything through
+ * anywhere that isn't production. The check itself isn't written yet, so
+ * enforce turns every request away too.
  */
 
-export type IntegrityMode = "enforce" | "off";
+import { buildAppleAppSiteAssociation } from "./apple-app-site-association.ts";
 
-type IntegrityEnv = { APP_ATTEST_MODE?: string; NODE_ENV?: string; NEXT_PUBLIC_ENVIRONMENT?: string };
+export type IntegrityMode = "closed" | "enforce" | "off";
+
+export type IntegrityResult =
+  | { ok: true; attestKeyId: string | null }
+  | { ok: false; code: "unavailable" | "not_allowed"; message: string };
+
+type IntegrityEnv = {
+  APP_ATTEST_MODE?: string;
+  APPLE_TEAM_ID?: string;
+  IOS_BUNDLE_ID?: string;
+  NODE_ENV?: string;
+  NEXT_PUBLIC_ENVIRONMENT?: string;
+};
 
 /**
- * Closed by default. The values that open the gate are compared exactly, with
- * no trimming or case folding, so a typo leaves it closed. The production label
- * keeps it closed, so that one is matched loosely. A missing NODE_ENV counts as
- * production.
+ * Closed by default. APP_ATTEST_MODE is compared exactly, with no trimming or
+ * case folding, so a typo leaves the gate closed. enforce also needs a well
+ * formed app ID, which is what Apple's answer is checked against. The
+ * production label keeps off from opening, so that one is matched loosely. A
+ * missing NODE_ENV counts as production.
  */
 export function integrityMode(env: IntegrityEnv): IntegrityMode {
-  if (env.APP_ATTEST_MODE !== "off") return "enforce";
-  if (env.NEXT_PUBLIC_ENVIRONMENT?.trim().toLowerCase() === "production") return "enforce";
+  if (env.APP_ATTEST_MODE === "enforce") {
+    // The same test of the two values that publishes the app's association file.
+    return buildAppleAppSiteAssociation({ teamId: env.APPLE_TEAM_ID, bundleId: env.IOS_BUNDLE_ID }) ? "enforce" : "closed";
+  }
+  if (env.APP_ATTEST_MODE !== "off") return "closed";
+  if (env.NEXT_PUBLIC_ENVIRONMENT?.trim().toLowerCase() === "production") return "closed";
   if (env.NEXT_PUBLIC_ENVIRONMENT === "staging") return "off";
-  return env.NODE_ENV === "development" || env.NODE_ENV === "test" ? "off" : "enforce";
+  return env.NODE_ENV === "development" || env.NODE_ENV === "test" ? "off" : "closed";
 }
 
-/** The request and body are for the App Attest check. Nothing reads them yet. */
-export async function checkAppIntegrity(
-  request: Request,
-  body: unknown,
-): Promise<{ ok: true } | { ok: false; code: "unavailable"; message: string }> {
+/** The request and its body text, exactly as sent, are for the App Attest check. Nothing reads them yet. */
+export async function checkAppIntegrity(request: Request, bodyText: string): Promise<IntegrityResult> {
   // Pass process.env whole: Next bakes a directly named NEXT_PUBLIC_ variable
   // into the build, and the gate has to read what the server is running with.
-  if (integrityMode(process.env) === "off") return { ok: true };
+  if (integrityMode(process.env) === "off") return { ok: true, attestKeyId: null };
   return { ok: false, code: "unavailable", message: "BandWagon for iPhone isn't available yet." };
 }

@@ -13,6 +13,8 @@ export type V1Context = {
   /** Null only when `organization` is false. */
   organizationId: string | null;
   body: unknown;
+  /** The exact text `body` was parsed from. Empty when there is no body. */
+  rawBody: string;
   params: Record<string, string>;
 };
 
@@ -65,8 +67,9 @@ export function v1(options: V1Options, fn: (ctx: V1Context) => Promise<unknown>)
         if (!identity?.organizationIds.includes(organizationId) || !(await isActiveCommunity(organizationId))) throw new V1Problem("not_allowed", "You don't have access to that community.");
       }
 
-      const body = request.method === "GET" || request.method === "HEAD" ? null : parseJsonBody(await readBodyText(request));
-      const result = await fn({ request, identity, organizationId, body, params: await route.params });
+      const rawBody = request.method === "GET" || request.method === "HEAD" ? "" : await readBodyText(request);
+      const body = parseJsonBody(rawBody);
+      const result = await fn({ request, identity, organizationId, body, rawBody, params: await route.params });
       return Response.json(result ?? null, { headers: PRIVATE_HEADERS });
     } catch (error) {
       const problem = problemFromError(error);

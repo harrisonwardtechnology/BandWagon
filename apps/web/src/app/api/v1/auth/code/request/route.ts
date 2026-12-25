@@ -8,8 +8,8 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** Sends a sign-in code. The answer is the same whether or not the address has an account. */
-export const POST = v1({ auth: "none", organization: false }, async ({ request, body }) => {
-  const integrity = await checkAppIntegrity(request, body);
+export const POST = v1({ auth: "none", organization: false }, async ({ request, body, rawBody }) => {
+  const integrity = await checkAppIntegrity(request, rawBody);
   if (!integrity.ok) throw new V1Problem(integrity.code, integrity.message);
 
   const input = codeRequest.safeParse(body);

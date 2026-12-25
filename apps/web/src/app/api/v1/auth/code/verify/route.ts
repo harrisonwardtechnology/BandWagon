@@ -18,8 +18,8 @@ export const dynamic = "force-dynamic";
 const codeRefused = () => new V1Problem("bad_request", "That code didn't work. Check it, or ask for a new one.");
 
 /** Trades a sign-in code for an app session. This is the only time the token is sent. */
-export const POST = v1({ auth: "none", organization: false }, async ({ request, body }) => {
-  const integrity = await checkAppIntegrity(request, body);
+export const POST = v1({ auth: "none", organization: false }, async ({ request, body, rawBody }) => {
+  const integrity = await checkAppIntegrity(request, rawBody);
   if (!integrity.ok) throw new V1Problem(integrity.code, integrity.message);
 
   const input = codeVerifyRequest.safeParse(body);

@@ -161,6 +161,11 @@ if (environment === "staging" && !sandbox) {
 if (environment === "production" && value("APP_ATTEST_MODE").toLowerCase() === "off") {
   failures.push("APP_ATTEST_MODE: must not be off in production (app sign-in would open without the App Attest check)");
 }
+// Enforcing App Attest checks each app against this app ID. Without it the gate stays closed.
+if (value("APP_ATTEST_MODE").toLowerCase() === "enforce") {
+  requireValue("APPLE_TEAM_ID", { pattern: /^[A-Z0-9]{10}$/, description: "needed when APP_ATTEST_MODE=enforce" });
+  requireValue("IOS_BUNDLE_ID", { pattern: /^[A-Za-z0-9.-]+$/, description: "needed when APP_ATTEST_MODE=enforce" });
+}
 
 console.log(`BandWagon production readiness: ${requestedProfile} profile`);
 console.log(`Checked ${new Set(checked).size} configured controls without printing secret values.`);

@@ -30,12 +30,13 @@ The two are kept apart. An app token is refused as a website cookie, and a websi
 
 ### The App Integrity Gate
 
-Both code routes check this gate before they look at what you sent. Two exceptions come first: a body over 16 KB and broken JSON answer `bad_request` even when the gate is closed. The gate has two modes:
+Both code routes check this gate before they look at what you sent. Two exceptions come first: a body over 16 KB and broken JSON answer `bad_request` even when the gate is closed. `APP_ATTEST_MODE` picks one of three modes:
 
-- **Closed (the default).** Both code routes answer `unavailable` with "BandWagon for iPhone isn't available yet."
+- **Closed (the default).** Blank or anything unrecognized. Both code routes answer `unavailable` with "BandWagon for iPhone isn't available yet."
+- **Enforce.** `APP_ATTEST_MODE=enforce` asks for Apple's App Attest check. It needs a well formed `APPLE_TEAM_ID` and `IOS_BUNDLE_ID`, otherwise the gate stays closed and the readiness check fails. The check isn't built yet, so for now this mode answers the same as closed.
 - **Off.** `APP_ATTEST_MODE=off` opens the gate for local development, tests and staging. It has no effect in production.
 
-App sign-in stays closed in production until Apple's App Attest check ships.
+`enforce` is the only way app sign-in can open in production, and someone has to set it on purpose. Until Apple's App Attest check ships, app sign-in stays closed there.
 
 ## The Community Header
 

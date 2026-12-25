@@ -87,11 +87,23 @@ test("app sign-in checks can't be switched off in production", () => {
     }
   }
 
-  for (const mode of ["", "enforce"]) {
-    const result = run({ ...core, APP_ATTEST_MODE: mode });
-    assert.equal(result.status, 0, result.stderr);
-  }
+  const blank = run({ ...core, APP_ATTEST_MODE: "" });
+  assert.equal(blank.status, 0, blank.stderr);
 
   const staging = run({ ...core, NEXT_PUBLIC_ENVIRONMENT: "staging", APP_ATTEST_MODE: "off" });
   assert.equal(staging.status, 0, staging.stderr);
+});
+
+test("enforcing App Attest needs a well formed app ID", () => {
+  const appId = { APPLE_TEAM_ID: "ABCDE12345", IOS_BUNDLE_ID: "club.bandwagon.app" };
+  const enforce = { ...core, APP_ATTEST_MODE: "enforce" };
+
+  const ready = run({ ...enforce, ...appId });
+  assert.equal(ready.status, 0, ready.stderr);
+
+  for (const [name, bad] of [["APPLE_TEAM_ID", ""], ["APPLE_TEAM_ID", "abc"], ["IOS_BUNDLE_ID", ""], ["IOS_BUNDLE_ID", "club bandwagon"]]) {
+    const result = run({ ...enforce, ...appId, [name]: bad });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, new RegExp(`${name}: (missing|invalid format)`));
+  }
 });
