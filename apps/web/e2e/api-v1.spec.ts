@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import http from "node:http";
 import { test, expect, request, type APIRequestContext, type APIResponse } from "@playwright/test";
 import pg from "pg";
+import * as schemas from "../src/lib/api-v1/schemas";
 import { encryptSensitive } from "../src/lib/data-security";
 
 // Request API only: these tests never open a browser page.
@@ -698,4 +699,77 @@ test("a person in two communities has to say which one they mean", async () => {
   const res = await dashboard(appTokenBoth);
   expect(res.status()).toBe(400);
   expect((await res.json()).error.code).toBe("bad_request");
+});
+
+const checkInput = { error: { code: "bad_request", message: "Check what you entered and try again." } };
+
+test("a code request refuses a long identifier, control characters and unknown fields", async () => {
+  test.skip(!appGateOpen, "the app gate is closed in this run");
+  const marker = `refused-${runId}`;
+  const long = `${marker}${"a".repeat(255 - marker.length - 12)}@example.org`;
+  expect(long).toHaveLength(255);
+  const before = (await pool.query("select count(*)::int as count from auth_otp_challenges")).rows[0].count;
+  for (const data of [{ identifier: long }, { identifier: `${marker}\u0000@example.org` }, { identifier: `${marker}@example.org`, admin: true }]) {
+    const res = await api.post("/api/v1/auth/code/request", { data });
+    expect(res.status()).toBe(400);
+    expect(await res.json()).toEqual(checkInput);
+  }
+  expect((await pool.query("select count(*)::int as count from auth_otp_challenges")).rows[0].count).toBe(before);
+});
+
+test("a sign-in with unknown fields is refused and leaves the code unused", async () => {
+  test.skip(!appGateOpen, "the app gate is closed in this run");
+  const { challengeId, code } = await seedCode(accountA);
+  for (const data of [{ challengeId, code, admin: true }, { challengeId, code, device: { label: "Test iPhone", admin: true } }]) {
+    const res = await api.post("/api/v1/auth/code/verify", { data });
+    expect(res.status()).toBe(400);
+    expect(await res.json()).toEqual(checkInput);
+  }
+  const untouched = await pool.query("select consumed_at,attempts from auth_otp_challenges where id=$1", [challengeId]);
+  expect(untouched.rows[0]).toEqual({ consumed_at: null, attempts: 0 });
+});
+
+test("with the app gate closed, input that would be refused still just says unavailable", async () => {
+  test.skip(appGateOpen, "the app gate is open in this run");
+  for (const path of ["/api/v1/auth/code/request", "/api/v1/auth/code/verify"]) {
+    const res = await api.post(path, { data: { identifier: "a".repeat(255), admin: true } });
+    expect(res.status()).toBe(503);
+    expect(await res.json()).toEqual(gateClosed);
+  }
+});
+
+test("the OpenAPI document can be read without signing in", async () => {
+  const res = await api.get("/api/v1/openapi.json");
+  expect(res.status()).toBe(200);
+  expect(res.headers()["cache-control"]).toBe("no-store, private");
+  const doc = await res.json();
+  expect(doc.openapi).toBe("3.1.0");
+  expect(Object.keys(doc.paths)).toContain("/api/v1/dashboard");
+});
+
+test("real answers match the documented shapes", async () => {
+  const headers = { ...bearer(appTokenA), "x-bandwagon-organization": orgA };
+  const matches = async (schema: { parse: (value: unknown) => unknown }, res: APIResponse) => {
+    expect(res.status()).toBe(200);
+    const body = await res.json();
+    expect(schema.parse(body)).toEqual(body);
+  };
+  await matches(schemas.pingResponse, await api.get("/api/v1/ping", { headers }));
+  await matches(schemas.sessionResponse, await api.get("/api/v1/session", { headers }));
+  await matches(schemas.devicesResponse, await api.get("/api/v1/devices", { headers }));
+  await matches(schemas.dashboardResponse, await api.get("/api/v1/dashboard", { headers }));
+  const phone = await seedAppSession(accountA, "Shape iPhone");
+  await matches(schemas.okResponse, await api.delete(`/api/v1/devices/${phone.deviceId}`, { headers }));
+  await matches(schemas.okResponse, await api.delete("/api/v1/session", { headers: bearer((await seedAppSession(accountA)).token) }));
+});
+
+test("real sign-in answers match the documented shapes", async () => {
+  test.skip(!appGateOpen, "the app gate is closed in this run");
+  const asked = await api.post("/api/v1/auth/code/request", { data: { identifier: `shape-${runId}@example.org` } });
+  const askedBody = await asked.json();
+  expect(schemas.codeRequestResponse.parse(askedBody)).toEqual(askedBody);
+  const { challengeId, code } = await seedCode(accountA);
+  const signedIn = await api.post("/api/v1/auth/code/verify", { data: { challengeId, code, device: { label: "Shape iPhone", appVersion: "1.0.0" } } });
+  const body = await signedIn.json();
+  expect(schemas.codeVerifyResponse.parse(body)).toEqual(body);
 });

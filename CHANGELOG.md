@@ -22,6 +22,9 @@
 - **Gate label check.** A server labelled "Production" or "production " (any capitals or extra spaces) keeps the app gate closed.
 - **Two ways to test sign-in.** `docs/TEST_AUTOMATION.md` explains running the app route tests with the gate closed (the default, and CI) or open (local only).
 - **A Family's Rides.** `GET /api/v1/dashboard` answers with the website's dashboard minus the identity block, limited to the community named in `X-BandWagon-Organization`. The app gets who's signed in from `GET /api/v1/session`. Tests check that one community's events, rides and ride requests never appear under another's.
+- **A Published Description.** `GET /api/v1/openapi.json` is an OpenAPI 3.1 document of every `/api/v1` route, built from the zod schemas in `src/lib/api-v1/schemas.ts`. It needs no sign-in and holds shapes only. A test fails if a route is added without it. Adds the `zod-to-json-schema` package.
+- **Stricter Sign-In Input.** The two code routes now refuse fields they don't know, and an email or phone longer than 254 characters or with control characters, with "Check what you entered and try again." With the gate closed they still answer "BandWagon for iPhone isn't available yet."
+- **API Guide.** `docs/API-V1.md` explains sign-in, the community header, problems, limits, every route, Support Mode and what to do before rolling back.
 
 ### BandWagon for iPhone: Setup
 

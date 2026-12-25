@@ -40,6 +40,9 @@ export class V1Problem extends Error {
   }
 }
 
+/** What to answer when what was sent doesn't have the expected shape. */
+export const badInput = () => new V1Problem("bad_request", "Check what you entered and try again.");
+
 /** The token from an Authorization header, or null when it isn't exactly one bearer token. */
 export function parseBearer(header: string | null): string | null {
   return header?.match(BEARER_PATTERN)?.[1] ?? null;
@@ -77,18 +80,13 @@ export async function readBodyText(request: Request): Promise<string> {
   }
 }
 
-/** A JSON value's fields, or no fields when it isn't an object. */
-export function bodyFields(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
-
 /** A request body as JSON. An empty body is null. */
 export function parseJsonBody(text: string): unknown {
   if (!text.trim()) return null;
   try {
     return JSON.parse(text);
   } catch {
-    throw new V1Problem("bad_request", "Check what you entered and try again.");
+    throw badInput();
   }
 }
 

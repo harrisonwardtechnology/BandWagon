@@ -1,6 +1,7 @@
 import { sessionFor } from "@/lib/api-v1/communities";
 import { v1 } from "@/lib/api-v1/handler";
-import { bodyFields, parseUuid, problemFromError, V1Problem } from "@/lib/api-v1/policy";
+import { badInput, parseUuid, problemFromError, V1Problem } from "@/lib/api-v1/policy";
+import { codeVerifyRequest } from "@/lib/api-v1/schemas";
 import { checkAppIntegrity } from "@/lib/app-integrity";
 import { identityForSessionToken } from "@/lib/auth";
 import { revokeSessionByToken, verifyOtp } from "@/lib/auth-service";
@@ -21,17 +22,22 @@ export const POST = v1({ auth: "none", organization: false }, async ({ request, 
   const integrity = await checkAppIntegrity(request, body);
   if (!integrity.ok) throw new V1Problem(integrity.code, integrity.message);
 
-  const fields = bodyFields(body);
-  const device = bodyFields(fields.device);
-  const challengeId = parseUuid(fields.challengeId);
-  if (!challengeId || typeof fields.code !== "string") throw codeRefused();
+  const input = codeVerifyRequest.safeParse(body);
+  if (!input.success) {
+    // A missing or unusable code or challenge reads the same as a wrong one.
+    const onlyTheCode = input.error.issues.every((issue) => issue.path[0] === "challengeId" || issue.path[0] === "code");
+    throw onlyTheCode ? codeRefused() : badInput();
+  }
+  const { code, device } = input.data;
+  const challengeId = parseUuid(input.data.challengeId);
+  if (!challengeId) throw codeRefused();
 
   const signedIn = await verifyOtp({
     challengeId,
-    code: fields.code,
+    code,
     smsConsent: false,
     userAgent: request.headers.get("user-agent"),
-    client: { kind: "ios", deviceLabel: cleanDeviceLabel(device.label), appVersion: cleanAppVersion(device.appVersion) },
+    client: { kind: "ios", deviceLabel: cleanDeviceLabel(device?.label), appVersion: cleanAppVersion(device?.appVersion) },
   }).catch((error) => {
     throw problemFromError(error).unexpected ? error : codeRefused();
   });

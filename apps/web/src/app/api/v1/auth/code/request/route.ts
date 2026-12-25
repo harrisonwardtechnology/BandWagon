@@ -1,5 +1,6 @@
 import { v1 } from "@/lib/api-v1/handler";
-import { bodyFields, V1Problem } from "@/lib/api-v1/policy";
+import { badInput, V1Problem } from "@/lib/api-v1/policy";
+import { codeRequest } from "@/lib/api-v1/schemas";
 import { checkAppIntegrity } from "@/lib/app-integrity";
 import { requestOtp } from "@/lib/auth-service";
 
@@ -11,9 +12,10 @@ export const POST = v1({ auth: "none", organization: false }, async ({ request, 
   const integrity = await checkAppIntegrity(request, body);
   if (!integrity.ok) throw new V1Problem(integrity.code, integrity.message);
 
-  const { identifier } = bodyFields(body);
+  const input = codeRequest.safeParse(body);
+  if (!input.success) throw badInput();
   const result = await requestOtp({
-    identifier: typeof identifier === "string" ? identifier : "",
+    identifier: input.data.identifier,
     signupIntent: false,
     deliverInBackground: true,
   });
