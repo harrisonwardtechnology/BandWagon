@@ -5,6 +5,7 @@ import Redis from "ioredis";
 import { test, expect, request, type APIRequestContext, type APIResponse } from "@playwright/test";
 import pg from "pg";
 import { POST as websiteOtp } from "../src/app/api/auth/otp/route";
+import { GET as appExport } from "../src/app/api/v1/account/export/route";
 import { POST as appCodeRequest } from "../src/app/api/v1/auth/code/request/route";
 import { POST as appCodeVerify } from "../src/app/api/v1/auth/code/verify/route";
 import { POST as appPasskeyOptions } from "../src/app/api/v1/auth/passkey/options/route";
@@ -660,6 +661,158 @@ test("a data export includes your own phones and nobody else's", async () => {
   expect(Object.keys(appDevices[0]).sort()).toEqual(["app_version", "created_at", "label", "last_seen_at", "platform", "removed_at"]);
   expect(appDevices[0].removed_at).toBeNull();
   expect(appDevices[1].removed_at).not.toBeNull();
+});
+
+// ---- The account: status, data export and deletion ----
+
+/** An account of its own, signed in on a phone. */
+async function seedAccountOnPhone(name: string, label = "Test iPhone") {
+  const account = await seedAccount(`${name} ${runId}`, orgA);
+  return { account, personId: await personIdFor(account), token: (await seedAppSession(account, label)).token };
+}
+
+const askDeletion = (token: string, data: unknown = { confirmation: "DELETE MY ACCOUNT" }) => api.post("/api/v1/account/deletion", { headers: bearer(token), data });
+const cancelDeletion = (token: string, id: string) => api.delete(`/api/v1/account/deletion/${id}`, { headers: bearer(token) });
+const accountStatus = async (token: string) => {
+  const res = await api.get("/api/v1/account", { headers: bearer(token) });
+  expect(res.status()).toBe(200);
+  return res.json();
+};
+const privacyRows = async (account: string) => (await pool.query("select request_type,status from privacy_requests where user_account_id=$1 order by requested_at", [account])).rows;
+const privacyAudits = async (personId: string) => (await pool.query("select action from audit_events where actor_person_id=$1 and action like 'privacy.%' order by id", [personId])).rows.map((row) => row.action as string);
+
+test("the account routes need an app sign-in", async () => {
+  const { account } = await seedAccountOnPhone("Adult Private");
+  const web = (await seedWebSession(account)).token;
+  for (const headers of [{}, bearer(web), { cookie: `bw_session=${web}` }] as Record<string, string>[]) {
+    expect((await api.get("/api/v1/account", { headers })).status()).toBe(401);
+    expect((await api.get("/api/v1/account/export", { headers })).status()).toBe(401);
+    expect((await api.post("/api/v1/account/deletion", { headers, data: { confirmation: "DELETE MY ACCOUNT" } })).status()).toBe(401);
+    expect((await api.delete("/api/v1/account/deletion/00000000-0000-4000-8000-000000000000", { headers })).status()).toBe(401);
+  }
+  expect(await privacyRows(account)).toEqual([]);
+});
+
+test("an app data export holds only your own data, including your phones", async () => {
+  const mine = await seedAccountOnPhone("Adult App Export", "My Exported iPhone");
+  await seedAccountOnPhone("Adult Not Exported", "Their iPhone");
+  const res = await api.get("/api/v1/account/export", { headers: bearer(mine.token) });
+  expect(res.status()).toBe(200);
+  expect(res.headers()["cache-control"]).toBe("no-store, private");
+  const text = await res.text();
+  const data = JSON.parse(text);
+  expect(schemas.exportResponse.parse(data)).toEqual(data);
+  expect(data.profile.id).toBe(mine.personId);
+  expect(data.appDevices.map((d: { label: string }) => d.label)).toEqual(["My Exported iPhone"]);
+  expect(text).not.toContain("Adult Not Exported");
+  expect(text).not.toContain("Their iPhone");
+  expect(await privacyRows(mine.account)).toEqual([{ request_type: "export", status: "completed" }]);
+  expect(await privacyAudits(mine.personId)).toEqual(["privacy.data_exported"]);
+});
+
+test("a deletion request without the right words schedules nothing", async () => {
+  const { account, token } = await seedAccountOnPhone("Adult Unsure");
+  const wrong = await askDeletion(token, { confirmation: "delete my account" });
+  expect(wrong.status()).toBe(400);
+  expect(await wrong.json()).toEqual({ error: { code: "bad_request", message: 'Type "DELETE MY ACCOUNT" exactly to schedule deletion' } });
+  for (const data of [{}, { confirmation: 5 }, { confirmation: "DELETE MY ACCOUNT", requestId: "x" }]) {
+    const res = await askDeletion(token, data);
+    expect(res.status(), JSON.stringify(data)).toBe(400);
+    expect((await res.json()).error.code).toBe("bad_request");
+  }
+  expect(await privacyRows(account)).toEqual([]);
+});
+
+test("a blocked deletion names what is in the way, and the account status lists it", async () => {
+  const { account, personId, token } = await seedAccountOnPhone("Adult Owner");
+  const organizationId = await seedOrganization(`${runId}-owned`);
+  await pool.query("insert into memberships(organization_id,person_id,role,status,membership_source) values($1,$2,'owner','active','e2e')", [organizationId, personId]);
+  const message = "Transfer organization ownership to another active owner first.";
+
+  const status = await accountStatus(token);
+  expect(schemas.accountResponse.parse(status)).toEqual(status);
+  expect(status).toEqual({ requests: [], deletionBlockers: [{ key: "organization_owner", count: 1, items: [`BandWagon ${runId}-owned`], message }] });
+
+  const res = await askDeletion(token);
+  expect(res.status()).toBe(403);
+  expect(await res.json()).toEqual({ error: { code: "not_allowed", message } });
+  expect(await privacyRows(account)).toEqual([]);
+});
+
+test("a deletion can be scheduled and cancelled, only by its own account", async () => {
+  const mine = await seedAccountOnPhone("Adult Leaving");
+  const other = await seedAccountOnPhone("Adult Nosy");
+
+  const asked = await askDeletion(mine.token);
+  expect(asked.status()).toBe(200);
+  const body = await asked.json();
+  expect(schemas.deletionResponse.parse(body)).toEqual(body);
+  const { id } = body.request;
+  expect(new Date(body.request.scheduledFor).getTime()).toBeGreaterThan(Date.now());
+
+  const again = await askDeletion(mine.token);
+  expect(again.status()).toBe(400);
+  expect((await again.json()).error.message).toBe("An account deletion request is already active");
+
+  const status = await accountStatus(mine.token);
+  expect(schemas.accountResponse.parse(status)).toEqual(status);
+  expect(status.requests).toEqual([{ id, type: "delete_account", status: "scheduled", scheduledFor: body.request.scheduledFor, requestedAt: body.request.requestedAt, completedAt: null, cancelledAt: null }]);
+  expect((await accountStatus(other.token)).requests).toEqual([]);
+
+  const made = await cancelDeletion(other.token, "00000000-0000-4000-8000-000000000000");
+  expect(made.status()).toBe(404);
+  const expected = await made.text();
+  expect(JSON.parse(expected).error.code).toBe("not_found");
+  for (const theirs of [id, "not-a-uuid"]) {
+    const res = await cancelDeletion(other.token, theirs);
+    expect(res.status(), theirs).toBe(404);
+    expect(await res.text(), theirs).toBe(expected);
+  }
+  expect(await privacyRows(mine.account)).toEqual([{ request_type: "delete_account", status: "scheduled" }]);
+
+  const cancelled = await cancelDeletion(mine.token, id);
+  expect(cancelled.status()).toBe(200);
+  expect(await cancelled.json()).toEqual({ ok: true });
+  expect(await privacyRows(mine.account)).toEqual([{ request_type: "delete_account", status: "cancelled" }]);
+  expect((await cancelDeletion(mine.token, id)).status()).toBe(404);
+  expect(await privacyAudits(mine.personId)).toEqual(["privacy.account_deletion_scheduled", "privacy.account_deletion_cancelled"]);
+});
+
+test("the sixth export in an hour answers 429, counted for each account", async () => {
+  test.skip(!process.env.REDIS_URL, "needs Redis");
+  test.setTimeout(90_000);
+  // The limit counts by clock hour. Don't start right before it turns over.
+  const secondsLeft = 3600 - (Date.now() / 1000) % 3600;
+  if (secondsLeft < 30) await new Promise((resolve) => setTimeout(resolve, (secondsLeft + 0.5) * 1000));
+  const mine = await seedAccountOnPhone("Adult Exporter");
+  const secondPhone = (await seedAppSession(mine.account, "Second iPhone")).token;
+  const other = await seedAccountOnPhone("Adult Patient");
+  const exportAs = (token: string) => api.get("/api/v1/account/export", { headers: bearer(token) });
+  for (let i = 0; i < 5; i++) expect((await exportAs(mine.token)).status()).toBe(200);
+  for (const token of [mine.token, secondPhone]) {
+    const res = await exportAs(token);
+    expect(res.status()).toBe(429);
+    expect((await res.json()).error.code).toBe("too_many_requests");
+    expect(Number(res.headers()["retry-after"])).toBeGreaterThan(0);
+    expect(Number(res.headers()["retry-after"])).toBeLessThanOrEqual(3600);
+  }
+  expect(await privacyRows(mine.account)).toHaveLength(5);
+  expect((await exportAs(other.token)).status()).toBe(200);
+});
+
+test("an export that can't be counted isn't made", async () => {
+  test.skip(!process.env.REDIS_URL, "needs Redis");
+  const { account, token } = await seedAccountOnPhone("Adult Uncounted");
+  const redis = getRedis()!;
+  if (redis.status === "wait") await redis.connect();
+  const failure = `forced failure ${runId}`;
+  await withBroken(redis as never, "incr", (incr, ...args) => String(args[0]).includes("export:") ? Promise.reject(new TypeError(failure)) : incr(...args), async () => {
+    const res = await appExport(new Request(`${baseURL}/api/v1/account/export`, { headers: bearer(token) }), { params: Promise.resolve({}) });
+    expect(res.status).toBe(503);
+    expect((await res.json()).error.code).toBe("unavailable");
+  });
+  expect(await privacyRows(account)).toEqual([]);
+  await pool.query("delete from application_errors where error_name='TypeError' and message like 'forced failure%'");
 });
 
 const dashboard = (token: string, organizationId?: string) =>

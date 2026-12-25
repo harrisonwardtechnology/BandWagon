@@ -119,7 +119,7 @@ The app should decide what to do from `code`. `message` is written for people.
 | --- | --- | --- |
 | `bad_request` | 400 | Something sent was missing or wrong |
 | `not_signed_in` | 401 | No working sign-in, so sign in again. Also a passkey that didn't work |
-| `not_allowed` | 403 | No access to that community, this copy of the app can't be checked, or adding a passkey needs a newer sign-in |
+| `not_allowed` | 403 | No access to that community, this copy of the app can't be checked, adding a passkey needs a newer sign-in, or something blocks deleting the account |
 | `not_found` | 404 | There's no such thing on this account |
 | `too_many_requests` | 429 | Slow down. `retry-after` says how many seconds to wait |
 | `unavailable` | 503 | This isn't open right now |
@@ -137,6 +137,7 @@ None of the API's own answers may be cached. Each one carries `cache-control: no
 - **One copy of the app:** 10 codes an hour, 30 codes a day and 10 wrong codes a day. These follow the app's registered key, so they apply when the gate is set to `enforce`.
 - **Passkey sign-ins:** one copy of the app can start 20 an hour, counted by its registered key when the gate is set to `enforce`.
 - **Adding a passkey:** 10 tries an hour for each account, shared with the website.
+- **Data exports:** 5 an hour for each account through the app.
 - **Everyone together:** `APP_SIGNIN_DAILY_CAP` codes a day through the app, 2000 when it's blank.
 
 Asking for too many codes is `too_many_requests` with `retry-after`. The hourly and daily counts are for clock hours and UTC days, and they live in Redis. If Redis is down, nobody gets past a count it can't check, and the answer is `unavailable`. With `enforce`, the App Attest check needs Redis first and answers `server_problem`. With `enforce` and no `REDIS_URL`, both code routes and both passkey sign-in routes answer `unavailable`. With the gate off and no `REDIS_URL`, the counts kept in Redis are skipped.
@@ -157,6 +158,10 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 | DELETE | `/api/v1/session` | Yes | No | Signs this phone out |
 | GET | `/api/v1/devices` | Yes | No | Lists the phones signed in to the account |
 | DELETE | `/api/v1/devices/{id}` | Yes | No | Removes a phone and signs it out |
+| GET | `/api/v1/account` | Yes | No | Export and deletion requests, and what blocks deletion |
+| GET | `/api/v1/account/export` | Yes | No | Downloads the account's data |
+| POST | `/api/v1/account/deletion` | Yes | No | Schedules the account for deletion |
+| DELETE | `/api/v1/account/deletion/{id}` | Yes | No | Cancels a scheduled deletion |
 | GET | `/api/v1/dashboard` | Yes | Yes | A family's rides in one community |
 | GET | `/api/v1/ping` | Yes | Yes | Checks a sign-in and a community |
 | GET | `/api/v1/openapi.json` | No | No | The OpenAPI document |
@@ -168,6 +173,17 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 `DELETE /api/v1/devices/{id}` removes a phone, which signs that phone out. It can be the phone that's asking. Someone else's phone and one that doesn't exist get the same `not_found` answer.
 
 Signing out with `DELETE /api/v1/session` also takes the phone off the list.
+
+## The Account's Data and Deletion
+
+These four routes do what Privacy and Data does on the website, for the person who's signed in.
+
+- `GET /api/v1/account` answers with `requests`, the newest 20 export and deletion requests, and `deletionBlockers`, what has to be sorted out before the account can be deleted.
+- `GET /api/v1/account/export` answers with the same data as the website's download, as plain JSON. The app saves it to a file itself. An account can ask 5 times in a clock hour, counted apart from the website, which has no limit. After that the answer is `too_many_requests` with `retry-after`. If the count can't be checked, the answer is `unavailable` and nothing is exported.
+- `POST /api/v1/account/deletion` with `{ "confirmation": "DELETE MY ACCOUNT" }` schedules deletion after the same grace period as on the website. Any other words are `bad_request`, and so is asking again while a request is active. When something blocks deletion, the answer is `not_allowed`, its message says what, and nothing is scheduled.
+- `DELETE /api/v1/account/deletion/{id}` cancels a scheduled deletion. Someone else's request, a made-up one and one that's already cancelled or done get the same `not_found` answer.
+
+Each export, scheduled deletion and cancellation writes the same audit row as on the website.
 
 ## Support Mode
 

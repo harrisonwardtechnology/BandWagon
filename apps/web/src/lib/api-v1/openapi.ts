@@ -3,8 +3,8 @@
 import type { ZodTypeAny } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import {
-  attestChallengeResponse, attestRegisterRequest, codeRequest, codeRequestResponse, codeVerifyRequest, codeVerifyResponse,
-  dashboardResponse, devicesResponse, okResponse, openApiResponse, passkeyOptionsResponse, passkeyRegisterRequest,
+  accountResponse, attestChallengeResponse, attestRegisterRequest, codeRequest, codeRequestResponse, codeVerifyRequest, codeVerifyResponse,
+  dashboardResponse, deletionRequest, deletionResponse, devicesResponse, exportResponse, okResponse, openApiResponse, passkeyOptionsResponse, passkeyRegisterRequest,
   passkeyRegisterResponse, passkeyVerifyRequest, pingResponse, problem, sessionResponse,
 } from "./schemas.ts";
 
@@ -33,6 +33,10 @@ export const v1Routes: V1Route[] = [
   { method: "DELETE", path: "/api/v1/session", summary: "Sign this phone out", auth: "session", organization: false, response: okResponse },
   { method: "GET", path: "/api/v1/devices", summary: "List the phones signed in to the account", auth: "session", organization: false, response: devicesResponse },
   { method: "DELETE", path: "/api/v1/devices/{id}", summary: "Remove a phone and sign it out", auth: "session", organization: false, response: okResponse },
+  { method: "GET", path: "/api/v1/account", summary: "Export and deletion requests, and what blocks deletion", auth: "session", organization: false, response: accountResponse },
+  { method: "GET", path: "/api/v1/account/export", summary: "Download the account's data", auth: "session", organization: false, response: exportResponse },
+  { method: "POST", path: "/api/v1/account/deletion", summary: "Schedule the account for deletion", auth: "session", organization: false, request: deletionRequest, response: deletionResponse },
+  { method: "DELETE", path: "/api/v1/account/deletion/{id}", summary: "Cancel a scheduled deletion", auth: "session", organization: false, response: okResponse },
   { method: "GET", path: "/api/v1/dashboard", summary: "A family's rides in one community", auth: "session", organization: true, response: dashboardResponse },
   { method: "GET", path: "/api/v1/ping", summary: "Check a sign-in and a community", auth: "session", organization: true, response: pingResponse },
   { method: "GET", path: "/api/v1/openapi.json", summary: "This document", auth: "none", organization: false, response: openApiResponse },

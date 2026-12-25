@@ -41,6 +41,10 @@ export const attestRegisterRequest = z.object({
   challenge: z.string().min(1).max(200).describe("The challenge from POST /api/v1/attest/challenge that was attested, exactly as it was sent."),
 }).strict();
 
+export const deletionRequest = z.object({
+  confirmation: z.string().max(100).describe("The words DELETE MY ACCOUNT, typed by the person."),
+}).strict();
+
 // ---- Answers ----
 
 export const pingResponse = z.object({ ok: z.literal(true), organizationId: id }).strict();
@@ -98,6 +102,31 @@ export const devicesResponse = z.object({
     lastSeenAt: moment,
     current: z.boolean(),
   }).strict()),
+}).strict();
+
+export const accountResponse = z.object({
+  requests: z.array(z.object({
+    id,
+    type: z.enum(["export", "delete_account"]),
+    status: z.enum(["requested", "processing", "ready", "scheduled", "blocked", "completed", "cancelled", "failed"]),
+    scheduledFor: moment.nullable(),
+    requestedAt: moment,
+    completedAt: moment.nullable(),
+    cancelledAt: moment.nullable(),
+  }).strict()).describe("The newest 20 export and deletion requests."),
+  deletionBlockers: z.array(z.object({
+    key: z.string(),
+    message: z.string(),
+    count: z.number().int().optional(),
+    items: z.array(z.string()).optional().describe("Names of what's in the way, such as communities or households."),
+  }).strict()).describe("What has to be sorted out before the account can be deleted. Empty when nothing does."),
+}).strict();
+
+/** The website's data export file. Only its two header fields are pinned in this version. */
+export const exportResponse = z.object({ schemaVersion: z.string(), generatedAt: moment }).passthrough();
+
+export const deletionResponse = z.object({
+  request: z.object({ id, status: z.literal("scheduled"), scheduledFor: moment, requestedAt: moment }).strict(),
 }).strict();
 
 /** The website's dashboard without its identity block. Its fields aren't pinned in this version. */
