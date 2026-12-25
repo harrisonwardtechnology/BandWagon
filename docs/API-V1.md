@@ -10,7 +10,7 @@ It isn't ready for other things yet:
 
 - It isn't a public or partner API. There are no API keys, and there's no promise of support for outside apps.
 - The iPhone app can't sign anyone in on the production site yet. See [The App Integrity Gate](#the-app-integrity-gate).
-- It doesn't offer sign-up. People create their account on the website.
+- It doesn't start a sign-up. People start their account on the website. With the gate open, the verify route does complete a sign-up that was started on the website, and a managed student's first sign-in creates their account.
 - It only reads a family's rides. You can't ask for, offer or change a ride through it.
 - The fields inside the dashboard answer aren't fixed yet, so don't count on them staying the same.
 
@@ -20,6 +20,8 @@ It isn't ready for other things yet:
 2. Send the `challengeId`, the code and the phone's name to `POST /api/v1/auth/code/verify`. The answer holds a `token`, when it expires and who signed in. This is the only time the token is sent.
 3. Send `Authorization: Bearer <token>` with every other request.
 
+If a request carries two separate `Authorization` headers, only the first is read.
+
 A code lasts 10 minutes. A sign-in also ends when it expires, after a long stretch of not being used, when the phone is removed, or when the account can no longer sign in (like a student whose guardian ends consent).
 
 ### App Sessions and Website Sessions
@@ -28,7 +30,7 @@ The two are kept apart. An app token is refused as a website cookie, and a websi
 
 ### The App Integrity Gate
 
-Both code routes check this gate before they do anything else. It has two modes:
+Both code routes check this gate before they look at what you sent. Two exceptions come first: a body over 16 KB and broken JSON answer `bad_request` even when the gate is closed. The gate has two modes:
 
 - **Closed (the default).** Both code routes answer `unavailable` with "BandWagon for iPhone isn't available yet."
 - **Off.** `APP_ATTEST_MODE=off` opens the gate for local development, tests and staging. It has no effect in production.
@@ -68,7 +70,7 @@ The app should decide what to do from `code`. `message` is written for people.
 
 A path that doesn't exist, or a method a path doesn't offer, is answered by the web server and doesn't use this shape.
 
-No answer may be cached. Each one carries `cache-control: no-store, private` and `x-robots-tag: noindex, nofollow`.
+None of the API's own answers may be cached. Each one carries `cache-control: no-store, private` and `x-robots-tag: noindex, nofollow`. Unknown paths and wrong methods are answered by the web server itself, so don't expect the API's headers on them.
 
 ## Limits
 
@@ -99,18 +101,80 @@ Signing out with `DELETE /api/v1/session` also takes the phone off the list.
 
 ## Support Mode
 
-Version 1 ignores the Support Mode cookie, so it can't show another person's information through Support Mode. Paths under `/api/v1/` are also exempt from the Support Mode write block. Every other API write is still blocked during Support Mode.
+Version 1 ignores the Support Mode cookie, so it can't show another person's information through Support Mode. Paths under `/api/v1/` are also exempt from the Support Mode write block. Every other API write is still blocked during Support Mode, apart from ending Support Mode.
+
+## Before App Sign-In Opens
+
+App sign-in is closed in production today, so none of this is live. All of these must be true before `APP_ATTEST_MODE` is anything but closed in production:
+
+- [ ] The App Attest check is built and proven on a real iPhone.
+- [ ] There's a cap on wrong codes for each address. Today it's 6 tries for each code and 5 codes in 15 minutes, which allows about 2,880 guesses a day against 900,000 possible codes.
+- [ ] App code requests can't use up a person's website sign-in codes. The two share one counter today.
+- [ ] There's a cap on how many code requests and wrong tries one app install can make, and a daily total.
+- [ ] A lost phone can be signed out from the website. Today only another signed-in phone can remove it, and an app session lasts up to 30 days, or 14 days without use.
+- [ ] Failed code deliveries are reported, without the address or the code.
+- [ ] A test shows that an undelivered code is closed.
+- [ ] Refused codes take a fixed minimum time to answer.
+- [ ] Sign-out and its audit row happen in one transaction, with the same lock order as device removal.
+- [ ] The session and device are cleaned up if something fails after sign-in is committed.
+- [ ] We've decided whether the app may finish a sign-up started on the website, including a managed student's first sign-in.
+- [ ] Typed errors keep their status (for passkeys).
+- [ ] A catch-all makes unknown v1 paths and wrong methods answer in the v1 shape.
+- [ ] The Redis limit check has a short timeout and a circuit breaker, and sends one error report for each outage instead of one for each request.
+- [ ] Phones with no live session are hidden or marked in the device list.
+- [ ] The OpenAPI document is polished before the app builds a client from it: `challengeId` and `{id}` marked as UUIDs, operation IDs and the `retry-after` header.
+
+## Later
+
+- Derive the v1 TypeScript types from the schemas.
+- Purge removed phones with old sessions.
+- Group error reports by route template.
+- Build the OpenAPI document once instead of for each request.
+- Move to a typed, people-facing error before ride writes arrive.
+- Scope `people` in the dashboard to the selected community.
+
+## Deploying
+
+Run the database migrations, including `063`, before the new code takes traffic. Every signed-in website request now reads what `063` adds, so all of them fail if the new code runs first. Migration `063` is safe to run while the old code is still serving.
+
+- `docker-compose.coolify.ha.yml` and `docker-compose.coolify.staging.yml` run migrations first.
+- `docker-compose.coolify.example.yml` doesn't, and neither does the order of steps in the [Coolify Deployment Guide](COOLIFY.md#setup). With either one, run the migrations yourself before switching to the new code.
 
 ## Rolling Back
 
-Before you deploy code older than migration `063`, sign out every app session:
+Before you deploy code older than migration `063`:
 
-```sql
-update auth_sessions set revoked_at = now() where client_kind <> 'web' and revoked_at is null;
-```
+1. Close the gate (blank `APP_ATTEST_MODE`) so no new app sign-in can happen.
+2. Sign out every app session:
+
+   ```sql
+   update auth_sessions set revoked_at = now() where client_kind <> 'web' and revoked_at is null;
+   ```
+
+3. Remove every phone, so signed-out phones don't stay in device lists after you roll forward again:
+
+   ```sql
+   update app_devices set revoked_at = now() where revoked_at is null;
+   ```
 
 Older code doesn't check what kind of session it's looking at, so it would accept an app token as a website cookie.
 
 ## Running the Route Tests
 
 The route tests are in `apps/web/e2e/api-v1.spec.ts`. They run with the gate closed or open, and [App Sign-In Gate: Two Ways to Run](TEST_AUTOMATION.md#app-sign-in-gate-two-ways-to-run) shows both.
+
+With the gate open (your own computer only):
+
+```sh
+APP_ATTEST_MODE=off npm run dev
+E2E_EXPECT_APP_GATE=open E2E_BASE_URL=http://127.0.0.1:3000 npm run test:e2e -- api-v1
+```
+
+With the gate closed:
+
+```sh
+APP_ATTEST_MODE= npm run dev
+E2E_EXPECT_APP_GATE=closed E2E_BASE_URL=http://127.0.0.1:3000 npm run test:e2e -- api-v1
+```
+
+In each pair, leave the server running and start the tests from a second terminal, both in `apps/web`. The tests need the same `DATABASE_URL`, `AUTH_SECRET` and `DATA_ENCRYPTION_KEY` as the server.

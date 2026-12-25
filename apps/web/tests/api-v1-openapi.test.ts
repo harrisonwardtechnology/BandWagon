@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
+import ts from "typescript";
 import { buildOpenApiDocument, v1Routes } from "../src/lib/api-v1/openapi.ts";
 import { codeRequest, codeVerifyRequest } from "../src/lib/api-v1/schemas.ts";
 
@@ -30,6 +31,31 @@ test("each route's methods, sign-in and community header match its file", async 
     }
   }
   assert.deepEqual(v1Routes.map((r) => `${r.method} ${r.path} ${r.auth} ${r.organization}`).sort(), inFiles.sort());
+});
+
+const ROUTE_SETTINGS = new Set(["runtime", "dynamic"]);
+const HTTP_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
+
+/** The first line of every export that isn't a route setting or a method wrapped in v1(). */
+function unwrappedExports(source: string): string[] {
+  const file = ts.createSourceFile("route.ts", source, ts.ScriptTarget.Latest, true);
+  return file.statements.filter((statement) => {
+    // export { handler as POST }, export * from, export default
+    if (ts.isExportDeclaration(statement) || ts.isExportAssignment(statement)) return true;
+    if (!ts.canHaveModifiers(statement) || !ts.getModifiers(statement)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) return false;
+    if (!ts.isVariableStatement(statement)) return true;
+    return !statement.declarationList.declarations.every(({ name, initializer }) => {
+      if (ROUTE_SETTINGS.has(name.getText())) return true;
+      return HTTP_METHODS.has(name.getText()) && initializer !== undefined && ts.isCallExpression(initializer) && initializer.expression.getText() === "v1";
+    });
+  }).map((statement) => statement.getText().split("\n")[0]);
+}
+
+test("no v1 route file exports a handler that skips the wrapper", async () => {
+  for (const folder of await routeFiles(api)) {
+    const source = await readFile(new URL(`.${folder}/route.ts`, api), "utf8");
+    assert.deepEqual(unwrappedExports(source), [], `/api/v1${folder === "/" ? "" : folder}/route.ts`);
+  }
 });
 
 test("the document declares bearer sign-in, the community header and the problem shape", () => {

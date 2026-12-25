@@ -17,7 +17,7 @@
 5. Generate strong `AUTH_SECRET` and `DATA_ENCRYPTION_KEY` values.
 6. Configure SMTP, Twilio, Google Maps, Google Calendar OAuth, and Microsoft Graph OAuth as needed.
 7. Set `APP_URL` to the final HTTPS public URL before configuring OAuth redirect URIs.
-8. Deploy.
+8. Deploy. When you're upgrading a running site, read [Deploying](API-V1.md#deploying) first, because some migrations must run before the new code takes traffic.
 9. Run database migrations.
 10. Bootstrap the first Platform Admin through a documented one-time CLI/bootstrap action.
 11. Confirm the Configuration Health screen is green before inviting organizations.
