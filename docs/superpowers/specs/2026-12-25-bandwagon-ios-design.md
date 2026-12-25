@@ -1,7 +1,7 @@
 # BandWagon - iOS: Design
 
 **Date:** December 25, 2026
-**Status:** Waiting for Harrison's OK. Nothing gets built until this is approved.
+**Status:** Approved by Harrison on December 25, 2026. Build plans: [Phase 0](../plans/2026-12-25-bandwagon-ios-phase-0-setup.md), [Phase 1](../plans/2026-12-25-bandwagon-ios-phase-1-api-foundation.md).
 **Replaces:** the "Native App Decision (October 2026)" note in [V2-ROADMAP-AND-SPRINT-MAP.md](../../V2-ROADMAP-AND-SPRINT-MAP.md), which said "not yet."
 
 Lines marked **(Harrison)** are decisions he made. Lines marked **(My Call)** are choices made for him to check. Everything else comes from the existing roadmap or the code.
@@ -135,7 +135,7 @@ NFC never blocks a release.
 - No location permission in the first release.
 - Problem reports go to the self-hosted GlitchTip with names, addresses, phone numbers and tokens scrubbed. No other SDKs that phone home.
 - Anonymous usage counts go to the self-hosted Umami with no device or person ID. **(My Call; builder confirms Umami accepts app events)**
-- Account deletion and data export start inside the app. Apple requires in-app deletion. Export already has a route (`api/privacy/export`). If deletion isn't self-service on the server yet, Phase 1 adds it.
+- Account deletion and data export start inside the app. Apple requires in-app deletion. Export already has a route (`api/privacy/export`). If deletion isn't self-service on the server yet, Phase 2 adds it with the Account screen.
 - No donation asks or payment links in the app at launch. They stay on the website until Apple's payment rules are checked. **(My Call)**
 - Not in Apple's Kids Category. Age rating comes from Apple's questions, answered honestly.
 - Over-the-air code updates are off at launch. Every change goes through a build and TestFlight. **(My Call)**
@@ -155,8 +155,8 @@ NFC never blocks a release.
 | Phase | What | Done When |
 | --- | --- | --- |
 | 0. Setup | Expo account, App Store Connect app record, Apple push key, site association file | A blank BandWagon app installs from TestFlight |
-| 1. API Foundation | `/api/v1`, token sessions, device list, App Attest, docs, isolation tests | A script can sign in and read a family's rides, and can't read another community |
-| 2. App Shell | Sign-in (passkey and code), community switcher, tabs, Account, GlitchTip | Harrison signs in on his iPhone and switches communities with VoiceOver on |
+| 1. API Foundation | `/api/v1`, token sessions, device list, a closed-by-default App Attest gate, docs, isolation tests | A script can sign in and read a family's rides, and can't read another community |
+| 2. App Shell | Sign-in (passkey and code), the App Attest check, community switcher, tabs, Account (with deletion and export), GlitchTip | Harrison signs in on his iPhone and switches communities with VoiceOver on |
 | 3. Rides | Events, ask, offer, accept, waitlist, ride day buttons | A full test ride works app to app and app to web |
 | 4. Alerts | Apple push end to end, per-device settings | "Your driver is on the way." lands on a locked iPhone |
 | 5. Ride Pass | Pass tab, camera scanner, code backup, Wallet pass | Wrong ride, wrong driver, expired and replayed passes are all refused |
