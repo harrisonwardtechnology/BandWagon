@@ -23,11 +23,23 @@ export const codeVerifyRequest = z.object({
   }).strict().optional(),
 }).strict();
 
+const base64 = z.string().min(1).regex(/^[A-Za-z0-9+/]+={0,2}$/);
+
+export const attestRegisterRequest = z.object({
+  keyId: base64.max(64).describe("The key's ID, as the device gave it, in base64."),
+  attestation: base64.describe("Apple's attestation for the key, in base64."),
+  challenge: z.string().min(1).max(200).describe("The challenge from POST /api/v1/attest/challenge that was attested, exactly as it was sent."),
+}).strict();
+
 // ---- Answers ----
 
 export const pingResponse = z.object({ ok: z.literal(true), organizationId: id }).strict();
 
 export const okResponse = z.object({ ok: z.literal(true) }).strict();
+
+export const attestChallengeResponse = z.object({
+  challenge: z.string().describe("Lasts 5 minutes and works once."),
+}).strict();
 
 export const codeRequestResponse = z.object({ challengeId: id }).strict();
 

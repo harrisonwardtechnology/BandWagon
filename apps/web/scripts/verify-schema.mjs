@@ -65,6 +65,8 @@ const requiredTables = [
   "household_delegate_children",
   "household_delegate_invitations",
   "app_devices",
+  "app_attest_keys",
+  "app_attest_used_challenges",
 ];
 
 await client.connect();
@@ -179,6 +181,13 @@ try {
       where conrelid='public.auth_sessions'::regclass and conname='auth_sessions_client_device_check' and convalidated`
   );
   assert.equal(sessionDeviceCheck.rowCount, 1, "auth_sessions_client_device_check is missing");
+
+  // App Attest keys from anywhere but Apple's two environments are refused.
+  const attestKeyChecks = await client.query(
+    `select 1 from pg_constraint
+      where conrelid='public.app_attest_keys'::regclass and conname='app_attest_keys_environment_check' and convalidated`
+  );
+  assert.equal(attestKeyChecks.rowCount, 1, "app_attest_keys_environment_check is missing");
 
   const organizationPolicyIndex = await client.query(
     `select 1 from pg_indexes

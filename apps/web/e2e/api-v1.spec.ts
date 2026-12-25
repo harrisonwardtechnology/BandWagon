@@ -1,9 +1,15 @@
 import crypto from "node:crypto";
 import http from "node:http";
+import { readFileSync } from "node:fs";
+import Redis from "ioredis";
 import { test, expect, request, type APIRequestContext, type APIResponse } from "@playwright/test";
 import pg from "pg";
 import * as schemas from "../src/lib/api-v1/schemas";
+import { issueChallenge, markChallengeUsed, registerKey } from "../src/lib/app-attest/store";
 import { encryptSensitive } from "../src/lib/data-security";
+import { getDb } from "../src/lib/db";
+import { env } from "../src/lib/env";
+import { getRedis } from "../src/lib/redis";
 
 // Request API only: these tests never open a browser page.
 const { Pool } = pg;
@@ -176,6 +182,8 @@ test.afterAll(async () => {
   if (createdPeople.length) await pool.query("delete from people where id=any($1::uuid[])", [createdPeople]);
   if (createdHouseholds.length) await pool.query("delete from households where id=any($1::uuid[])", [createdHouseholds]);
   await pool.end();
+  await getDb()?.end();
+  getRedis()?.disconnect();
   await api?.dispose();
 });
 
@@ -772,4 +780,190 @@ test("real sign-in answers match the documented shapes", async () => {
   const signedIn = await api.post("/api/v1/auth/code/verify", { data: { challengeId, code, device: { label: "Shape iPhone", appVersion: "1.0.0" } } });
   const body = await signedIn.json();
   expect(schemas.codeVerifyResponse.parse(body)).toEqual(body);
+});
+
+// ---- App Attest ----
+
+const attestFixture = (name: string) => readFileSync(`tests/fixtures/app-attest/${name}`, "utf8");
+const fixtures = JSON.parse(attestFixture("attestations.json"));
+const attestTrust = { roots: [attestFixture("test-root.pem")], appId: fixtures.appId as string, allowDevelopment: false };
+const attestInput = (name: string) => ({
+  keyId: fixtures.attestations[name].keyId as string,
+  attestation: new Uint8Array(Buffer.from(fixtures.attestations[name].attestation, "base64")),
+  challenge: fixtures.challenge as string,
+});
+const refusedApp = { error: { code: "not_allowed", message: "This copy of BandWagon can't be checked. Update the app and try again." } };
+const attestKeyRow = async (keyId: string) => (await pool.query("select public_key,sign_count,environment,last_used_at,revoked_at from app_attest_keys where key_id=$1", [keyId])).rows[0];
+
+/** Everything App Attest has stored: rows in both tables, and Redis keys. */
+async function attestFootprint(): Promise<{ keys: number; used: number; redis: string[] }> {
+  const rows = await pool.query("select (select count(*)::int from app_attest_keys) as keys,(select count(*)::int from app_attest_used_challenges) as used");
+  if (!process.env.REDIS_URL) return { ...rows.rows[0], redis: [] };
+  const redis = new Redis(process.env.REDIS_URL);
+  try {
+    // The account limit's keys come and go by the minute, and these routes have no account.
+    return { ...rows.rows[0], redis: (await redis.keys("*")).filter((key) => !/^v1:rl:[0-9a-f-]{36}:/.test(key)) };
+  } finally {
+    redis.disconnect();
+  }
+}
+
+/** What App Attest has stored since then. Redis keys from other tests may expire at any time, so only new ones count. */
+async function storedSince(before: Awaited<ReturnType<typeof attestFootprint>>) {
+  const now = await attestFootprint();
+  return { keys: now.keys - before.keys, used: now.used - before.used, redis: now.redis.filter((key) => !before.redis.includes(key)).length };
+}
+const nothing = { keys: 0, used: 0, redis: 0 };
+
+/** Forgets that the fixture challenge was used, wherever that was remembered. */
+async function forgetFixtureChallenge() {
+  const [payload] = fixtures.challenge.split(".");
+  await pool.query("delete from app_attest_used_challenges where challenge=$1", [payload]);
+  const redis = getRedis();
+  if (redis?.status === "wait") await redis.connect();
+  await redis?.del(`v1:attest:used:${payload}`);
+}
+
+/** Runs with the fixture's signing secret, and leaves no fixture key or used challenge behind. */
+async function withAttestFixtures(run: () => Promise<void>) {
+  const secret = process.env.AUTH_SECRET;
+  const clean = async () => {
+    await pool.query("delete from app_attest_keys where key_id=any($1::text[])", [Object.values(fixtures.attestations).map((a) => (a as { keyId: string }).keyId)]);
+    await forgetFixtureChallenge();
+  };
+  process.env.AUTH_SECRET = fixtures.authSecret;
+  try {
+    await clean();
+    await run();
+  } finally {
+    await clean();
+    if (secret === undefined) delete process.env.AUTH_SECRET;
+    else process.env.AUTH_SECRET = secret;
+  }
+}
+
+test("with the app gate closed, both App Attest routes answer unavailable and write nothing", async () => {
+  test.skip(appGateOpen, "the app gate is open in this run");
+  const before = await attestFootprint();
+  const { keyId, attestation } = fixtures.attestations.valid;
+  for (const [path, data] of [["challenge", undefined], ["register", { keyId, attestation, challenge: issueChallenge() }], ["register", { anything: true }]] as const) {
+    const res = await api.post(`/api/v1/attest/${path}`, { data });
+    expect(res.status()).toBe(503);
+    expect(await res.json()).toEqual(gateClosed);
+    expect(res.headers()["cache-control"]).toBe("no-store, private");
+  }
+  expect(await storedSince(before)).toEqual(nothing);
+});
+
+test("200 challenge requests in a row leave nothing behind", async () => {
+  test.skip(!appGateOpen, "the app gate is closed in this run");
+  const before = await attestFootprint();
+  const challenges = new Set<string>();
+  for (let i = 0; i < 200; i++) {
+    const res = await api.post("/api/v1/attest/challenge");
+    expect(res.status()).toBe(200);
+    challenges.add(schemas.attestChallengeResponse.parse(await res.json()).challenge);
+  }
+  expect(challenges.size).toBe(200);
+  expect(await storedSince(before)).toEqual(nothing);
+});
+
+test("a made-up attestation is refused and stores nothing", async () => {
+  test.skip(!appGateOpen, "the app gate is closed in this run");
+  const { challenge } = await (await api.post("/api/v1/attest/challenge")).json();
+  const before = await attestFootprint();
+  const { keyId, attestation } = fixtures.attestations.valid;
+  // The fixture is well formed, but it ends at the test root and not at Apple's.
+  for (const data of [{ keyId, attestation: "AQID", challenge }, { keyId, attestation, challenge }, { keyId, attestation, challenge: "made-up" }]) {
+    const res = await api.post("/api/v1/attest/register", { data });
+    expect(res.status()).toBe(403);
+    expect(await res.json()).toEqual(refusedApp);
+  }
+  expect(await storedSince(before)).toEqual(nothing);
+});
+
+test("a registration that's missing something or has something extra is a bad request", async () => {
+  test.skip(!appGateOpen, "the app gate is closed in this run");
+  const { keyId } = fixtures.attestations.valid;
+  const good = { keyId, attestation: "AQID", challenge: "made-up" };
+  for (const data of [{}, [], { ...good, keyId: undefined }, { ...good, attestation: "not base64!" }, { ...good, attestation: "" }, { ...good, challenge: 7 }, { ...good, admin: true }]) {
+    const res = await api.post("/api/v1/attest/register", { data });
+    expect(res.status(), JSON.stringify(data)).toBe(400);
+    expect((await res.json()).error.code).toBe("bad_request");
+  }
+});
+
+for (const store of ["Redis", "the database"]) {
+  test(`a challenge can be used once, remembered in ${store}`, async () => {
+    test.skip(store === "Redis" && !process.env.REDIS_URL, "needs Redis");
+    const redisUrl = env.REDIS_URL;
+    if (store !== "Redis") env.REDIS_URL = undefined;
+    try {
+      const before = await attestFootprint();
+      const challenge = issueChallenge();
+      const together = await Promise.all(Array.from({ length: 5 }, () => markChallengeUsed(challenge)));
+      expect(together.filter(Boolean)).toHaveLength(1);
+      expect(await markChallengeUsed(challenge)).toBe(false);
+      expect(await markChallengeUsed(issueChallenge())).toBe(true);
+      expect(await markChallengeUsed("made-up")).toBe(false);
+      expect(await storedSince(before)).toEqual(store === "Redis" ? { ...nothing, redis: 2 } : { ...nothing, used: 2 });
+      const [payload] = challenge.split(".");
+      if (store === "Redis") {
+        const ttl = await getRedis()!.pttl(`v1:attest:used:${payload}`);
+        expect(ttl).toBeGreaterThan(5 * 60_000);
+        expect(ttl).toBeLessThanOrEqual(6 * 60_000);
+      } else {
+        const kept = await pool.query("select expires_at>now()+interval '5 minutes' as kept from app_attest_used_challenges where challenge=$1", [payload]);
+        expect(kept.rows).toEqual([{ kept: true }]);
+      }
+    } finally {
+      env.REDIS_URL = redisUrl;
+    }
+  });
+}
+
+test("a verified key is stored once, and its challenge can't register another", async () => {
+  await withAttestFixtures(async () => {
+    const valid = attestInput("valid");
+    expect(await registerKey(valid, attestTrust)).toBe(true);
+    const row = await attestKeyRow(valid.keyId);
+    expect(crypto.createHash("sha256").update(row.public_key).digest("base64")).toBe(valid.keyId);
+    expect(row).toMatchObject({ sign_count: "0", environment: "production", last_used_at: null, revoked_at: null });
+    // Another good attestation for the same challenge.
+    const other = attestInput("revocationAddress");
+    expect(await registerKey(other, attestTrust)).toBe(false);
+    expect(await attestKeyRow(other.keyId)).toBeUndefined();
+    await forgetFixtureChallenge();
+    expect(await registerKey(other, attestTrust)).toBe(true);
+  });
+});
+
+test("a refused attestation stores nothing and leaves its challenge unused", async () => {
+  await withAttestFixtures(async () => {
+    const before = await attestFootprint();
+    const valid = attestInput("valid");
+    expect(await registerKey(attestInput("development"), attestTrust)).toBe(false);
+    expect(await registerKey(attestInput("signedByAnAppKey"), attestTrust)).toBe(false);
+    expect(await registerKey({ ...valid, challenge: issueChallenge() }, attestTrust)).toBe(false);
+    expect(await registerKey({ ...valid, challenge: `${valid.challenge.slice(0, -1)}${valid.challenge.endsWith("0") ? "1" : "0"}` }, attestTrust)).toBe(false);
+    expect(await registerKey(valid, { ...attestTrust, roots: [attestFixture("other-root.pem")] })).toBe(false);
+    expect(await registerKey(valid, null)).toBe(false);
+    expect(await storedSince(before)).toEqual(nothing);
+    expect(await registerKey(valid, attestTrust)).toBe(true);
+  });
+});
+
+test("registering a key again keeps its counter, and never brings back a revoked key", async () => {
+  await withAttestFixtures(async () => {
+    const valid = attestInput("valid");
+    expect(await registerKey(valid, attestTrust)).toBe(true);
+    await pool.query("update app_attest_keys set sign_count=7 where key_id=$1", [valid.keyId]);
+    await forgetFixtureChallenge();
+    expect(await registerKey(valid, attestTrust)).toBe(true);
+    expect((await attestKeyRow(valid.keyId)).sign_count).toBe("7");
+    await pool.query("update app_attest_keys set revoked_at=now() where key_id=$1", [valid.keyId]);
+    await forgetFixtureChallenge();
+    expect(await registerKey(valid, attestTrust)).toBe(false);
+    expect((await attestKeyRow(valid.keyId)).revoked_at).not.toBeNull();
+  });
 });

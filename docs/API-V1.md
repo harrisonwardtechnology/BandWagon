@@ -30,13 +30,25 @@ The two are kept apart. An app token is refused as a website cookie, and a websi
 
 ### The App Integrity Gate
 
-Both code routes check this gate before they look at what you sent. Two exceptions come first: a body over 16 KB and broken JSON answer `bad_request` even when the gate is closed. `APP_ATTEST_MODE` picks one of three modes:
+Both code routes and both App Attest routes check this gate before they look at what you sent. Two exceptions come first: a body over 16 KB and broken JSON answer `bad_request` even when the gate is closed. `APP_ATTEST_MODE` picks one of three modes:
 
-- **Closed (the default).** Blank or anything unrecognized. Both code routes answer `unavailable` with "BandWagon for iPhone isn't available yet."
-- **Enforce.** `APP_ATTEST_MODE=enforce` asks for Apple's App Attest check. It needs a well formed `APPLE_TEAM_ID` and `IOS_BUNDLE_ID`, otherwise the gate stays closed and the readiness check fails. The check isn't built yet, so for now this mode answers the same as closed.
+- **Closed (the default).** Blank or anything unrecognized. All four routes answer `unavailable` with "BandWagon for iPhone isn't available yet."
+- **Enforce.** `APP_ATTEST_MODE=enforce` asks for Apple's App Attest check. It needs a well formed `APPLE_TEAM_ID` and `IOS_BUNDLE_ID`, otherwise the gate stays closed and the readiness check fails. Copies of the app can register in this mode, but the check on each sign-in request isn't built yet, so for now both code routes answer the same as closed.
 - **Off.** `APP_ATTEST_MODE=off` opens the gate for local development, tests and staging. It has no effect in production.
 
 `enforce` is the only way app sign-in can open in production, and someone has to set it on purpose. Until Apple's App Attest check ships, app sign-in stays closed there.
+
+### Registering a Copy of the App
+
+Each copy of the app makes one key inside the phone's Secure Enclave and registers it once. Neither step needs a sign-in.
+
+1. Ask `POST /api/v1/attest/challenge` for a `challenge`. It lasts 5 minutes and works once. The server signs challenges instead of storing them, so asking for one leaves nothing behind.
+2. On the phone, ask Apple to attest the key. What's attested is the SHA-256 of the challenge text, exactly as it was sent.
+3. Send `keyId`, `attestation` (both base64) and `challenge` to `POST /api/v1/attest/register`. The answer is `{ "ok": true }`.
+
+The server checks that the attestation leads to Apple's App Attest root certificate, was made for this challenge, belongs to our app and holds a new key. It never contacts an address named in a certificate. Everything that fails gets one answer: `not_allowed`, "This copy of BandWagon can't be checked. Update the app and try again." A refused registration stores nothing.
+
+Production accepts only keys from Apple's production environment. Staging and local servers accept development keys too. Every server needs `APPLE_TEAM_ID` and `IOS_BUNDLE_ID` to register a key, even with the gate off. Registering a key again changes nothing, and a revoked key stays revoked.
 
 ## The Community Header
 
@@ -47,7 +59,7 @@ Routes about one community need `X-BandWagon-Organization` set to that community
 
 ## Sending Requests
 
-Send JSON, no larger than 16 KB. The sign-in routes refuse fields they don't know.
+Send JSON, no larger than 16 KB. The sign-in and App Attest registration routes refuse fields they don't know.
 
 ## Problems
 
@@ -63,7 +75,7 @@ The app should decide what to do from `code`. `message` is written for people.
 | --- | --- | --- |
 | `bad_request` | 400 | Something sent was missing or wrong |
 | `not_signed_in` | 401 | No working sign-in, so sign in again |
-| `not_allowed` | 403 | No access to that community |
+| `not_allowed` | 403 | No access to that community, or this copy of the app can't be checked |
 | `not_found` | 404 | There's no such thing on this account |
 | `too_many_requests` | 429 | Slow down. `retry-after` says how many seconds to wait |
 | `unavailable` | 503 | This isn't open right now |
@@ -82,6 +94,8 @@ None of the API's own answers may be cached. Each one carries `cache-control: no
 
 | Method | Path | Sign-In Needed | Community Header Needed | What It Does |
 | --- | --- | --- | --- | --- |
+| POST | `/api/v1/attest/challenge` | No | No | Gives this copy of the app a challenge to sign |
+| POST | `/api/v1/attest/register` | No | No | Registers this copy of the app's key |
 | POST | `/api/v1/auth/code/request` | No | No | Sends a sign-in code |
 | POST | `/api/v1/auth/code/verify` | No | No | Trades a code for an app session |
 | GET | `/api/v1/session` | Yes | No | Who's signed in, their household and communities |
@@ -108,7 +122,8 @@ Version 1 ignores the Support Mode cookie, so it can't show another person's inf
 
 App sign-in is closed in production today, so none of this is live. All of these must be true before `APP_ATTEST_MODE` is anything but closed in production:
 
-- [ ] The App Attest check is built and proven on a real iPhone.
+- [ ] The App Attest check is built and proven on a real iPhone. Registering a key is built. Checking each sign-in request isn't.
+- [ ] A person has compared the fingerprint in `apps/web/src/lib/app-attest/apple-root.ts` with the Apple App Attestation Root CA on Apple's Private PKI page. Our copy came from two npm packages and not from Apple directly. Do this before setting `enforce`.
 - [ ] There's a cap on wrong codes for each address. Today it's 6 tries for each code and 5 codes in 15 minutes, which allows about 2,880 guesses a day against 900,000 possible codes.
 - [ ] App code requests can't use up a person's website sign-in codes. The two share one counter today.
 - [ ] There's a cap on how many code requests and wrong tries one app install can make, and a daily total.
@@ -136,7 +151,7 @@ App sign-in is closed in production today, so none of this is live. All of these
 
 ## Deploying
 
-Run the database migrations, including `063`, before the new code takes traffic. Every signed-in website request now reads what `063` adds, so all of them fail if the new code runs first. Migration `063` is safe to run while the old code is still serving.
+Run the database migrations, including `063`, before the new code takes traffic. Every signed-in website request now reads what `063` adds, so all of them fail if the new code runs first. The App Attest routes need `064`. Both migrations are safe to run while the old code is still serving.
 
 - `docker-compose.coolify.ha.yml` and `docker-compose.coolify.staging.yml` run migrations first.
 - `docker-compose.coolify.example.yml` doesn't, and neither does the order of steps in the [Coolify Deployment Guide](COOLIFY.md#setup). With either one, run the migrations yourself before switching to the new code.

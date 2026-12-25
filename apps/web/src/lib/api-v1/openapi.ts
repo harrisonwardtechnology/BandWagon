@@ -3,8 +3,8 @@
 import type { ZodTypeAny } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import {
-  codeRequest, codeRequestResponse, codeVerifyRequest, codeVerifyResponse, dashboardResponse, devicesResponse,
-  okResponse, openApiResponse, pingResponse, problem, sessionResponse,
+  attestChallengeResponse, attestRegisterRequest, codeRequest, codeRequestResponse, codeVerifyRequest, codeVerifyResponse,
+  dashboardResponse, devicesResponse, okResponse, openApiResponse, pingResponse, problem, sessionResponse,
 } from "./schemas.ts";
 
 type V1Route = {
@@ -18,6 +18,8 @@ type V1Route = {
 };
 
 export const v1Routes: V1Route[] = [
+  { method: "POST", path: "/api/v1/attest/challenge", summary: "Get a challenge for this copy of the app to sign", auth: "none", organization: false, response: attestChallengeResponse },
+  { method: "POST", path: "/api/v1/attest/register", summary: "Register this copy of the app's key", auth: "none", organization: false, request: attestRegisterRequest, response: okResponse },
   { method: "POST", path: "/api/v1/auth/code/request", summary: "Send a sign-in code", auth: "none", organization: false, request: codeRequest, response: codeRequestResponse },
   { method: "POST", path: "/api/v1/auth/code/verify", summary: "Trade a sign-in code for an app session", auth: "none", organization: false, request: codeVerifyRequest, response: codeVerifyResponse },
   { method: "GET", path: "/api/v1/session", summary: "Who is signed in and their communities", auth: "session", organization: false, response: sessionResponse },
