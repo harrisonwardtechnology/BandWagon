@@ -1,0 +1,61 @@
+name: Mobile Build
+
+# Started by hand only. A fork or a pull request can never start a build or read the token.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Linux only. This job just asks Expo's build service to build and send the app to TestFlight.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    env:
+      EXPO_NO_TELEMETRY: "1"
+
+    steps:
+      # Not configured is not a failure: skip with a notice instead of a red run.
+      - name: Check configuration
+        id: config
+        working-directory: .
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "::notice title=iPhone build skipped::Set the repository secret EXPO_TOKEN to turn on iPhone builds. See docs/mobile/SETUP-GUIDE.md, Bag 1."
+            echo "iPhone build skipped: the repository secret EXPO_TOKEN is not set." >> "$GITHUB_STEP_SUMMARY"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/checkout@v4
+
+      - name: Use Node.js 22
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+
+      - name: Install dependencies
+        if: steps.config.outputs.configured == 'true'
+        run: npm ci
+
+      - name: Install the Expo build tool
+        if: steps.config.outputs.configured == 'true'
+        run: npm install --global eas-cli@28
+
+      # --no-wait hands the build to Expo and ends this job in about a minute.
+      - name: Start the iPhone build and send it to TestFlight
+        if: steps.config.outputs.configured == 'true'
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: eas build --platform ios --profile production --non-interactive --no-wait --auto-submit
