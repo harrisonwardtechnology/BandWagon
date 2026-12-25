@@ -77,3 +77,21 @@ test("FloMoGo profile keeps Twilio and Google as explicit gates", () => {
   }, "flomogo");
   assert.equal(ready.status, 0, ready.stderr);
 });
+
+test("app sign-in checks can't be switched off in production", () => {
+  for (const env of [{}, { NEXT_PUBLIC_ENVIRONMENT: "production" }]) {
+    for (const mode of ["off", "OFF "]) {
+      const result = run({ ...core, ...env, APP_ATTEST_MODE: mode });
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /APP_ATTEST_MODE: must not be off in production/);
+    }
+  }
+
+  for (const mode of ["", "enforce"]) {
+    const result = run({ ...core, APP_ATTEST_MODE: mode });
+    assert.equal(result.status, 0, result.stderr);
+  }
+
+  const staging = run({ ...core, NEXT_PUBLIC_ENVIRONMENT: "staging", APP_ATTEST_MODE: "off" });
+  assert.equal(staging.status, 0, staging.stderr);
+});

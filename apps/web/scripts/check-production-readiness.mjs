@@ -157,6 +157,10 @@ if (environment === "production" && sandbox) {
 if (environment === "staging" && !sandbox) {
   warnings.push("NEXT_PUBLIC_ENVIRONMENT=staging forces the messaging sandbox on; set MESSAGING_SANDBOX=true to make that explicit.");
 }
+// The App Attest switch is for local, test and staging only.
+if (environment === "production" && value("APP_ATTEST_MODE").toLowerCase() === "off") {
+  failures.push("APP_ATTEST_MODE: must not be off in production (app sign-in would open without the App Attest check)");
+}
 
 console.log(`BandWagon production readiness: ${requestedProfile} profile`);
 console.log(`Checked ${new Set(checked).size} configured controls without printing secret values.`);

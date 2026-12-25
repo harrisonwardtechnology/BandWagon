@@ -9,6 +9,7 @@
 - **Support Mode and the app.** The Support Mode write block no longer covers `/api/v1/`, which never reads the support cookie. Every other API write is still blocked during Support Mode.
 - **Limits per account.** The app gets 120 requests a minute for each account, never counted by network address. Over that, the answer is 429 with `retry-after`. CI now gives the test server Redis so this is tested.
 - **First route: `GET /api/v1/ping`.** Confirms a sign-in and a community. `e2e/api-v1.spec.ts` covers the wrapper through it.
+- **App integrity gate, closed by default.** `src/lib/app-integrity.ts` is where Apple's App Attest check will go, for the app sign-in routes to call first. Until it ships, the gate answers "BandWagon for iPhone isn't available yet." `APP_ATTEST_MODE=off` opens it for local, test and staging only. It stays closed in production, and the readiness check fails there if it's set. The three compose files and `docs/COOLIFY.md` carry the variable, blank by default.
 
 ### BandWagon for iPhone: Setup
 
