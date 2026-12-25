@@ -111,7 +111,7 @@ Do this bag after the Phase 0 pull request is merged.
 4. Tap **Install**.
 5. Open BandWagon.
 
-**Check:** The app opens and shows "Hop on the BandWagon."
+**Check:** The app opens and shows "BandWagon" with "Community-Powered Rides" under it.
 
 ## After the First Build
 
