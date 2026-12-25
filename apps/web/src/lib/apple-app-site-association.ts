@@ -11,7 +11,9 @@ export function buildAppleAppSiteAssociation(input: {
   teamId: string | undefined;
   bundleId: string | undefined;
 }): AppleAppSiteAssociation | null {
-  const { teamId, bundleId } = input;
+  // Trim first: a value pasted into a settings page often carries a stray space or line break.
+  const teamId = input.teamId?.trim();
+  const bundleId = input.bundleId?.trim();
   if (!teamId || !bundleId) return null;
   if (!TEAM_ID.test(teamId) || !BUNDLE_ID.test(bundleId)) return null;
   return { webcredentials: { apps: [`${teamId}.${bundleId}`] } };

@@ -1,5 +1,5 @@
 import Constants from "expo-constants";
-import { StyleSheet, Text, View, useColorScheme } from "react-native";
+import { ScrollView, StyleSheet, Text, View, useColorScheme } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { strings } from "../strings/en";
@@ -16,24 +16,34 @@ export default function Home() {
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
-      <View style={styles.center}>
-        <Text accessibilityRole="header" style={[styles.title, { color: colors.title }]}>
-          {strings.appName}
-        </Text>
-        <Text style={[styles.tagline, { color: colors.body }]}>{strings.tagline}</Text>
-        <Text style={[styles.note, { color: colors.accent }]}>{strings.comingSoon}</Text>
-      </View>
-      <View style={styles.footer}>
-        <Text style={[styles.credit, { color: colors.body }]}>{strings.builtBy}</Text>
-        {version ? <Text style={[styles.credit, { color: colors.body }]}>{`v${version}`}</Text> : null}
-      </View>
+      {/* Scrolls so nothing clips at the Larger Accessibility Sizes. */}
+      <ScrollView testID="home-scroll" contentContainerStyle={styles.content}>
+        <View style={styles.center}>
+          {/* The name stays on one line and shrinks to fit instead of breaking mid-word. */}
+          <Text
+            accessibilityRole="header"
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            style={[styles.title, { color: colors.title }]}
+          >
+            {strings.appName}
+          </Text>
+          <Text style={[styles.tagline, { color: colors.body }]}>{strings.tagline}</Text>
+          <Text style={[styles.note, { color: colors.accent }]}>{strings.comingSoon}</Text>
+        </View>
+        <View style={styles.footer}>
+          <Text style={[styles.credit, { color: colors.body }]}>{strings.builtBy}</Text>
+          {version ? <Text style={[styles.credit, { color: colors.body }]}>{`v${version}`}</Text> : null}
+        </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, paddingHorizontal: 24 },
-  center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12 },
+  screen: { flex: 1 },
+  content: { flexGrow: 1, paddingHorizontal: 24 },
+  center: { flexGrow: 1, alignItems: "center", justifyContent: "center", gap: 12, paddingVertical: 24 },
   title: { fontSize: 40, fontWeight: "700", textAlign: "center" },
   tagline: { fontSize: 20, lineHeight: 28, textAlign: "center" },
   note: { fontSize: 17, lineHeight: 24, fontWeight: "600", textAlign: "center", marginTop: 12 },

@@ -10,19 +10,28 @@ test("Home shows the name, tagline and credit from the string catalog", async ()
   expect(screen.getByText(strings.builtBy)).toBeTruthy();
 });
 
-test("text scales with Dynamic Type and wraps", async () => {
+test("text scales with Dynamic Type: the title fits on one line, the tagline wraps", async () => {
   await render(<Home />);
-  for (const text of [strings.appName, strings.tagline]) {
-    const node = screen.getByText(text);
-    expect(node.props.allowFontScaling).not.toBe(false);
-    expect(node.props.numberOfLines).toBeUndefined();
-  }
+  const title = screen.getByText(strings.appName);
+  expect(title.props.allowFontScaling).not.toBe(false);
+  expect(title.props.numberOfLines).toBe(1);
+  expect(title.props.adjustsFontSizeToFit).toBe(true);
+  const tagline = screen.getByText(strings.tagline);
+  expect(tagline.props.allowFontScaling).not.toBe(false);
+  expect(tagline.props.numberOfLines).toBeUndefined();
+});
+
+test("the screen scrolls, so the largest text sizes never clip", async () => {
+  await render(<Home />);
+  const scroll = screen.getByTestId("home-scroll");
+  expect(scroll.props.contentContainerStyle).toMatchObject({ flexGrow: 1 });
+  expect(screen.getByText(strings.builtBy)).toBeTruthy();
 });
 
 test("the string catalog holds the exact launch copy", () => {
   expect(strings).toEqual({
     appName: "BandWagon",
-    tagline: "Community-Powered Rides",
+    tagline: "Hop on the BandWagon.",
     comingSoon: "Sign-In Is Coming Soon",
     builtBy: "Built by Harrison Ward Technology",
   });

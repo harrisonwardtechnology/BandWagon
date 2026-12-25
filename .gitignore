@@ -8,3 +8,9 @@ test-results/
 .env
 .env.*
 !.env.example
+
+# Apple and Expo signing material. Never in the repo, and never uploaded with a build.
+*.p8
+*.p12
+*.mobileprovision
+credentials.json

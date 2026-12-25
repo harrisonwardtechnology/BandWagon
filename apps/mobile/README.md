@@ -37,7 +37,7 @@ There is no Mac in the loop. Builds run on Expo's build service and land in Test
 
 - No text literals in screens. Add the label to `src/strings/en.ts` and use it from there.
 - Labels and headings use Title Case with small words lowercase.
-- No ad, analytics or tracking packages. `__tests__/config.test.ts` fails if one is added.
+- No ad, analytics or tracking packages. `__tests__/config.test.ts` catches the common ones by name in this app's own dependency list. Read what a new package does before adding it.
 - No over-the-air updates. Every change ships through a build and TestFlight.
 - Nothing secret in this folder: no tokens, no key files, no Apple Team ID.
 - Expo changes with every SDK release. Before using an Expo API, check the docs for the SDK version in `package.json`.

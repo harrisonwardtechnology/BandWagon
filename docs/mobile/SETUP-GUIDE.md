@@ -39,7 +39,7 @@ Expo is the service that builds the iPhone app in the cloud, since there is no M
 5. Do steps 3 and 4 again for BandWagon staging.
 6. Go to appstoreconnect.apple.com. Open **Users and Access**, then **Integrations**, then **App Store Connect API**.
 7. Create a team key named `Expo Submit` with the **App Manager** role.
-8. Download the key file. It ends in `.p8`. Apple only lets you download it once.
+8. Download the key file. It ends in `.p8`. Apple only lets you download it once. Keep it in Downloads, outside the BandWagon folder.
 9. Save three things in one Bitwarden item: the `.p8` file, the **Key ID** and the **Issuer ID**.
 
 **Check:** Coolify shows `APPLE_TEAM_ID` and `IOS_BUNDLE_ID` on production and staging, and Bitwarden holds the `.p8` file with its two IDs.
@@ -48,7 +48,7 @@ Never put the `.p8` file, the Team ID or the token in the repo, in an issue or i
 
 ## Bag 3: Tools on Your PC
 
-1. Install **Node.js 22 LTS** from nodejs.org. Keep every default.
+1. Install **Node.js** from nodejs.org. Pick the **LTS** download, version 22 or newer. Keep every default.
 2. Install **Git for Windows** from git-scm.com, if it is not already there.
 3. Open **PowerShell**.
 4. Type this, then press Enter:
@@ -74,7 +74,7 @@ Do this bag after the Phase 0 pull request is merged.
    ```powershell
    git clone https://github.com/HarrisonWardTechnology/BandWagon.git
    cd BandWagon\apps\mobile
-   npm install
+   npm ci
    ```
 
 2. Link the folder to your Expo organization:
@@ -83,7 +83,7 @@ Do this bag after the Phase 0 pull request is merged.
    eas init
    ```
 
-3. It prints a **Project ID**. Copy it and paste it into the Claude chat. The ID is not a secret.
+3. It prints a **Project ID**. It may also say it could not save the ID to the config file. That is expected. Copy the ID and paste it into the Claude chat. The ID is not a secret.
 4. Wait for Claude to say the ID is in the repo. Then type:
 
    ```powershell
@@ -100,8 +100,12 @@ Do this bag after the Phase 0 pull request is merged.
 7. When it asks about a certificate and a provisioning profile, let Expo create them.
 8. When it asks for an App Store Connect API key, give it the `.p8` file, the Key ID and the Issuer ID from Bag 2.
 9. Wait. The build runs on Expo's computers. About 15 to 30 minutes is normal. You can close PowerShell.
+10. In App Store Connect, open BandWagon, then **App Information**. Copy the **Apple ID**. It is a number. Paste it into the Claude chat. It is not a secret.
+11. Delete the `.p8` file from Downloads. Bitwarden keeps the only copy.
+12. In Coolify, redeploy BandWagon production so the two variables from Bag 2 take effect.
+13. In a browser, open https://bandwagon.club/.well-known/apple-app-site-association
 
-**Check:** expo.dev shows the build as **Finished**, and App Store Connect shows BandWagon with a build under **TestFlight**.
+**Check:** expo.dev shows the build as **Finished**, App Store Connect shows BandWagon with a build under **TestFlight**, and the address in step 13 shows one short line with your Team ID in it.
 
 ## Bag 5: TestFlight on Your iPhone
 
@@ -111,14 +115,15 @@ Do this bag after the Phase 0 pull request is merged.
 4. Tap **Install**.
 5. Open BandWagon.
 
-**Check:** The app opens and shows "BandWagon" with "Community-Powered Rides" under it.
+**Check:** The app opens and shows "Hop on the BandWagon."
 
 ## After the First Build
 
-Later builds do not need your PC. On GitHub, open **Actions**, pick **Mobile Build**, and tap **Run Workflow**.
+Once Claude says the Apple ID from Bag 4 is in the repo, later builds do not need your PC. On GitHub, open **Actions**, pick **Mobile Build**, and tap **Run Workflow**.
 
 ## If Something Goes Sideways
 
+- **PowerShell says running scripts is disabled.** Type `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, press Enter, answer `Y`, then try the step again.
 - **A step asks something this guide does not cover.** Stop and paste the question into the Claude chat.
 - **The build fails.** Copy the build link from expo.dev into the Claude chat.
 - **You lost the `.p8` file.** Delete that key in App Store Connect and do Bag 2 steps 6 to 9 again.

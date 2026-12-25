@@ -154,7 +154,7 @@ NFC never blocks a release.
 
 | Phase | What | Done When |
 | --- | --- | --- |
-| 0. Setup | Expo account, App Store Connect app record, Apple push key, site association file | A blank BandWagon app installs from TestFlight |
+| 0. Setup | Expo account, App Store Connect app record and API key, site association file | A blank BandWagon app installs from TestFlight |
 | 1. API Foundation | `/api/v1`, token sessions, device list, a closed-by-default App Attest gate, docs, isolation tests | A script can sign in and read a family's rides, and can't read another community |
 | 2. App Shell | Sign-in (passkey and code), the App Attest check, community switcher, tabs, Account (with deletion and export), GlitchTip | Harrison signs in on his iPhone and switches communities with VoiceOver on |
 | 3. Rides | Events, ask, offer, accept, waitlist, ride day buttons | A full test ride works app to app and app to web |
@@ -171,7 +171,7 @@ Step by step guides will come with Phase 0:
 
 1. Create the Expo account for Harrison Ward Technology.
 2. Create the app record and bundle ID in App Store Connect.
-3. Create the Apple push key and, in Phase 5, the Wallet pass certificate.
+3. Create the App Store Connect API key in Phase 0, the Apple push key in Phase 4 and the Wallet pass certificate in Phase 5.
 4. Approve each pull request.
 5. Test on his own iPhone.
 

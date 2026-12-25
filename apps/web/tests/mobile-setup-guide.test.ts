@@ -21,3 +21,24 @@ test("steps are for Windows PowerShell, not a Mac", () => {
   assert.match(guide, /PowerShell/);
   assert.doesNotMatch(guide, /Xcode|Terminal\.app|brew install/);
 });
+
+test("Bag 4 hands over both IDs and checks the site association file", () => {
+  const bag4 = guide.slice(guide.indexOf("## Bag 4: First Build"), guide.indexOf("## Bag 5:"));
+  assert.match(bag4, /Project ID/);
+  assert.match(bag4, /Apple ID/);
+  assert.match(bag4, /https:\/\/bandwagon\.club\/\.well-known\/apple-app-site-association/);
+  assert.match(bag4, /npm ci/);
+  assert.doesNotMatch(bag4, /npm install\s*$/m);
+});
+
+test("the guide keeps the key file out of the repo folder and covers the PowerShell script block", () => {
+  assert.match(guide, /outside the BandWagon folder/);
+  assert.match(guide, /Set-ExecutionPolicy -Scope CurrentUser RemoteSigned/);
+});
+
+test("the repo ignores Apple key and signing files everywhere", async () => {
+  const ignore = await readFile(new URL("../../../.gitignore", import.meta.url), "utf8");
+  for (const pattern of ["*.p8", "*.p12", "*.mobileprovision", "credentials.json"]) {
+    assert.match(ignore, new RegExp(`^${pattern.replace(/[.*]/g, "\\$&")}$`, "m"));
+  }
+});
