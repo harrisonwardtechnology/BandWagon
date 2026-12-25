@@ -86,5 +86,6 @@ Changing `AUTH_SECRET` redraws open passes with a new code. Printed badges keep 
 
 ## What's Next
 
-1. **Car Tags.** An NFC tag in the driver's car (NTAG 424 DNA, which makes a new code on every tap). The rider taps it and sees "Yes, This Is Your Ride", then checks in through this same system.
-2. **Apple Wallet.** The same code in a Wallet pass. Needs a Pass Type ID certificate from the Apple Developer account.
+**Apple Wallet.** The same code in a Wallet pass. Needs a Pass Type ID certificate from the Apple Developer account.
+
+NFC car tags were considered and dropped (December 2026). QR covers every phone.
