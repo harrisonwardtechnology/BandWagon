@@ -73,7 +73,7 @@ RouteAssist is optional. If enabled, set your maximum extra minutes and route-de
 
 ### Active ride status
 
-Use the active ride buttons as the ride progresses: **On My Way**, **I Have Arrived**, **Picked Up**, and **Complete Ride**. If Verified Pickup is required, complete the one-time pickup handshake before marking the passenger picked up.
+Use the active ride buttons as the ride progresses: **On My Way**, **I Have Arrived**, **Picked Up**, and **Complete Ride**. At pickup, tap **Scan Riders** and scan each rider's ride pass. See [Ride Passes](RIDE-PASSES.md). If Verified Pickup is required, scan the pass or complete the two-sided pickup check before marking the passenger picked up.
 
 ## Notifications
 

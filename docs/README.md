@@ -13,6 +13,7 @@ Every guide in one place. Last full refresh: 2026-09-29.
 | [Accounts And Households](ACCOUNTS-HOUSEHOLDS.md) | Households, managed students, guardians |
 | [Household Delegates](HOUSEHOLD-DELEGATES.md) | Trusted household members acting for a family |
 | [Ride Workflow](RIDE-WORKFLOW.md) | How a ride goes from request to done |
+| [Ride Passes](RIDE-PASSES.md) | Checking riders in with a QR pass or printed badge |
 | [Waitlists](WAITLISTS.md) | Waiting for a seat and getting offered one |
 | [Events](EVENTS.md) | Events and calendar sync |
 | [Event Proposals](EVENT-PROPOSALS.md) | Members suggesting events for admin approval |

@@ -2,6 +2,16 @@
 
 ## v1.0.0-rc1 - Unreleased
 
+### Ride Passes
+
+- **Rider shows a QR, driver scans it.** New `/app/rides/pass` and `/app/rides/scan`, `/api/ride-pass`, migration `063_ride_passes.sql`. Each carpool rider has their own one-time pass. The ride moves to Picked Up when everyone is in. `docs/RIDE-PASSES.md`.
+- **Printed rider badges** for kids without a phone, at `/app/household/badge`. Guardian only, no name on it, can be replaced or turned off.
+- **Verified Pickup** now accepts the primary rider's scanned pass as well as the two-sided check. Badges and names tapped from the list don't count.
+- **Fix:** the driver now gets a Picked Up button once a required pickup is verified. Before, only the automatic step could move the ride on.
+- **Camera allowed on one page.** `Permissions-Policy` is `camera=(self)` on `/app/rides/scan` only.
+- **New notification type** `rider_checked_in` (important: push, then email, with a text only for people who chose texts for more than critical alerts).
+- **New dependency:** `jsqr` 1.4.0 (Apache-2.0, no dependencies of its own), loaded only when the camera opens.
+
 ### December 2026 Security Updates
 
 - **Next.js 15.5.29.** Moves the web app from 15.5.23 to 15.5.29, past the 15.5.28 floor the Coolify image scan asked for. Patch release only, no code changes. Typecheck, all 322 tests and a full build pass.

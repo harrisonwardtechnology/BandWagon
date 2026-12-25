@@ -25,6 +25,11 @@ const nextConfig: NextConfig = {
         ]
       },
       {
+        // The driver's ride pass scanner is the only page that may use the camera.
+        source: "/app/rides/scan",
+        headers: [{ key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=(self)" }]
+      },
+      {
         // Icons and brand files rarely change; let browsers and Cloudflare keep them for a week.
         source: "/:dir(icons|brand)/:path*",
         headers: [{ key: "Cache-Control", value: "public, max-age=604800, stale-while-revalidate=86400" }]
