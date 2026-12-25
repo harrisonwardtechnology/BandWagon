@@ -73,7 +73,7 @@ export function v1(options: V1Options, fn: (ctx: V1Context) => Promise<unknown>)
       return Response.json(result ?? null, { headers: PRIVATE_HEADERS });
     } catch (error) {
       const problem = problemFromError(error);
-      if (problem.unexpected) await report(error, request);
+      if (problem.unexpected) await report(error instanceof V1Problem ? error.cause : error, request);
       return problemResponse(problem.code, problem.message, problem.retryAfterSeconds);
     }
   };

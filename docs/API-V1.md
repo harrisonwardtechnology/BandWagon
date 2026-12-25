@@ -10,7 +10,7 @@ It isn't ready for other things yet:
 
 - It isn't a public or partner API. There are no API keys, and there's no promise of support for outside apps.
 - The iPhone app can't sign anyone in on the production site yet. See [The App Integrity Gate](#the-app-integrity-gate).
-- It doesn't start a sign-up. People start their account on the website. With the gate open, the verify route does complete a sign-up that was started on the website, and a managed student's first sign-in creates their account.
+- It doesn't create accounts for new people. They sign up on the website, and a sign-up code gets the same answer here as any code that doesn't work. A managed student's first sign-in does work, because their guardian already set it up.
 - It only reads a family's rides. You can't ask for, offer or change a ride through it.
 - The fields inside the dashboard answer aren't fixed yet, so don't count on them staying the same.
 
@@ -22,7 +22,9 @@ It isn't ready for other things yet:
 
 If a request carries two separate `Authorization` headers, only the first is read.
 
-A code lasts 10 minutes. A sign-in also ends when it expires, after a long stretch of not being used, when the phone is removed, or when the account can no longer sign in (like a student whose guardian ends consent).
+A code lasts 10 minutes and only works where it was asked for: a code from the website doesn't work in the app, and the other way around. Every code that doesn't work gets one answer, `bad_request` with "That code didn't work. Check it, or ask for a new one.", and takes at least 600 ms to answer. If something fails right after a sign-in, the new session and phone are removed.
+
+A sign-in ends when it expires, after a long stretch of not being used, when the phone is removed, or when the account can no longer sign in (like a student whose guardian ends consent).
 
 ### App Sessions and Website Sessions
 
@@ -115,7 +117,12 @@ None of the API's own answers may be cached. Each one carries `cache-control: no
 ## Limits
 
 - **Signed-in requests:** 120 a minute for each account, shared by all of that account's phones. Limits are never counted by network address. If Redis is down, requests are let through and the failure is reported.
-- **Sign-in codes:** 5 codes in 15 minutes for one email address or mobile number.
+- **Codes for one address:** 5 in 15 minutes for one email address or mobile number. The app and the website count their own, so neither uses up the other's.
+- **Wrong codes for one address:** 10 in 24 hours through the app, across all of its codes and every phone. After that even a right code gets the usual "That code didn't work" answer until the oldest wrong ones are a day past expiring. The website isn't affected, so the person can still sign in there.
+- **One copy of the app:** 10 codes an hour, 30 codes a day and 10 wrong codes a day. These follow the app's registered key, so they apply when the gate is set to `enforce`.
+- **Everyone together:** `APP_SIGNIN_DAILY_CAP` codes a day through the app, 2000 when it's blank.
+
+Asking for too many codes is `too_many_requests` with `retry-after`. The hourly and daily counts are for clock hours and UTC days, and they live in Redis. If Redis is down, nobody gets past a count it can't check, and the answer is `unavailable`. With `enforce`, the App Attest check needs Redis first and answers `server_problem`. With `enforce` and no `REDIS_URL`, both code routes answer `unavailable`. With the gate off and no `REDIS_URL`, the counts kept in Redis are skipped.
 
 ## Routes
 
@@ -151,16 +158,16 @@ App sign-in is closed in production today, so none of this is live. All of these
 
 - [ ] The App Attest check is built and proven on a real iPhone. Both halves are built, registering a key and checking each sign-in request, but neither has met a real iPhone.
 - [ ] A person has compared the fingerprint in `apps/web/src/lib/app-attest/apple-root.ts` with the Apple App Attestation Root CA on Apple's Private PKI page. Our copy came from two npm packages and not from Apple directly. Do this before setting `enforce`.
-- [ ] There's a cap on wrong codes for each address. Today it's 6 tries for each code and 5 codes in 15 minutes, which allows about 2,880 guesses a day against 900,000 possible codes.
-- [ ] App code requests can't use up a person's website sign-in codes. The two share one counter today.
-- [ ] There's a cap on how many code requests and wrong tries one app install can make, and a daily total.
+- [x] There's a cap on wrong codes for each address: 10 in 24 hours through the app.
+- [x] App code requests can't use up a person's website sign-in codes.
+- [x] There's a cap on how many code requests and wrong tries one app install can make, and a daily total.
 - [ ] A lost phone can be signed out from the website. Today only another signed-in phone can remove it, and an app session lasts up to 30 days, or 14 days without use.
 - [ ] Failed code deliveries are reported, without the address or the code.
 - [ ] A test shows that an undelivered code is closed.
-- [ ] Refused codes take a fixed minimum time to answer.
+- [x] Refused codes take a fixed minimum time to answer.
 - [ ] Sign-out and its audit row happen in one transaction, with the same lock order as device removal.
-- [ ] The session and device are cleaned up if something fails after sign-in is committed.
-- [ ] We've decided whether the app may finish a sign-up started on the website, including a managed student's first sign-in.
+- [x] The session and device are cleaned up if something fails after sign-in is committed.
+- [x] We've decided whether the app may finish a sign-up started on the website: it can't, but a managed student's first sign-in works.
 - [ ] Typed errors keep their status (for passkeys).
 - [ ] A catch-all makes unknown v1 paths and wrong methods answer in the v1 shape.
 - [ ] The Redis limit check has a short timeout and a circuit breaker, and sends one error report for each outage instead of one for each request.
@@ -178,7 +185,7 @@ App sign-in is closed in production today, so none of this is live. All of these
 
 ## Deploying
 
-Run the database migrations, including `063`, before the new code takes traffic. Every signed-in website request now reads what `063` adds, so all of them fail if the new code runs first. The App Attest routes need `064`. Both migrations are safe to run while the old code is still serving.
+Run the database migrations, including `063`, before the new code takes traffic. Every signed-in website request now reads what `063` adds, so all of them fail if the new code runs first. The App Attest routes need `064`, and asking for or checking any sign-in code, on the website too, needs `065`. All three migrations are safe to run while the old code is still serving.
 
 - `docker-compose.coolify.ha.yml` and `docker-compose.coolify.staging.yml` run migrations first.
 - `docker-compose.coolify.example.yml` doesn't, and neither does the order of steps in the [Coolify Deployment Guide](COOLIFY.md#setup). With either one, run the migrations yourself before switching to the new code.

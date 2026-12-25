@@ -182,6 +182,26 @@ try {
   );
   assert.equal(sessionDeviceCheck.rowCount, 1, "auth_sessions_client_device_check is missing");
 
+  // Codes from the website and the app are counted apart, and so are wrong ones.
+  const otpColumns = await client.query(
+    `select column_name,is_nullable,column_default from information_schema.columns
+      where table_schema='public' and table_name='auth_otp_challenges' and column_name in ('channel','failed_attempts')
+      order by column_name`
+  );
+  assert.deepEqual(
+    otpColumns.rows,
+    [
+      { column_name: "channel", is_nullable: "NO", column_default: "'web'::text" },
+      { column_name: "failed_attempts", is_nullable: "NO", column_default: "0" },
+    ],
+    "auth_otp_challenges.channel and failed_attempts must exist, default to web and 0, and not allow NULL"
+  );
+  const otpChannelCheck = await client.query(
+    `select 1 from pg_constraint
+      where conrelid='public.auth_otp_challenges'::regclass and conname='auth_otp_challenges_channel_check' and convalidated`
+  );
+  assert.equal(otpChannelCheck.rowCount, 1, "auth_otp_challenges_channel_check is missing");
+
   // App Attest keys from anywhere but Apple's two environments are refused.
   const attestKeyChecks = await client.query(
     `select 1 from pg_constraint

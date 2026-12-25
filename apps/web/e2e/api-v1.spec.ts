@@ -4,8 +4,12 @@ import { readFileSync } from "node:fs";
 import Redis from "ioredis";
 import { test, expect, request, type APIRequestContext, type APIResponse } from "@playwright/test";
 import pg from "pg";
+import { POST as websiteOtp } from "../src/app/api/auth/otp/route";
+import { POST as appCodeRequest } from "../src/app/api/v1/auth/code/request/route";
+import { POST as appCodeVerify } from "../src/app/api/v1/auth/code/verify/route";
 import * as schemas from "../src/lib/api-v1/schemas";
 import { issueChallenge, markChallengeUsed, registerKey, verifyRequestAssertion } from "../src/lib/app-attest/store";
+import { requestOtp, verifyOtp } from "../src/lib/auth-service";
 import { encryptSensitive } from "../src/lib/data-security";
 import { getDb } from "../src/lib/db";
 import { env } from "../src/lib/env";
@@ -102,18 +106,24 @@ async function seedManagedStudentWithAppSession(organizationId: string): Promise
   return { token: (await seedAppSession(account.rows[0].id, "Student iPhone")).token, personId };
 }
 
-/** A sign-in code that was sent to an account, or a decoy when there's no account. */
-async function seedCode(userAccountId: string | null, options: { consumed?: boolean } = {}) {
+type SeedCodeOptions = { consumed?: boolean; channel?: "web" | "app"; purpose?: "sign_in" | "sign_up" | "managed_student_claim"; address?: string; personId?: string };
+
+/** A sign-in code the app asked for, sent to an account, or a decoy when there's no account. */
+async function seedCode(userAccountId: string | null, options: SeedCodeOptions = {}) {
   const challengeId = crypto.randomUUID();
   const code = String(crypto.randomInt(100000, 1000000));
-  const address = `code-${challengeId}@example.org`;
+  const address = options.address ?? `code-${challengeId}@example.org`;
+  const purpose = options.purpose ?? "sign_in";
   await pool.query(
-    `insert into auth_otp_challenges(id,purpose,destination_type,identifier_lookup,destination_ciphertext,person_id,user_account_id,code_hash,expires_at,consumed_at)
-     values($1,'sign_in','email',$2,$3,(select person_id from user_accounts where id=$4),$4,$5,now()+interval '10 minutes',case when $6 then now() end)`,
-    [challengeId, address, encryptSensitive(address), userAccountId, crypto.createHmac("sha256", authSecret!).update(`${challengeId}:${code}`).digest("hex"), options.consumed === true],
+    `insert into auth_otp_challenges(id,purpose,destination_type,identifier_lookup,destination_ciphertext,person_id,user_account_id,code_hash,expires_at,consumed_at,channel,signup_display_name,signup_birth_month,signup_birth_year)
+     values($1,$2,'email',$3,$4,coalesce($5::uuid,(select person_id from user_accounts where id=$6)),$6,$7,now()+interval '10 minutes',case when $8 then now() end,$9,$10,$11,$12)`,
+    [
+      challengeId, purpose, address, encryptSensitive(address), options.personId ?? null, userAccountId, crypto.createHmac("sha256", authSecret!).update(`${challengeId}:${code}`).digest("hex"),
+      options.consumed === true, options.channel ?? "app", ...(purpose === "sign_up" ? [`Newcomer ${runId}`, 1, 1980] : [null, null, null]),
+    ],
   );
   createdChallenges.push(challengeId);
-  return { challengeId, code, wrongCode: code === "100000" ? "100001" : "100000" };
+  return { challengeId, code, wrongCode: code === "100000" ? "100001" : "100000", address };
 }
 
 const personIdFor = async (userAccountId: string) => (await pool.query("select person_id from user_accounts where id=$1", [userAccountId])).rows[0].person_id as string;
@@ -183,6 +193,7 @@ test.afterAll(async () => {
   if (createdHouseholds.length) await pool.query("delete from households where id=any($1::uuid[])", [createdHouseholds]);
   await pool.end();
   await getDb()?.end();
+  await forgetCounts();
   getRedis()?.disconnect();
   await api?.dispose();
 });
@@ -1044,4 +1055,335 @@ test("a revoked key's signed request is refused and changes nothing", async () =
     await pool.query("update app_attest_keys set revoked_at=null where key_id=$1", [keyId]);
     expect(await checkSigned("first")).toEqual({ ok: true, attestKeyId: keyId }); // Its challenge was left unused
   });
+});
+
+// ---- Sign-In Limits ----
+// Most of these call src/lib or the route handlers in this process, so they run the same with the gate open or closed.
+
+const refusedCode = { error: { code: "bad_request", message: "That code didn't work. Check it, or ask for a new one." } };
+const tooManyRequests = "Too many verification requests. Try again shortly.";
+
+/** Runs with these process.env values, then puts the old ones back. Undefined removes the variable. */
+async function withEnv<T>(values: Record<string, string | undefined>, run: () => Promise<T>): Promise<T> {
+  const before = Object.fromEntries(Object.keys(values).map((name) => [name, process.env[name]]));
+  const apply = (next: Record<string, string | undefined>) => {
+    for (const [name, value] of Object.entries(next)) {
+      if (value === undefined) Reflect.deleteProperty(process.env, name);
+      else process.env[name] = value;
+    }
+  };
+  apply(values);
+  try {
+    return await run();
+  } finally {
+    apply(before);
+  }
+}
+
+type V1Handler = (request: Request, route: { params: Promise<Record<string, string>> }) => Promise<Response>;
+
+/** Sends a body to a v1 route in this process. */
+const send = (handler: V1Handler, body: string, headers: Record<string, string> = {}) =>
+  handler(new Request(`${baseURL}/api/v1/auth/code/request`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body }), { params: Promise.resolve({}) });
+const gateOff = { APP_ATTEST_MODE: "off", NODE_ENV: "test", NEXT_PUBLIC_ENVIRONMENT: undefined };
+const sendWithGateOff = (handler: V1Handler, data: unknown) => withEnv(gateOff, () => send(handler, JSON.stringify(data)));
+
+const challengeRow = async (id: string) => (await pool.query("select consumed_at,attempts,failed_attempts from auth_otp_challenges where id=$1", [id])).rows[0];
+const challengesFor = async (address: string) => (await pool.query("select count(*)::int as count from auth_otp_challenges where identifier_lookup=$1", [address])).rows[0].count as number;
+
+/** Removes what this run counted in Redis for its made-up app keys. */
+async function forgetCounts() {
+  const redis = getRedis();
+  if (!redis) return;
+  if (redis.status === "wait") await redis.connect();
+  const keys = await redis.keys(`v1:rl:*${runId}*`);
+  if (keys.length) await redis.del(keys);
+}
+
+/** Breaks one method for as long as run takes. */
+async function withBroken<K extends string>(target: Record<K, unknown>, method: K, broken: (original: (...args: unknown[]) => unknown, ...args: unknown[]) => unknown, run: () => Promise<void>) {
+  const original = (target[method] as (...args: unknown[]) => unknown).bind(target);
+  target[method] = (...args: unknown[]) => broken(original, ...args);
+  try {
+    await run();
+  } finally {
+    Reflect.deleteProperty(target, method);
+  }
+}
+
+test("the website's answers for too many codes are the same bytes as before", async () => {
+  const realFetch = globalThis.fetch;
+  const post = (body: unknown) => websiteOtp(new Request(`${baseURL}/api/auth/otp`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+  await withEnv({ NEXT_PUBLIC_TURNSTILE_SITE_KEY: "made-up-site-key", TURNSTILE_SECRET_KEY: "made-up-secret" }, async () => {
+    globalThis.fetch = async (url) => {
+      expect(String(url)).toBe("https://challenges.cloudflare.com/turnstile/v0/siteverify");
+      return Response.json({ success: true, action: "otp_request" });
+    };
+    try {
+      const ask = () => post({ action: "request", identifier: `site-limit-${runId}@example.org`, turnstileToken: "made-up" });
+      let challengeId = "";
+      for (let i = 0; i < 5; i++) {
+        const res = await ask();
+        expect(res.status).toBe(200);
+        challengeId = (await res.json()).challengeId;
+      }
+      const guess = () => post({ action: "verify", challengeId, code: "000000" });
+      for (let i = 0; i < 6; i++) expect(await (await guess()).text()).toBe('{"error":"Incorrect verification code"}');
+      for (const [res, body] of [
+        [await ask(), '{"error":"Too many verification requests. Try again shortly."}'],
+        [await guess(), '{"error":"Too many verification attempts"}'],
+      ] as const) {
+        expect(res.status).toBe(400);
+        expect([...res.headers]).toEqual([["cache-control", "no-store, private"], ["content-type", "application/json"]]);
+        expect(Buffer.from(await res.arrayBuffer()).equals(Buffer.from(body))).toBe(true);
+      }
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+});
+
+for (const [first, second] of [["app", "web"], ["web", "app"]] as const) {
+  test(`5 codes asked for through ${first} don't use up the ones for ${second}`, async () => {
+    const identifier = `${first}-first-${runId}@example.org`;
+    const ask = (channel: "web" | "app") => withEnv(gateOff, () => requestOtp({ identifier, channel }));
+    for (const channel of [first, second]) {
+      for (let i = 0; i < 5; i++) expect((await ask(channel)).ok).toBe(true);
+      await expect(ask(channel)).rejects.toThrow(tooManyRequests);
+    }
+    // Leaving the channel out means the website.
+    await expect(requestOtp({ identifier })).rejects.toThrow(tooManyRequests);
+    const rows = await pool.query("select channel,count(*)::int as count from auth_otp_challenges where identifier_lookup=$1 group by channel order by channel", [identifier]);
+    expect(rows.rows).toEqual([{ channel: "app", count: 5 }, { channel: "web", count: 5 }]);
+  });
+}
+
+test("a code only works where it was asked for", async () => {
+  const fromSite = await seedCode(accountA, { channel: "web" });
+  const res = await sendWithGateOff(appCodeVerify, { challengeId: fromSite.challengeId, code: fromSite.code });
+  expect(res.status).toBe(400);
+  expect(await res.json()).toEqual(refusedCode);
+  const fromApp = await seedCode(accountA);
+  await expect(verifyOtp({ challengeId: fromApp.challengeId, code: fromApp.code })).rejects.toThrow("Verification request not found");
+  // Neither try counts against the code.
+  for (const { challengeId } of [fromSite, fromApp]) expect(await challengeRow(challengeId)).toEqual({ consumed_at: null, attempts: 0, failed_attempts: 0 });
+});
+
+test("after 10 wrong codes in 24 hours an address is refused in the app, right code or not, and the website still works", async () => {
+  const address = `cap-${runId}@example.org`;
+  const verify = (challengeId: string, code: string) => sendWithGateOff(appCodeVerify, { challengeId, code, device: { label: `Cap ${runId}` } });
+  // A code that worked isn't a wrong one.
+  const worked = await seedCode(accountA, { address });
+  expect((await verify(worked.challengeId, worked.code)).status).toBe(200);
+  expect(await challengeRow(worked.challengeId)).toMatchObject({ attempts: 1, failed_attempts: 0 });
+
+  const guessed = await Promise.all([1, 2, 3].map(() => seedCode(accountA, { address })));
+  const guess = (i: number) => verify(guessed[i % 3].challengeId, guessed[i % 3].wrongCode);
+  for (let i = 0; i < 9; i++) expect((await guess(i)).status).toBe(400);
+  const ninth = await seedCode(accountA, { address });
+  expect((await verify(ninth.challengeId, ninth.code)).status).toBe(200);
+  expect((await guess(9)).status).toBe(400);
+
+  const next = await seedCode(accountA, { address });
+  const refused = await verify(next.challengeId, next.code);
+  expect(refused.status).toBe(400);
+  expect(await refused.json()).toEqual(refusedCode);
+  expect(refused.headers.get("retry-after")).toBeNull();
+  expect(await challengeRow(next.challengeId)).toEqual({ consumed_at: null, attempts: 0, failed_attempts: 0 });
+
+  // Another address, and the same address on the website, carry on.
+  const other = await seedCode(accountA);
+  expect((await verify(other.challengeId, other.code)).status).toBe(200);
+  const onSite = await seedCode(accountA, { address, channel: "web" });
+  expect((await verifyOtp({ challengeId: onSite.challengeId, code: onSite.code })).userAccountId).toBe(accountA);
+
+  // The oldest wrong codes leave the count a day after they stopped working.
+  await pool.query("update auth_otp_challenges set expires_at=now()-interval '23 hours 59 minutes' where id=$1", [guessed[0].challengeId]);
+  expect((await verify(next.challengeId, next.code)).status).toBe(400);
+  await pool.query("update auth_otp_challenges set expires_at=now()-interval '24 hours 1 second' where id=$1", [guessed[0].challengeId]);
+  expect((await verify(next.challengeId, next.code)).status).toBe(200);
+});
+
+test("wrong codes sent all at once can't get past the cap for an address", async () => {
+  const address = `rush-${runId}@example.org`;
+  const codes = await Promise.all([1, 2, 3, 4].map(() => seedCode(null, { address })));
+  const guesses = await Promise.allSettled(Array.from({ length: 24 }, (_, i) => verifyOtp({ challengeId: codes[i % 4].challengeId, code: codes[i % 4].wrongCode, channel: "app" })));
+  const reasons = guesses.map((guess) => (guess as PromiseRejectedResult).reason.message);
+  expect(reasons.filter((reason) => reason === "Incorrect verification code")).toHaveLength(10);
+  expect((await pool.query("select sum(failed_attempts)::int as count from auth_otp_challenges where identifier_lookup=$1", [address])).rows[0].count).toBe(10);
+});
+
+test("one copy of the app gets 10 wrong codes a day, across addresses and all at once", async () => {
+  test.skip(!process.env.REDIS_URL, "needs Redis");
+  const key = `wrong-${runId}`;
+  const verify = (attestKeyId: string, challengeId: string, code: string) => verifyOtp({ challengeId, code, channel: "app", attestKeyId });
+  const codes = await Promise.all(Array.from({ length: 15 }, () => seedCode(null)));
+  const wrong = ({ challengeId, wrongCode }: (typeof codes)[number]) => verify(key, challengeId, wrongCode).then(() => "signed in", (error: Error) => error.message);
+  // Part of the way there first, so the ones sent together have to share what's left.
+  const answers = [];
+  for (const code of codes.slice(0, 5)) answers.push(await wrong(code));
+  answers.push(...await Promise.all(codes.slice(5).map(wrong)));
+  expect(answers.filter((answer) => answer === "Incorrect verification code")).toHaveLength(10);
+  const right = await seedCode(accountA);
+  await expect(verify(key, right.challengeId, right.code)).rejects.toMatchObject({ code: "too_many_requests" });
+  expect((await verify(`other-${runId}`, right.challengeId, right.code)).userAccountId).toBe(accountA);
+});
+
+test("one copy of the app gets 10 codes an hour, across addresses", async () => {
+  test.skip(!process.env.REDIS_URL, "needs Redis");
+  // The hour is a clock hour, so don't start in the last seconds of one.
+  const secondsLeft = 3600 - (Date.now() / 1000) % 3600;
+  if (secondsLeft < 15) await new Promise((resolve) => setTimeout(resolve, (secondsLeft + 0.5) * 1000));
+  const ask = (i: number, attestKeyId: string) => withEnv(gateOff, () => requestOtp({ identifier: `hour-${i}-${runId}@example.org`, channel: "app", attestKeyId }));
+  for (let i = 0; i < 10; i++) expect((await ask(i, `asks-${runId}`)).ok).toBe(true);
+  await expect(ask(10, `asks-${runId}`)).rejects.toMatchObject({ code: "too_many_requests" });
+  expect(await challengesFor(`hour-10-${runId}@example.org`)).toBe(0);
+  expect((await ask(10, `asks-more-${runId}`)).ok).toBe(true);
+});
+
+test("over the daily cap, the app's code request is a 429 and the website still sends codes", async () => {
+  test.skip(!process.env.REDIS_URL, "needs Redis");
+  const identifier = `daily-${runId}@example.org`;
+  await withEnv({ ...gateOff, APP_SIGNIN_DAILY_CAP: "0" }, async () => {
+    const res = await send(appCodeRequest, JSON.stringify({ identifier }));
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual({ error: { code: "too_many_requests", message: "Too many codes have been asked for. Try again later." } });
+    expect(Number(res.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(await challengesFor(identifier)).toBe(0);
+    expect((await requestOtp({ identifier })).ok).toBe(true);
+  });
+});
+
+test("with Redis down, the app's code request answers unavailable and the failure is reported", async () => {
+  test.skip(!process.env.REDIS_URL, "needs Redis");
+  const identifier = `down-${runId}@example.org`;
+  const outage = "connect ECONNREFUSED for a test";
+  await withBroken(getRedis() as never, "incr", () => Promise.reject(new Error(outage)), async () => {
+    const res = await sendWithGateOff(appCodeRequest, { identifier });
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: { code: "unavailable", message: "Sign-in isn't available right now. Try again in a few minutes." } });
+    expect(await challengesFor(identifier)).toBe(0);
+  });
+  const reported = await pool.query("delete from application_errors where message=$1", [outage]);
+  expect(reported.rowCount).toBe(1);
+});
+
+test("a signed request is counted for its copy of the app, and needs Redis", async () => {
+  test.skip(!process.env.REDIS_URL, "needs Redis");
+  const address = "someone@example.org"; // Who the signed fixtures ask for
+  const { keyId } = attestInput("valid");
+  const sendSigned = (handler: V1Handler, name: string) => send(handler, Buffer.from(signed[name].body, "base64").toString(), {
+    "x-bandwagon-attest-key": keyId,
+    "x-bandwagon-attest-challenge": signed[name].challenge,
+    "x-bandwagon-attest-assertion": signed[name].assertion,
+  });
+  const clean = async () => {
+    await pool.query("delete from auth_otp_challenges where identifier_lookup=$1", [address]);
+    const counted = await getRedis()!.keys(`v1:rl:*${keyId.replace(/[*?[\]\\]/g, "?")}*`);
+    if (counted.length) await getRedis()!.del(counted);
+  };
+  await withEnv({ APP_ATTEST_MODE: "enforce" }, () => withAttestFixtures(async () => {
+    try {
+      await clean();
+      expect(await registerKey(attestInput("valid"), attestTrust)).toBe(true);
+      const again = async () => { await forgetFixtureChallenges(); await pool.query("update app_attest_keys set sign_count=0 where key_id=$1", [keyId]); };
+      const redisUrl = env.REDIS_URL;
+      env.REDIS_URL = undefined;
+      try {
+        for (const handler of [appCodeRequest, appCodeVerify]) {
+          await again();
+          const res = await sendSigned(handler, "first");
+          expect(res.status).toBe(503);
+          expect((await res.json()).error.code).toBe("unavailable");
+        }
+      } finally {
+        env.REDIS_URL = redisUrl;
+      }
+      expect(await challengesFor(address)).toBe(0);
+
+      await again();
+      expect((await sendSigned(appCodeRequest, "first")).status).toBe(200);
+      const [hourly] = (await getRedis()!.keys("v1:rl:*")).filter((name) => name.includes(keyId) && name.includes("hour"));
+      expect(await getRedis()!.get(hourly)).toBe("1");
+      await getRedis()!.set(hourly, "10", "KEEPTTL");
+      const refused = await sendSigned(appCodeRequest, "second");
+      expect(refused.status).toBe(429);
+      expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
+      expect(await challengesFor(address)).toBe(1);
+    } finally {
+      await clean();
+    }
+  }));
+});
+
+test("the app can't finish a sign-up, and a managed student's first sign-in works", async () => {
+  test.skip(!appGateOpen, "the app gate is closed in this run");
+  const verify = (challengeId: string, code: string) => api.post("/api/v1/auth/code/verify", { data: { challengeId, code, device: { label: "First iPhone" } } });
+  const signUp = await seedCode(null, { purpose: "sign_up" });
+  for (const code of [signUp.code, signUp.wrongCode]) {
+    const res = await verify(signUp.challengeId, code);
+    expect(res.status()).toBe(400);
+    expect(await res.json()).toEqual(refusedCode);
+  }
+  expect((await pool.query("select 1 from people where display_name=$1", [`Newcomer ${runId}`])).rowCount).toBe(0);
+  expect((await challengeRow(signUp.challengeId)).consumed_at).toBeNull();
+
+  const student = await seedManagedStudentWithAppSession(orgA);
+  await pool.query("delete from user_accounts where person_id=$1", [student.personId]);
+  const claim = await seedCode(null, { purpose: "managed_student_claim", address: `student-${student.personId}@example.org`, personId: student.personId });
+  const claimed = await verify(claim.challengeId, claim.code);
+  expect(claimed.status()).toBe(200);
+  expect((await claimed.json()).session.person).toMatchObject({ id: student.personId, type: "minor" });
+});
+
+test("every refused code takes at least 600 ms", async () => {
+  test.skip(!appGateOpen, "the app gate is closed in this run");
+  const code = await seedCode(accountA);
+  const used = await seedCode(accountA, { consumed: true });
+  const signUp = await seedCode(null, { purpose: "sign_up" });
+  const capped = await seedCode(accountA);
+  await pool.query("update auth_otp_challenges set attempts=1,failed_attempts=10 where id=$1", [capped.challengeId]);
+  for (const data of [
+    { challengeId: code.challengeId, code: code.wrongCode },
+    { challengeId: used.challengeId, code: used.code },
+    { challengeId: signUp.challengeId, code: signUp.code },
+    { challengeId: capped.challengeId, code: capped.code },
+    { challengeId: crypto.randomUUID(), code: "123456" },
+    { challengeId: "not-a-uuid" },
+  ]) {
+    const startedAt = performance.now();
+    const res = await api.post("/api/v1/auth/code/verify", { data });
+    expect(await res.json()).toEqual(refusedCode);
+    expect(performance.now() - startedAt).toBeGreaterThanOrEqual(600);
+  }
+});
+
+test("a refused code holds no database connection while it waits", async () => {
+  const { challengeId, wrongCode } = await seedCode(accountA);
+  const answer = sendWithGateOff(appCodeVerify, { challengeId, code: wrongCode });
+  await expect.poll(async () => (await challengeRow(challengeId)).failed_attempts, { intervals: [20] }).toBe(1);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const db = getDb()!;
+  expect(db.totalCount - db.idleCount).toBe(0);
+  let answered = false;
+  void answer.then(() => { answered = true; });
+  await Promise.resolve();
+  expect(answered).toBe(false);
+  expect((await answer).status).toBe(400);
+});
+
+test("when something fails after the sign-in, no session or phone is left behind", async () => {
+  const account = await seedAccount(`Adult Cleanup ${runId}`, orgA);
+  const { challengeId, code } = await seedCode(account);
+  const failure = `forced failure ${runId}`;
+  await withBroken(getDb() as never, "query", (query, ...args) => String(args[0]).includes("from organizations") ? Promise.reject(new TypeError(failure)) : query(...args), async () => {
+    const res = await sendWithGateOff(appCodeVerify, { challengeId, code, device: { label: "Cleanup iPhone" } });
+    expect(res.status).toBe(500);
+    expect((await res.json()).error.code).toBe("server_problem");
+  });
+  await pool.query("delete from application_errors where error_name='TypeError' and message like 'forced failure%'");
+  const left = await pool.query("select s.revoked_at as session_ended,d.revoked_at as phone_removed from auth_sessions s join app_devices d on d.id=s.device_id where s.user_account_id=$1", [account]);
+  expect(left.rowCount).toBe(1);
+  expect(left.rows[0].session_ended).not.toBeNull();
+  expect(left.rows[0].phone_removed).not.toBeNull();
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { TooManyRequestsError, boundedInteger, sessionIdleDays, sessionLifetimeDays } from "../src/lib/auth-policy.ts";
+import { TooManyRequestsError, appSignInDailyCap, boundedInteger, sessionIdleDays, sessionLifetimeDays } from "../src/lib/auth-policy.ts";
 
 test("bounded integer settings reject non-finite and out-of-range values", () => {
   assert.equal(boundedInteger("12",7,1,30),12);
@@ -24,4 +24,12 @@ test("a limit refusal is a plain error to the website and typed for the app", ()
   assert.equal(error.code, "too_many_requests");
   assert.equal(error.retryAfterSeconds, 43);
   assert.equal(new TooManyRequestsError("x", -5).retryAfterSeconds, 1);
+});
+
+test("the app's daily cap is 2000 unless a whole number says otherwise", () => {
+  for (const unset of [undefined, "", "  ", "lots"]) assert.equal(appSignInDailyCap(unset), 2000);
+  assert.equal(appSignInDailyCap("500"), 500);
+  // Zero stops app codes altogether.
+  assert.equal(appSignInDailyCap("0"), 0);
+  assert.equal(appSignInDailyCap("-5"), 0);
 });

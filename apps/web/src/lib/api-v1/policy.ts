@@ -33,8 +33,9 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 /** Throw this from a v1 route to answer with a specific code. */
 export class V1Problem extends Error {
   code: V1Code;
-  constructor(code: V1Code, message: string) {
-    super(message);
+  /** A cause means something of ours failed, so it's reported. It's never shown. */
+  constructor(code: V1Code, message: string, options?: { cause: unknown }) {
+    super(message, options);
     this.name = "V1Problem";
     this.code = code;
   }
@@ -143,7 +144,7 @@ function isLimitRefusal(error: unknown): error is Error & { retryAfterSeconds: n
  * `unexpected` means the failure should be reported.
  */
 export function problemFromError(error: unknown): { code: V1Code; message: string; unexpected: boolean; retryAfterSeconds?: number } {
-  if (error instanceof V1Problem) return { code: error.code, message: error.message, unexpected: false };
+  if (error instanceof V1Problem) return { code: error.code, message: error.message, unexpected: error.cause !== undefined };
   if (isLimitRefusal(error)) return { code: "too_many_requests", message: error.message, unexpected: false, retryAfterSeconds: error.retryAfterSeconds };
   if (error instanceof Error && error.message && !isInternalFailure(error)) {
     return { code: "bad_request", message: error.message, unexpected: false };

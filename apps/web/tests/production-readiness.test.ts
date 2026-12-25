@@ -111,6 +111,26 @@ test("enforcing App Attest needs a well formed app ID", () => {
   }
 });
 
+test("enforcing App Attest needs Redis, where the app's sign-in limits are counted", () => {
+  const enforce = { ...core, APP_ATTEST_MODE: "enforce", APPLE_TEAM_ID: "ABCDE12345", IOS_BUNDLE_ID: "club.bandwagon.app" };
+  const result = run({ ...enforce, REDIS_URL: "" });
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /APP_ATTEST_MODE: enforce needs REDIS_URL/);
+  assert.doesNotMatch(run({ ...core, REDIS_URL: "" }).stderr, /APP_ATTEST_MODE/);
+});
+
+test("the app's daily code cap has to be a whole number when it's set", () => {
+  for (const good of ["", "0", "2000"]) {
+    const result = run({ ...core, APP_SIGNIN_DAILY_CAP: good });
+    assert.equal(result.status, 0, result.stderr);
+  }
+  for (const bad of ["lots", "2,000", "-1", "1.5"]) {
+    const result = run({ ...core, APP_SIGNIN_DAILY_CAP: bad });
+    assert.equal(result.status, 1, bad);
+    assert.match(result.stderr, /APP_SIGNIN_DAILY_CAP: must be a whole number/);
+  }
+});
+
 test("a gate mode that's almost right is a failure, not a quiet closed gate", () => {
   const appId = { APPLE_TEAM_ID: "ABCDE12345", IOS_BUNDLE_ID: "club.bandwagon.app" };
   for (const environment of ["production", "staging"]) {
