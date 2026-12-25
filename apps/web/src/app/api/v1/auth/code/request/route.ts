@@ -1,0 +1,23 @@
+import { v1 } from "@/lib/api-v1/handler";
+import { bodyFields, V1Problem } from "@/lib/api-v1/policy";
+import { checkAppIntegrity } from "@/lib/app-integrity";
+import { requestOtp } from "@/lib/auth-service";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+/** Sends a sign-in code. The answer is the same whether or not the address has an account. */
+export const POST = v1({ auth: "none", organization: false }, async ({ request, body }) => {
+  const integrity = await checkAppIntegrity(request, body);
+  if (!integrity.ok) throw new V1Problem(integrity.code, integrity.message);
+
+  const { identifier } = bodyFields(body);
+  const result = await requestOtp({
+    identifier: typeof identifier === "string" ? identifier : "",
+    signupIntent: false,
+    deliverInBackground: true,
+  });
+  // Only sign-up can be turned down here, and the app doesn't offer it.
+  if (!result.ok) throw new V1Problem("bad_request", result.message);
+  return { challengeId: result.challengeId };
+});

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import test from "node:test";
-import { parseBearer, parseJsonBody, parseOrganizationId, problemFromError, problemResponse, V1Problem } from "../src/lib/api-v1/policy.ts";
+import { parseBearer, parseJsonBody, parseOrganizationId, parseUuid, problemFromError, problemResponse, readBodyText, V1Problem } from "../src/lib/api-v1/policy.ts";
 
 const token = "A".repeat(43);
 
@@ -37,6 +37,40 @@ test("a JSON body is parsed, an empty one is null and a broken one is a bad requ
   assert.equal(parseJsonBody(""), null);
   assert.equal(parseJsonBody(" \n"), null);
   assert.throws(() => parseJsonBody("{nope"), (error) => error instanceof V1Problem && error.code === "bad_request");
+});
+
+test("a UUID in a body is read only when it is a string holding exactly one", () => {
+  const id = "3f2c1a9e-6b7d-4c8e-9f10-112233445566";
+  assert.equal(parseUuid(id.toUpperCase()), id);
+  for (const bad of [undefined, null, 7, {}, [id], "", "abc", `${id}'`]) assert.equal(parseUuid(bad), null);
+});
+
+test("a body is read up to 16 KB and refused past it, whatever its headers say", async () => {
+  const post = (body: BodyInit | null, headers?: HeadersInit) => new Request("https://bandwagon.club/api/v1/x", { method: "POST", body, headers });
+  assert.equal(await readBodyText(post(null)), "");
+  assert.equal(await readBodyText(post("a".repeat(16 * 1024))), "a".repeat(16 * 1024));
+
+  const tooBig = (error: unknown) => error instanceof V1Problem && error.code === "bad_request" && error.message === "That's too much to send at once.";
+  await assert.rejects(readBodyText(post("a".repeat(16 * 1024 + 1))), tooBig);
+  // Bytes are counted, not characters: these 6,000 characters are 18,000 bytes.
+  await assert.rejects(readBodyText(post("\u20ac".repeat(6000))), tooBig);
+  await assert.rejects(readBodyText(post("a".repeat(16 * 1024 + 1), { "content-length": "5" })), tooBig);
+});
+
+test("reading stops at the limit instead of taking in an endless body", async () => {
+  let sent = 0;
+  const endless = new ReadableStream({ pull(controller) { sent += 1024; controller.enqueue(new Uint8Array(1024)); } });
+  const request = new Request("https://bandwagon.club/api/v1/x", { method: "POST", body: endless, duplex: "half" } as RequestInit);
+  await assert.rejects(readBodyText(request), /too much to send/);
+  assert.ok(sent < 32 * 1024, `took in ${sent} bytes`);
+});
+
+test("a character split across two chunks survives", async () => {
+  const bytes = new TextEncoder().encode('{"name":"Zo\u00eb"}');
+  const cut = bytes.indexOf(0xc3) + 1;
+  const body = new ReadableStream({ start(controller) { controller.enqueue(bytes.slice(0, cut)); controller.enqueue(bytes.slice(cut)); controller.close(); } });
+  const request = new Request("https://bandwagon.club/api/v1/x", { method: "POST", body, duplex: "half" } as RequestInit);
+  assert.equal(await readBodyText(request), '{"name":"Zo\u00eb"}');
 });
 
 test("problems keep their code and src/lib errors become bad requests with their own message", () => {
@@ -131,5 +165,15 @@ test("messages src/lib writes for people still reach them", () => {
       assert.ok(source.includes(message), `${file} no longer says "${message}"`);
       assert.deepEqual(problemFromError(new Error(message)), { code: "bad_request", message, unexpected: false });
     }
+  }
+});
+
+test("the app's code request never waits for delivery, which would show that an address has an account", () => {
+  const route = fs.readFileSync("src/app/api/v1/auth/code/request/route.ts", "utf8");
+  assert.match(route, /deliverInBackground: true/);
+  // The gate runs before anything else on both code routes.
+  for (const [file, call] of [["request", "await requestOtp("], ["verify", "await verifyOtp("]]) {
+    const source = fs.readFileSync(`src/app/api/v1/auth/code/${file}/route.ts`, "utf8");
+    assert.ok(source.indexOf("await checkAppIntegrity(") > 0 && source.indexOf("await checkAppIntegrity(") < source.indexOf(call), file);
   }
 });

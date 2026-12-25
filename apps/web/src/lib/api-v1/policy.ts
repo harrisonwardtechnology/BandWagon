@@ -26,6 +26,7 @@ export const PRIVATE_HEADERS = {
   "x-robots-tag": "noindex, nofollow",
 };
 
+const MAX_BODY_BYTES = 16 * 1024;
 const BEARER_PATTERN = /^Bearer ([A-Za-z0-9_-]{20,200})$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -44,9 +45,41 @@ export function parseBearer(header: string | null): string | null {
   return header?.match(BEARER_PATTERN)?.[1] ?? null;
 }
 
+/** The id in lowercase, or null when the value isn't exactly one UUID. */
+export function parseUuid(value: unknown): string | null {
+  return typeof value === "string" && UUID_PATTERN.test(value) ? value.toLowerCase() : null;
+}
+
 /** The community id in lowercase, or null when the header isn't exactly one UUID. */
 export function parseOrganizationId(header: string | null): string | null {
-  return header && UUID_PATTERN.test(header) ? header.toLowerCase() : null;
+  return parseUuid(header);
+}
+
+/**
+ * A request body as text. The bytes are counted as they arrive and reading
+ * stops at the limit, because a content-length header can be missing or wrong.
+ */
+export async function readBodyText(request: Request): Promise<string> {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    size += value.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel().catch(() => {});
+      throw new V1Problem("bad_request", "That's too much to send at once.");
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+}
+
+/** A JSON value's fields, or no fields when it isn't an object. */
+export function bodyFields(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
 /** A request body as JSON. An empty body is null. */

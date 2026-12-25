@@ -38,6 +38,9 @@ test("only the exact word off, with a known non-production setting, opens the ga
   assert.equal(integrityMode({ APP_ATTEST_MODE: "off", NODE_ENV: "production", NEXT_PUBLIC_ENVIRONMENT: "Staging " }), "enforce");
   // A deployment labelled production stays closed whatever NODE_ENV says.
   assert.equal(integrityMode({ APP_ATTEST_MODE: "off", NODE_ENV: "development", NEXT_PUBLIC_ENVIRONMENT: "production" }), "enforce");
+  // This check only ever closes the gate, so it forgives capitals and spaces.
+  assert.equal(integrityMode({ APP_ATTEST_MODE: "off", NODE_ENV: "development", NEXT_PUBLIC_ENVIRONMENT: "Production" }), "enforce");
+  assert.equal(integrityMode({ APP_ATTEST_MODE: "off", NODE_ENV: "development", NEXT_PUBLIC_ENVIRONMENT: "production " }), "enforce");
 });
 
 test("in enforce mode every request is turned away until the checker ships", async (t) => {

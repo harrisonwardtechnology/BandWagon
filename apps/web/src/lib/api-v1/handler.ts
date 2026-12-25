@@ -1,6 +1,6 @@
 import { identityForSessionToken, type SessionIdentity } from "@/lib/auth";
 import { recordApplicationError } from "@/lib/error-monitoring";
-import { parseBearer, parseJsonBody, parseOrganizationId, PRIVATE_HEADERS, problemFromError, problemResponse, V1Problem } from "@/lib/api-v1/policy";
+import { parseBearer, parseJsonBody, parseOrganizationId, PRIVATE_HEADERS, problemFromError, problemResponse, readBodyText, V1Problem } from "@/lib/api-v1/policy";
 import { takeToken } from "@/lib/api-v1/rate-limit";
 
 const DEFAULT_PER_MINUTE = 120;
@@ -16,6 +16,7 @@ export type V1Context = {
 };
 
 export type V1Options = {
+  /** "none" is for sign-in routes only. It skips the bearer token and the account's limit, and nothing else. */
   auth: "none" | "session";
   organization: boolean;
   /** All v1 routes share one count per account. This sets how high it may be for this route to answer. */
@@ -66,7 +67,7 @@ export function v1(options: V1Options, fn: (ctx: V1Context) => Promise<unknown>)
         if (!identity?.organizationIds.includes(organizationId)) throw new V1Problem("not_allowed", "You don't have access to that community.");
       }
 
-      const body = request.method === "GET" || request.method === "HEAD" ? null : parseJsonBody(await request.text());
+      const body = request.method === "GET" || request.method === "HEAD" ? null : parseJsonBody(await readBodyText(request));
       const result = await fn({ request, identity, organizationId, body, params: await route.params });
       return Response.json(result ?? null, { headers: PRIVATE_HEADERS });
     } catch (error) {

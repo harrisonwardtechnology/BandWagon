@@ -6,7 +6,7 @@ import { sendEmailNotification } from "@/lib/email-send";
 import { sendTwilioNotification } from "@/lib/twilio-send";
 import { normalizePhone } from "@/lib/accounts";
 import { sessionLifetimeDays } from "@/lib/auth-policy";
-import type { AppClient } from "@/lib/session-client-policy";
+import type { AppClient, ClientKind } from "@/lib/session-client-policy";
 
 const OTP_TTL_MINUTES = 10;
 const SESSION_DAYS = sessionLifetimeDays(process.env.SESSION_TTL_DAYS);
@@ -118,6 +118,8 @@ export async function requestOtp(input: {
   birthYear?: number | null;
   signupIntent?: boolean;
   requestIp?: string | null;
+  /** Answer without waiting for the email or text, so a slow delivery can't show that the address has an account. */
+  deliverInBackground?: boolean;
 }) {
   const startedAt = Date.now();
   const db = dbRequired();
@@ -203,43 +205,52 @@ export async function requestOtp(input: {
     client.release();
   }
 
-  let deliveryAccepted = false;
-  try {
-    if (!deliverCode) throw new Error("Decoy challenge");
-    if (normalized.type === "email") {
-      const delivery = await sendEmailNotification({
-        to: normalized.destination,
-        subject: "Your BandWagon verification code",
-        body: `Your BandWagon verification code is ${code}. It expires in ${OTP_TTL_MINUTES} minutes.`,
-        notificationType: "otp",
-        urgency: "critical",
-        personId: existing?.person_id || managedClaim?.person_id || null,
-        correlationId: id,
-      });
-      if (!delivery.ok) throw new Error(delivery.reason || "Email verification delivery failed");
-    } else {
-      const sms = await sendTwilioNotification({
-        to: normalized.destination,
-        body: `BandWagon verification code: ${code}. Expires in ${OTP_TTL_MINUTES} minutes.`,
-        mode: "auto",
-        notificationType: "otp",
-        urgency: "critical",
-        personId: existing?.person_id || null,
-        correlationId: id,
-      });
-      if (!sms.ok) throw new Error(sms.reason || "SMS verification delivery failed");
+  const deliver = async () => {
+    try {
+      if (!deliverCode) throw new Error("Decoy challenge");
+      if (normalized.type === "email") {
+        const delivery = await sendEmailNotification({
+          to: normalized.destination,
+          subject: "Your BandWagon verification code",
+          body: `Your BandWagon verification code is ${code}. It expires in ${OTP_TTL_MINUTES} minutes.`,
+          notificationType: "otp",
+          urgency: "critical",
+          personId: existing?.person_id || managedClaim?.person_id || null,
+          correlationId: id,
+        });
+        if (!delivery.ok) throw new Error(delivery.reason || "Email verification delivery failed");
+      } else {
+        const sms = await sendTwilioNotification({
+          to: normalized.destination,
+          body: `BandWagon verification code: ${code}. Expires in ${OTP_TTL_MINUTES} minutes.`,
+          mode: "auto",
+          notificationType: "otp",
+          urgency: "critical",
+          personId: existing?.person_id || null,
+          correlationId: id,
+        });
+        if (!sms.ok) throw new Error(sms.reason || "SMS verification delivery failed");
+      }
+      return true;
+    } catch {
+      return false;
     }
-    deliveryAccepted = true;
-  } catch {}
+  };
+  const closeUndelivered = async (accepted: boolean) => {
+    if (deliverCode && !accepted) await db.query(`update auth_otp_challenges set consumed_at=now() where id=$1`, [id]);
+  };
+
+  let deliveryAccepted = false;
+  // If closing the challenge fails here, it expires unused like any other.
+  if (input.deliverInBackground) void deliver().then(closeUndelivered).catch(() => {});
+  else deliveryAccepted = await deliver();
 
   const minimumResponseMs = 500;
   if (Date.now()-startedAt < minimumResponseMs) {
     await new Promise((resolve) => setTimeout(resolve,minimumResponseMs-(Date.now()-startedAt)));
   }
 
-  if (deliverCode && !deliveryAccepted) {
-    await db.query(`update auth_otp_challenges set consumed_at=now() where id=$1`, [id]);
-  }
+  if (!input.deliverInBackground) await closeUndelivered(deliveryAccepted);
 
   return {
     ok: true as const,
@@ -511,7 +522,21 @@ export function sessionTokenHash(token: string) {
   return digest(`session:${token}`);
 }
 
-export async function revokeSessionByToken(token: string) {
+/**
+ * Sign out one session, only when it's one of the allowed client kinds. An app
+ * session takes its device with it, in the same statement, so a signed-out
+ * phone leaves the device list.
+ */
+export async function revokeSessionByToken(token: string, allowed: ClientKind[]) {
   const db = dbRequired();
-  await db.query(`update auth_sessions set revoked_at=now() where token_hash=$1 and revoked_at is null`, [sessionTokenHash(token)]);
+  await db.query(
+    `with ended as (
+       update auth_sessions set revoked_at=now()
+        where token_hash=$1 and revoked_at is null and client_kind=any($2)
+        returning device_id
+     )
+     update app_devices set revoked_at=now()
+      where id in (select device_id from ended) and revoked_at is null`,
+    [sessionTokenHash(token),allowed]
+  );
 }

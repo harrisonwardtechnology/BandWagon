@@ -10,6 +10,12 @@
 - **Limits per account.** The app gets 120 requests a minute for each account, never counted by network address. Over that, the answer is 429 with `retry-after`. CI now gives the test server Redis so this is tested.
 - **First route: `GET /api/v1/ping`.** Confirms a sign-in and a community. `e2e/api-v1.spec.ts` covers the wrapper through it.
 - **App integrity gate, closed by default.** `src/lib/app-integrity.ts` is where Apple's App Attest check will go, for the app sign-in routes to call first. Until it ships, the gate answers "BandWagon for iPhone isn't available yet." `APP_ATTEST_MODE=off` opens it for local, test and staging only. It stays closed in production, and the readiness check fails there if it's set. The three compose files and `docs/COOLIFY.md` carry the variable, blank by default.
+- **App sign-in by code.** `POST /api/v1/auth/code/request` sends a code and `POST /api/v1/auth/code/verify` trades it for an app session. Both call the integrity gate first, so they answer "BandWagon for iPhone isn't available yet." in production. Neither shows whether an address has an account: the request answers without waiting for the email or text, and every code that doesn't work gets the same answer.
+- **Session and communities.** `GET /api/v1/session` answers with the person, their household and the active communities they belong to, each with only the look its public home page already shows. A student is signed out as soon as guardian consent ends.
+- **Sign-out stays in its lane.** `DELETE /api/v1/session` signs out one phone, takes it off the device list and writes an `app_signed_out` audit row. Website sign-out now only ends website sessions, and app sign-out only ends app sessions.
+- **Smaller requests only.** `/api/v1` refuses a body over 16 KB before reading it as JSON.
+- **Gate label check.** A server labelled "Production" or "production " (any capitals or extra spaces) keeps the app gate closed.
+- **Two ways to test sign-in.** `docs/TEST_AUTOMATION.md` explains running the app route tests with the gate closed (the default, and CI) or open (local only).
 
 ### BandWagon for iPhone: Setup
 

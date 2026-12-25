@@ -10,13 +10,14 @@ export type IntegrityMode = "enforce" | "off";
 type IntegrityEnv = { APP_ATTEST_MODE?: string; NODE_ENV?: string; NEXT_PUBLIC_ENVIRONMENT?: string };
 
 /**
- * Closed by default. Values are compared exactly, with no trimming or case
- * folding, so a typo leaves the gate closed. A missing NODE_ENV counts as
- * production, and so does anything labelled production.
+ * Closed by default. The values that open the gate are compared exactly, with
+ * no trimming or case folding, so a typo leaves it closed. The production label
+ * keeps it closed, so that one is matched loosely. A missing NODE_ENV counts as
+ * production.
  */
 export function integrityMode(env: IntegrityEnv): IntegrityMode {
   if (env.APP_ATTEST_MODE !== "off") return "enforce";
-  if (env.NEXT_PUBLIC_ENVIRONMENT === "production") return "enforce";
+  if (env.NEXT_PUBLIC_ENVIRONMENT?.trim().toLowerCase() === "production") return "enforce";
   if (env.NEXT_PUBLIC_ENVIRONMENT === "staging") return "off";
   return env.NODE_ENV === "development" || env.NODE_ENV === "test" ? "off" : "enforce";
 }
