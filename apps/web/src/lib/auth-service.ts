@@ -6,6 +6,7 @@ import { sendEmailNotification } from "@/lib/email-send";
 import { sendTwilioNotification } from "@/lib/twilio-send";
 import { normalizePhone } from "@/lib/accounts";
 import { sessionLifetimeDays } from "@/lib/auth-policy";
+import type { AppClient } from "@/lib/session-client-policy";
 
 const OTP_TTL_MINUTES = 10;
 const SESSION_DAYS = sessionLifetimeDays(process.env.SESSION_TTL_DAYS);
@@ -248,19 +249,28 @@ export async function requestOtp(input: {
   };
 }
 
-async function createSession(client: any, userAccountId: string, requestIp?: string | null, userAgent?: string | null) {
+async function createSession(client: any, userAccountId: string, requestIp?: string | null, userAgent?: string | null, appClient?: AppClient) {
   const token = crypto.randomBytes(32).toString("base64url");
   const tokenHash = digest(`session:${token}`);
+  let deviceId: string | null = null;
+  if (appClient) {
+    const device = await client.query(
+      `insert into app_devices (user_account_id,platform,label,app_version) values ($1,$2,$3,$4) returning id`,
+      [userAccountId,appClient.kind,appClient.deviceLabel,appClient.appVersion]
+    );
+    deviceId = device.rows[0].id;
+  }
   const result = await client.query(
-    `insert into auth_sessions (user_account_id,token_hash,expires_at,ip_hash,user_agent_hash)
-     values ($1,$2,now()+($3 || ' days')::interval,$4,$5) returning id,expires_at`,
+    `insert into auth_sessions (user_account_id,token_hash,expires_at,ip_hash,user_agent_hash,client_kind,device_id)
+     values ($1,$2,now()+($3 || ' days')::interval,$4,$5,$6,$7) returning id,expires_at`,
     [
       userAccountId,tokenHash,String(SESSION_DAYS),
       requestIp ? digest(`ip:${inputOrEmpty(requestIp)}`) : null,
       userAgent ? digest(`ua:${inputOrEmpty(userAgent)}`) : null,
+      appClient?.kind ?? "web",deviceId,
     ]
   );
-  return { token, sessionId: result.rows[0].id, expiresAt: result.rows[0].expires_at };
+  return { token, sessionId: result.rows[0].id, expiresAt: result.rows[0].expires_at, deviceId };
 }
 
 function inputOrEmpty(value: string) {
@@ -270,7 +280,9 @@ function inputOrEmpty(value: string) {
 /**
  * The single post-authentication step shared by every sign-in method (code,
  * passkey). Records the sign-in and issues a session. Run inside the caller's
- * transaction after the account has passed its eligibility checks.
+ * transaction after the account has passed its eligibility checks. With an app
+ * client the session is tied to a new device row; without one it is a website
+ * session.
  */
 export async function completeSignIn(client: any, input: {
   userAccountId: string;
@@ -279,14 +291,15 @@ export async function completeSignIn(client: any, input: {
   metadata?: Record<string, unknown>;
   requestIp?: string | null;
   userAgent?: string | null;
+  client?: AppClient;
 }) {
   await client.query(`update user_accounts set last_login_at=now(),updated_at=now() where id=$1`, [input.userAccountId]);
   await client.query(
     `insert into auth_events (user_account_id,person_id,event_type,outcome,metadata)
      values ($1,$2,$3,'success',$4::jsonb)`,
-    [input.userAccountId,input.personId,input.eventType,JSON.stringify(input.metadata || {})]
+    [input.userAccountId,input.personId,input.eventType,JSON.stringify({ ...input.metadata,...(input.client ? { clientKind:input.client.kind } : {}) })]
   );
-  return createSession(client,input.userAccountId,input.requestIp,input.userAgent);
+  return createSession(client,input.userAccountId,input.requestIp,input.userAgent,input.client);
 }
 
 /**
@@ -334,6 +347,7 @@ export async function verifyOtp(input: {
   requestIp?: string | null;
   userAgent?: string | null;
   smsConsent?: boolean;
+  client?: AppClient;
 }) {
   const db = dbRequired();
   const verificationIpHash = input.requestIp ? digest(`ip:${input.requestIp}`) : null;
@@ -480,6 +494,7 @@ export async function verifyOtp(input: {
       metadata: { destinationType:challenge.destination_type,requestIpHash:verificationIpHash },
       requestIp: input.requestIp,
       userAgent: input.userAgent,
+      client: input.client,
     });
     await client.query("COMMIT");
     if (smsWelcome) void sendSmsWelcome({ phone: smsWelcome.phone, personId });

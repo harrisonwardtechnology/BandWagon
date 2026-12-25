@@ -2,6 +2,10 @@
 
 ## v1.0.0-rc1 - Unreleased
 
+### BandWagon for iPhone: API Foundation
+
+- **App sessions and devices.** Migration `063_app_devices.sql` adds an `app_devices` table and marks every session as website, iPhone, or Android. A website session never works as an app session, an app session never works as the site's cookie, and removing a device ends its sessions. Website and passkey sign-in work as before.
+
 ### BandWagon for iPhone: Setup
 
 - **Blank iPhone app.** `apps/mobile` is a new Expo project named BandWagon (`club.bandwagon.app`), iPhone only, light and dark by device setting, with every label in one string catalog. It shows the name, the tagline and "Sign-In Is Coming Soon". No tracking packages and no over-the-air updates.
