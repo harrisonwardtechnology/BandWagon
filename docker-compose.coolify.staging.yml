@@ -43,6 +43,8 @@ services:
       APP_ENVIRONMENT: staging
       # GlitchTip error tracking. Blank = off. Set the DSN in Coolify, never in git.
       GLITCHTIP_DSN: ${GLITCHTIP_DSN:-}
+      APPLE_TEAM_ID: ${APPLE_TEAM_ID:-}
+      IOS_BUNDLE_ID: ${IOS_BUNDLE_ID:-}
       GLITCHTIP_ENVIRONMENT: ${GLITCHTIP_ENVIRONMENT:-staging}
       MESSAGING_SANDBOX: "true"
       SANDBOX_ALLOWED_PHONES: ${SANDBOX_ALLOWED_PHONES:-}
