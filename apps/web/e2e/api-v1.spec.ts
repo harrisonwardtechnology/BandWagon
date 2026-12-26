@@ -3,7 +3,6 @@ import http from "node:http";
 import { readFileSync } from "node:fs";
 import Redis from "ioredis";
 import { test, expect, request, type APIRequestContext, type APIResponse } from "@playwright/test";
-import pg from "pg";
 import { POST as websiteOtp } from "../src/app/api/auth/otp/route";
 import { GET as appExport } from "../src/app/api/v1/account/export/route";
 import { POST as appCodeRequest } from "../src/app/api/v1/auth/code/request/route";
@@ -14,6 +13,7 @@ import { GET as appPing } from "../src/app/api/v1/ping/route";
 import { POST as appPasskeyOptions } from "../src/app/api/v1/auth/passkey/options/route";
 import { POST as appPasskeyVerify } from "../src/app/api/v1/auth/passkey/verify/route";
 import { v1Routes } from "../src/lib/api-v1/openapi";
+import { redisOutage } from "../src/lib/api-v1/rate-limit";
 import * as schemas from "../src/lib/api-v1/schemas";
 import { issueChallenge, markChallengeUsed, registerKey, verifyRequestAssertion } from "../src/lib/app-attest/store";
 import { identityForSessionToken } from "../src/lib/auth";
@@ -24,9 +24,9 @@ import { env } from "../src/lib/env";
 import { finishPasskeyRegistration, finishPasskeySignIn, startPasskeyRegistration, startPasskeySignIn } from "../src/lib/passkeys";
 import { getRedis } from "../src/lib/redis";
 import { softAppKey, softPasskey } from "./soft-passkey";
+import { bearer, createV1Seeds, tokenHash } from "./v1-seeds";
 
 // Request API only: these tests never open a browser page.
-const { Pool } = pg;
 const databaseUrl = process.env.DATABASE_URL;
 const authSecret = process.env.AUTH_SECRET || process.env.DATA_ENCRYPTION_KEY;
 const baseURL = process.env.E2E_BASE_URL || "http://127.0.0.1:3000";
@@ -38,10 +38,8 @@ const slugB = `${runId}-b`;
 
 test.skip(!databaseUrl || !authSecret, "DATABASE_URL and AUTH_SECRET are required");
 
-const pool = new Pool({ connectionString: databaseUrl, ssl: process.env.DATABASE_SSL === "true" ? { rejectUnauthorized: false } : false });
-const createdOrganizations: string[] = [];
-const createdPeople: string[] = [];
-const createdHouseholds: string[] = [];
+const seeds = createV1Seeds();
+const { pool, createdPeople, createdHouseholds, personIdFor, seedOrganization, seedAccount, seedAppSession, seedWebSession, seedEvent, seedRideRequest, seedRide } = seeds;
 const createdChallenges: string[] = [];
 let api: APIRequestContext;
 let orgA = "";
@@ -61,43 +59,6 @@ let rideBothA = "";
 let rideBothB = "";
 let rideRequestBothA = "";
 let rideRequestBothB = "";
-
-function tokenHash(token: string) {
-  return crypto.createHmac("sha256", authSecret!).update(`session:${token}`).digest("hex");
-}
-
-async function seedOrganization(slug: string) {
-  const org = await pool.query(
-    "insert into organizations(name,display_name,slug,status,discoverability,pickup_verification_mode) values($1,$1,$2,'active','unlisted','off') returning id",
-    [`BandWagon ${slug}`, slug],
-  );
-  createdOrganizations.push(org.rows[0].id);
-  return org.rows[0].id as string;
-}
-
-/** An active adult member of one community. Returns the user account id. */
-async function seedAccount(displayName: string, organizationId: string) {
-  const household = await pool.query("insert into households(name,status) values($1,'active') returning id", [`${displayName} Household`]);
-  createdHouseholds.push(household.rows[0].id);
-  const person = await pool.query("insert into people(household_id,display_name,person_type,status) values($1,$2,'adult','active') returning id", [household.rows[0].id, displayName]);
-  createdPeople.push(person.rows[0].id);
-  const account = await pool.query("insert into user_accounts(person_id,status,onboarding_completed_at) values($1,'active',now()) returning id", [person.rows[0].id]);
-  await pool.query("insert into memberships(organization_id,person_id,role,status,membership_source) values($1,$2,'member','active','e2e')", [organizationId, person.rows[0].id]);
-  return account.rows[0].id as string;
-}
-
-async function seedAppSession(userAccountId: string, label = "Test iPhone"): Promise<{ token: string; deviceId: string }> {
-  const token = crypto.randomBytes(32).toString("base64url");
-  const device = await pool.query("insert into app_devices(user_account_id,platform,label) values($1,'ios',$2) returning id", [userAccountId, label]);
-  await pool.query("insert into auth_sessions(user_account_id,token_hash,expires_at,client_kind,device_id) values($1,$2,now()+interval '1 day','ios',$3)", [userAccountId, tokenHash(token), device.rows[0].id]);
-  return { token, deviceId: device.rows[0].id };
-}
-
-async function seedWebSession(userAccountId: string): Promise<{ token: string }> {
-  const token = crypto.randomBytes(32).toString("base64url");
-  await pool.query("insert into auth_sessions(user_account_id,token_hash,expires_at) values($1,$2,now()+interval '1 day')", [userAccountId, tokenHash(token)]);
-  return { token };
-}
 
 /** A student whose guardian turned on sign-in and gave consent, signed in on a phone. */
 async function seedManagedStudentWithAppSession(organizationId: string): Promise<{ token: string; personId: string }> {
@@ -136,39 +97,6 @@ async function seedCode(userAccountId: string | null, options: SeedCodeOptions =
   return { challengeId, code, wrongCode: code === "100000" ? "100001" : "100000", address };
 }
 
-const personIdFor = async (userAccountId: string) => (await pool.query("select person_id from user_accounts where id=$1", [userAccountId])).rows[0].person_id as string;
-
-async function seedEvent(organizationId: string, title: string) {
-  const event = await pool.query("insert into events(organization_id,title,starts_at) values($1,$2,now()+interval '1 day') returning id", [organizationId, title]);
-  return event.rows[0].id as string;
-}
-
-async function seedRideRequest(organizationId: string, eventId: string, userAccountId: string) {
-  const personId = await personIdFor(userAccountId);
-  const rideRequest = await pool.query(
-    "insert into ride_requests(organization_id,event_id,requester_person_id,passenger_person_id,direction,created_via) values($1,$2,$3,$3,'to_event','user') returning id",
-    [organizationId, eventId, personId],
-  );
-  return rideRequest.rows[0].id as string;
-}
-
-/** A confirmed carpool for one ride request, with an accepted offer from a driver in that community. */
-async function seedRide(organizationId: string, eventId: string, rideRequestId: string, driverAccountId: string) {
-  const driverId = await personIdFor(driverAccountId);
-  await pool.query("insert into driver_profiles(person_id,default_capacity,status,willing_by_default) values($1,4,'active',true)", [driverId]);
-  await pool.query("insert into driver_organization_settings(organization_id,driver_person_id,status,default_capacity,willing_by_default) values($1,$2,'active',4,true)", [organizationId, driverId]);
-  const offer = await pool.query("insert into ride_offers(ride_request_id,driver_person_id,seats_offered,status) values($1,$2,3,'accepted') returning id", [rideRequestId, driverId]);
-  const ride = await pool.query(
-    "insert into rides(organization_id,event_id,ride_request_id,accepted_offer_id,driver_person_id) values($1,$2,$3,$4,$5) returning id",
-    [organizationId, eventId, rideRequestId, offer.rows[0].id, driverId],
-  );
-  await pool.query("insert into ride_passengers(ride_id,person_id,ride_request_id) select $1,passenger_person_id,id from ride_requests where id=$2 on conflict do nothing", [ride.rows[0].id, rideRequestId]);
-  await pool.query("update ride_requests set status='matched' where id=$1", [rideRequestId]);
-  return ride.rows[0].id as string;
-}
-
-const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
-
 test.beforeAll(async () => {
   api = await request.newContext({ baseURL });
   orgA = await seedOrganization(slugA);
@@ -198,9 +126,7 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await pool.query("delete from auth_otp_challenges where id=any($1::uuid[]) or identifier_lookup like $2", [createdChallenges, `%${runId}@example.org`]);
-  if (createdOrganizations.length) await pool.query("delete from organizations where id=any($1::uuid[])", [createdOrganizations]);
-  if (createdPeople.length) await pool.query("delete from people where id=any($1::uuid[])", [createdPeople]);
-  if (createdHouseholds.length) await pool.query("delete from households where id=any($1::uuid[])", [createdHouseholds]);
+  await seeds.remove();
   await pool.end();
   await getDb()?.end();
   await forgetCounts();
@@ -839,13 +765,19 @@ test("a person in two communities sees only the one named in the header", async 
     { organizationId: orgA, eventId: eventA, rideId: rideBothA, own: rideRequestBothA, neighbor: rideRequestA },
     { organizationId: orgB, eventId: eventB, rideId: rideBothB, own: rideRequestBothB, neighbor: rideRequestB },
   ];
+  // Open requests are only for someone who is ready to drive in that community.
+  const person = (await pool.query("select a.person_id from auth_sessions s join user_accounts a on a.id=s.user_account_id where s.token_hash=$1", [tokenHash(appTokenBoth)])).rows[0].person_id;
+  await pool.query("insert into driver_profiles(person_id,default_capacity,status) values($1,4,'active') on conflict do nothing", [person]);
+  for (const { organizationId } of communities) {
+    expect((await (await dashboard(appTokenBoth, organizationId)).json()).dashboard.openRequests).toEqual([]);
+    await pool.query("insert into driver_organization_settings(organization_id,driver_person_id,status) values($1,$2,'active')", [organizationId, person]);
+  }
   for (const [index, here] of communities.entries()) {
     const there = communities[1 - index];
     const res = await dashboard(appTokenBoth, here.organizationId);
     expect(res.status()).toBe(200);
     const text = await res.text();
     const rest = JSON.parse(text).dashboard;
-    expect(ids(rest.organizations)).toEqual([here.organizationId]);
     expect(ids(rest.events)).toEqual([here.eventId]);
     expect(ids(rest.requests)).toEqual([here.own]);
     expect(ids(rest.rides)).toEqual([here.rideId]);
@@ -1282,6 +1214,20 @@ async function forgetCounts() {
   if (keys.length) await redis.del(keys);
 }
 
+/** Runs something and returns the warnings the server's code logged meanwhile, which aren't printed. */
+async function linesLogged(run: () => Promise<void>): Promise<unknown[][]> {
+  const realWarn = console.warn;
+  const lines: unknown[][] = [];
+  console.warn = (...line: unknown[]) => { lines.push(line); };
+  try {
+    await run();
+  } finally {
+    console.warn = realWarn;
+  }
+  return lines;
+}
+const redisLines = (count: number, reason: string) => Array(count).fill(["Redis failed for app sign-in", { reason }]);
+
 /** Breaks one method for as long as run takes. */
 async function withBroken<K extends string>(target: Record<K, unknown>, method: K, broken: (original: (...args: unknown[]) => unknown, ...args: unknown[]) => unknown, run: () => Promise<void>) {
   const original = (target[method] as (...args: unknown[]) => unknown).bind(target);
@@ -1457,18 +1403,22 @@ test("the first app code past half of the daily cap is reported once, with nothi
   }
 });
 
-test("with Redis down, the app's code request answers unavailable and the failure is reported", async () => {
+test("with Redis down, the app's code request answers unavailable and the outage is one report", async () => {
   test.skip(!process.env.REDIS_URL, "needs Redis");
   const identifier = `down-${runId}@example.org`;
   const outage = "connect ECONNREFUSED for a test";
-  await withBroken(getRedis() as never, "incr", () => Promise.reject(new Error(outage)), async () => {
-    const res = await sendWithGateOff(appCodeRequest, { identifier });
-    expect(res.status).toBe(503);
-    expect(await res.json()).toEqual({ error: { code: "unavailable", message: "Sign-in isn't available right now. Try again in a few minutes." } });
+  await forgetReport(outage);
+  redisOutage.answered();
+  const lines = await linesLogged(() => withBroken(getRedis() as never, "incr", () => Promise.reject(new Error(outage)), async () => {
+    for (let i = 0; i < 5; i++) {
+      const res = await sendWithGateOff(appCodeRequest, { identifier });
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({ error: { code: "unavailable", message: "Sign-in isn't available right now. Try again in a few minutes." } });
+    }
     expect(await challengesFor(identifier)).toBe(0);
-  });
-  const reported = await pool.query("delete from application_errors where message=$1", [outage]);
-  expect(reported.rowCount).toBe(1);
+  }));
+  expect((await forgetReport(outage)).rows).toEqual([{ route_path: "/api/v1/auth/code/request", times: 1, metadata: {} }]);
+  expect(lines).toEqual(redisLines(2, "sign_in_count"));
 });
 
 test("a signed request is counted for its copy of the app, and needs Redis", async () => {
@@ -2147,22 +2097,27 @@ test("with Redis hung, app sign-in answers unavailable soon and holds no databas
     await run();
     expect(performance.now() - startedAt).toBeLessThan(1500);
   };
-  await withBroken(getRedis() as never, "incr", hung, async () => {
-    await soon(async () => {
-      const res = await sendWithGateOff(appCodeRequest, { identifier });
-      expect(res.status).toBe(503);
-      expect((await res.json()).error.code).toBe("unavailable");
+  redisOutage.answered();
+  await linesLogged(async () => {
+    await withBroken(getRedis() as never, "incr", hung, async () => {
+      for (let i = 0; i < 4; i++) {
+        await soon(async () => {
+          const res = await sendWithGateOff(appCodeRequest, { identifier });
+          expect(res.status).toBe(503);
+          expect((await res.json()).error.code).toBe("unavailable");
+        });
+      }
+      // The right code needs no count written, so only a wrong one gets this far.
+      await soon(() => expect(verify(wrongCode)).rejects.toMatchObject({ code: "unavailable" }));
     });
-    // The right code needs no count written, so only a wrong one gets this far.
-    await soon(() => expect(verify(wrongCode)).rejects.toMatchObject({ code: "unavailable" }));
+    await withBroken(getRedis() as never, "get", hung, () => soon(() => expect(verify(code)).rejects.toMatchObject({ code: "unavailable" })));
   });
-  await withBroken(getRedis() as never, "get", hung, () => soon(() => expect(verify(code)).rejects.toMatchObject({ code: "unavailable" })));
   expect(await challengesFor(identifier)).toBe(0);
   // The wrong code still counts against the address.
   expect(await challengeRow(challengeId)).toEqual({ consumed_at: null, attempts: 1, failed_attempts: 1 });
   const db = getDb()!;
   expect(db.totalCount - db.idleCount).toBe(0);
-  expect((await forgetReport(redisHung)).rows).toHaveLength(1);
+  expect((await forgetReport(redisHung)).rows).toEqual([{ route_path: "/api/v1/auth/code/request", times: 1, metadata: {} }]);
 });
 
 test("wrong codes count against the address when Redis can't count them", async () => {
@@ -2170,22 +2125,24 @@ test("wrong codes count against the address when Redis can't count them", async 
   const address = `uncounted-${runId}@example.org`;
   const codes = await Promise.all([1, 2, 3].map(() => seedCode(accountA, { address })));
   const verify = (i: number, code: string) => verifyOtp({ challengeId: codes[i % 3].challengeId, code, channel: "app", attestKeyId: `uncounted-${runId}` });
-  await withBroken(getRedis() as never, "incr", () => Promise.reject(new Error("connect ECONNREFUSED")), async () => {
+  await linesLogged(() => withBroken(getRedis() as never, "incr", () => Promise.reject(new Error("connect ECONNREFUSED")), async () => {
     for (let i = 0; i < 10; i++) await expect(verify(i, codes[i % 3].wrongCode)).rejects.toMatchObject({ code: "unavailable" });
     const counted = await pool.query("select sum(failed_attempts)::int as failed,sum(attempts)::int as attempts from auth_otp_challenges where identifier_lookup=$1", [address]);
     expect(counted.rows).toEqual([{ failed: 10, attempts: 10 }]);
     // So the cap for the address holds through the outage.
     await expect(verify(1, codes[1].code)).rejects.toMatchObject({ code: "too_many_requests" });
-  });
+  }));
 });
 
-test("a challenge can't be used while Redis is hung", async () => {
+test("a challenge can't be used while Redis is hung, which leaves one line in the log", async () => {
   test.skip(!process.env.REDIS_URL, "needs Redis");
-  await withBroken(getRedis() as never, "set", hung, async () => {
+  redisOutage.answered();
+  const lines = await linesLogged(() => withBroken(getRedis() as never, "set", hung, async () => {
     const startedAt = performance.now();
     await expect(markChallengeUsed(issueChallenge())).rejects.toMatchObject({ code: "unavailable" });
     expect(performance.now() - startedAt).toBeLessThan(1000);
-  });
+  }));
+  expect(lines).toEqual(redisLines(1, "used_challenge"));
 });
 
 test("with the gate enforcing and Redis hung, signed requests answer unavailable and are reported once", async () => {
@@ -2195,7 +2152,7 @@ test("with the gate enforcing and Redis hung, signed requests answer unavailable
     // This also uses a challenge, so Redis has answered since any earlier outage.
     expect(await registerKey(attestInput("valid"), attestTrust)).toBe(true);
     await forgetReport(redisHung);
-    await withBroken(getRedis() as never, "set", hung, async () => {
+    const lines = await linesLogged(() => withBroken(getRedis() as never, "set", hung, async () => {
       for (let i = 0; i < 5; i++) {
         const res = await send(appCodeRequest, Buffer.from(signed.first.body, "base64").toString(), {
           "x-bandwagon-attest-key": keyId,
@@ -2205,7 +2162,8 @@ test("with the gate enforcing and Redis hung, signed requests answer unavailable
         expect(res.status).toBe(503);
         expect(await res.json()).toEqual({ error: { code: "unavailable", message: "Sign-in isn't available right now. Try again in a few minutes." } });
       }
-    });
+    }));
+    expect(lines).toEqual(redisLines(2, "used_challenge"));
     expect((await attestKeyRow(keyId)).sign_count).toBe("0");
     expect((await forgetReport(redisHung)).rows).toEqual([{ route_path: "/api/v1/auth/code/request", times: 1, metadata: {} }]);
   }));

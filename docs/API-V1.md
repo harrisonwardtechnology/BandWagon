@@ -11,8 +11,7 @@ It isn't ready for other things yet:
 - It isn't a public or partner API. There are no API keys, and there's no promise of support for outside apps.
 - The iPhone app can't sign anyone in on the production site yet. See [The App Integrity Gate](#the-app-integrity-gate).
 - It doesn't create accounts for new people. They sign up on the website, and a sign-up code gets the same answer here as any code that doesn't work. A managed student's first sign-in does work, because their guardian already set it up.
-- It only reads a family's rides. You can't ask for, offer or change a ride through it.
-- The fields inside the dashboard answer aren't fixed yet, so don't count on them staying the same.
+- It doesn't do everything the website does with rides. The [routes](#routes) below are all there is.
 
 ## How Sign-In Works
 
@@ -118,7 +117,21 @@ Routes about one community need `X-BandWagon-Organization` set to that community
 
 ## Sending Requests
 
-Send JSON, no larger than 16 KB, or 8 KB for a problem report. The sign-in, App Attest registration and problem report routes refuse fields they don't know.
+Send JSON, no larger than 16 KB, or 8 KB for a problem report. The sign-in, App Attest registration, problem report and ride routes refuse fields they don't know.
+
+### Sending a Write Again
+
+Every ride and trusted adult route that isn't a `GET` takes an optional `Idempotency-Key` header, so the app can try again after a lost answer without doing something twice. Make up a new key for each tap, like a UUID, and send the same key and the same body when trying that tap again.
+
+- **The Key.** 16 to 64 letters, digits, `-` and `_`. Anything else is `bad_request` before any work. It counts for one account, community, method and path, on any of that account's phones.
+- **A Repeat.** Within 15 minutes, the same key with the same body writes nothing, sends no alert or email, and answers 200 with a fresh read of the same lists. A repeated invitation says the same `emailSent` and `invitationId` as the first.
+- **A Changed Body.** The same key with another body is `bad_request` with "That was already sent with something else in it. Start again."
+- **While the First Still Runs.** The repeat waits up to 5 seconds for it. After that it's `unavailable`, so try again with the same key.
+- **After a Problem.** When the write wasn't made, because it was refused or failed, the key is given back and the next try with it runs. When the write was made and only reading its answer failed, the first try answers `server_problem` and the key stays used: the next try writes nothing and answers 200 with a fresh read. If the server stops halfway through a write, or Redis fails just after one, the key answers `unavailable` until its 15 minutes are over, because nobody can say whether the write was made. Look at the overview before using a new key.
+- **Exact Addresses.** A repeat of `POST /api/v1/locations/{id}/view` is one more look at the address, so it's checked, counted and recorded like the first.
+- **What's Kept.** Redis holds a keyed hash of the body, the status and, for an invitation, whether the email went out and the new invitation's ID, a random number that names nobody. It never holds a name, an address, any other ID, the key or anything else that was sent.
+- **When Redis Is Down.** The write goes ahead as if there were no key, the same as the limits below, and the outage is part of the same one report.
+- **Without a Key.** Nothing changes. The repeats each route already recognizes still answer 200.
 
 ## Problems
 
@@ -137,7 +150,7 @@ The app should decide what to do from `code`. `message` is written for people.
 | `not_allowed` | 403 | No access to that community, this copy of the app can't be checked, adding a passkey needs a newer sign-in, or something blocks deleting the account |
 | `not_found` | 404 | There's no such thing on this account, or no such path |
 | `too_many_requests` | 429 | Slow down. `retry-after` says how many seconds to wait |
-| `unavailable` | 503 | This isn't open right now |
+| `unavailable` | 503 | This isn't open right now, or the first try of a [repeated write](#sending-a-write-again) is still being saved |
 | `server_problem` | 500 | Something failed on our side |
 
 A path under `/api/v1/` that doesn't exist is `not_found`, whatever is sent to it. A real path with a method it doesn't have is `bad_request`, because version 1 has no code for a 405. Neither needs a sign-in or touches the database. Three things don't follow this:
@@ -152,19 +165,21 @@ None of the API's answers may be cached. Each one carries `cache-control: no-sto
 
 ## Limits
 
-- **Signed-in requests:** 120 a minute for each account, shared by all of that account's phones. Limits are never counted by network address. If Redis is down, requests are let through. After 3 failures in a row the server stops asking Redis for 30 seconds, then tries it with one request at a time. An outage is reported once, when that starts, and not again until Redis has answered. The App Attest check shares that report.
+- **Signed-in requests:** 120 a minute for each account, shared by all of that account's phones. Limits are never counted by network address. If Redis is down, requests are let through. After 3 failures in a row the server stops asking Redis for 30 seconds, then tries it with one request at a time. An outage is reported once, when that starts, and not again until Redis has answered. The App Attest check and the sign-in counts share that report.
 - **Codes for one address:** 5 in 15 minutes for one email address or mobile number. The app and the website count their own, so neither uses up the other's.
 - **Wrong codes for one address:** 10 in 24 hours through the app, across all of its codes and every phone. After that even a right code gets the usual "That code didn't work" answer until the oldest wrong ones are a day past expiring. The website isn't affected, so the person can still sign in there. These are counted in the database, even when Redis fails.
 - **One registered key:** 10 codes an hour, 30 codes a day and 10 wrong codes a day. These apply when the gate is set to `enforce`.
 - **Passkey sign-ins:** one registered key can start 20 an hour, when the gate is set to `enforce`.
 - **Adding a passkey:** 10 tries an hour for each account, shared with the website.
 - **Data exports:** 5 an hour for each account through the app.
+- **Exact addresses:** 30 views an hour for each account. If Redis is down, views are let through, because a driver needs the address on ride day, and each one is still recorded.
+- **Trusted adult invitations:** 10 tries an hour for each account. The library's own count, 10 in any hour for a person and 20 in a day for a household, takes in the website's too and holds when Redis is down.
 - **Problem reports:** 20 an hour for each account, or for each registered key when nobody is signed in. With the gate off, reports with neither share 60 an hour. If Redis is down, reports are let through.
 - **Everyone together:** `APP_SIGNIN_DAILY_CAP` codes a day through the app, 2000 when it's blank. The first code past half of that each day sends one error report, "App sign-in codes passed half of the daily cap", with nothing personal in it.
 
 A registered key isn't the same as a phone. App Attest proves that a key was made by our app on a real iPhone, but doesn't tie it to one device, so one phone can register many keys and get a new count for each. Against someone doing that, the limits that hold are the ones for each address and the daily total. Using up the daily total stops sign-in by code in the app until midnight UTC. Passkeys in the app and everything on the website keep working.
 
-Asking for too many codes is `too_many_requests` with `retry-after`. The hourly and daily counts are for clock hours and UTC days, and they live in Redis. If Redis is down, nobody gets past a sign-in or export count that can't be checked, and the answer is `unavailable`. Every limit and the used-challenge check wait 150 ms for Redis at most, so a hung Redis counts as down and can't hold a request or a database connection. With `enforce`, the App Attest check needs Redis first, and answers `unavailable` too. With `enforce` and no `REDIS_URL`, both code routes and both passkey sign-in routes answer `unavailable`. With the gate off and no `REDIS_URL`, the counts kept in Redis are skipped.
+Asking for too many codes is `too_many_requests` with `retry-after`. The hourly and daily counts are for clock hours and UTC days, and they live in Redis. If Redis is down, nobody gets past a sign-in or export count that can't be checked, and the answer is `unavailable`. Every limit and the used-challenge check wait 150 ms for Redis at most, so a hung Redis counts as down and can't hold a request or a database connection. With `enforce`, the App Attest check needs Redis first, and answers `unavailable` too. When Redis fails a sign-in count or the used-challenge check fewer than 3 times in a row, there's no report, but each failure leaves one line in the server's log, "Redis failed for app sign-in", with `sign_in_count` or `used_challenge` as the reason and nothing about who asked. With `enforce` and no `REDIS_URL`, both code routes and both passkey sign-in routes answer `unavailable`. With the gate off and no `REDIS_URL`, the counts kept in Redis are skipped.
 
 ## Routes
 
@@ -187,9 +202,235 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 | POST | `/api/v1/account/deletion` | Yes | No | Schedules the account for deletion |
 | DELETE | `/api/v1/account/deletion/{id}` | Yes | No | Cancels a scheduled deletion |
 | GET | `/api/v1/dashboard` | Yes | Yes | A family's rides in one community |
+| POST | `/api/v1/ride-requests` | Yes | Yes | Asks for a ride |
+| POST | `/api/v1/ride-requests/{id}/approval` | Yes | Yes | Approves or declines a waiting request |
+| POST | `/api/v1/ride-requests/{id}/offers` | Yes | Yes | Offers seats on another family's request |
+| POST | `/api/v1/ride-requests/{id}/offers/{offerId}/accept` | Yes | Yes | Accepts a driver's offer |
+| POST | `/api/v1/rides/{id}/status` | Yes | Yes | Moves a ride to its next status, or cancels it |
+| PUT | `/api/v1/rides/{id}/seats` | Yes | Yes | Changes how many seats a driver's ride has |
+| POST | `/api/v1/rides/{id}/waitlist` | Yes | Yes | Puts a rider in line for a full carpool |
+| DELETE | `/api/v1/waitlist-entries/{id}` | Yes | Yes | Gives up a place in line |
+| POST | `/api/v1/waitlist-entries/{id}/standby` | Yes | Yes | Takes or passes on a seat that opened |
+| POST | `/api/v1/locations/{id}/view` | Yes | Yes | Shows one exact address, and records it |
+| GET | `/api/v1/trusted-adults` | Yes | Yes | Lists the household's trusted adults and invitations, and the families the person helps |
+| POST | `/api/v1/trusted-adults` | Yes | Yes | Invites a trusted adult |
+| POST | `/api/v1/trusted-adults/{id}/status` | Yes | Yes | Pauses, resumes or removes a trusted adult |
+| POST | `/api/v1/trusted-adults/{id}/leave` | Yes | Yes | Stops helping a family |
+| DELETE | `/api/v1/trusted-adults/invitations/{id}` | Yes | Yes | Cancels an invitation |
 | GET | `/api/v1/ping` | Yes | Yes | Checks a sign-in and a community |
 | POST | `/api/v1/client-errors` | No | No | Reports a problem in the app |
 | GET | `/api/v1/openapi.json` | No | No | The OpenAPI document |
+
+## The Ride Overview
+
+`GET /api/v1/dashboard` answers with a family's rides in the community the header names. It starts from the website's own dashboard, then picks each field by name in `src/lib/api-v1/ride-overview-map.ts`. A field that isn't in the schema is never sent, so no database row or note, and nobody's private address or coordinates, reaches a phone.
+
+| List | What It Holds |
+| --- | --- |
+| `people` | The person and the children they manage, limited to active members of this community. `isSelf` marks the person asking. After them come the children they [help as a trusted adult](#acting-for-a-child-as-a-trusted-adult), with `actingFor` true and `mayDo`. |
+| `events` | Upcoming events for the whole community |
+| `requests` | The family's own ride requests, with the open offers on each and the accepted one. Offers that were declined, withdrawn or ran out aren't sent. `needsApproval` is true when a request waits for approval and this person may give it. |
+| `rides` | Rides the family is in or the person drives |
+| `waitlists` | The family's own places in line, with who each is for, the place, how long the line is, and why it waits or ended |
+| `carpools` | Upcoming carpools in the community, without who drives them: direction, departure, general pickup area, seats left, the length of the line and whether there is one to join |
+| `openRequests` | Other families' requests that need a driver. Empty unless `driver.ready` is true. `myOffer` is the person's own open offer on it, with its `id` and `seatsOffered`, or null. Another driver's offer is never sent. |
+| `driver` | Whether the person may offer rides here. When not, `setupUrl` is where to finish setup on the website. `seatCapacity` is the seats in their driver profile for this community, at most 8, or null without a profile. An offer form starts from it. |
+
+- **Events.** An event marked for a group or kept private isn't shown to anyone here, and neither are the open requests and carpools for it. Nothing on the website records which group an event is for yet. A family still sees its own requests and rides for such an event.
+- **Times.** `scheduledPickupAt` on a ride is when the pickup is, and `eventStartsAt` is when its event starts. For a ride home they're different, so show the first one. It's null when nobody set a time.
+- **All Day Events.** Everywhere the overview has `eventStartsAt`, on `requests`, `rides`, `waitlists`, `carpools` and `openRequests`, it also has `eventAllDay`. When that's true the start is stored as midnight UTC, so show its UTC date and no time. It's false without an event or its start.
+- **Departures.** `departureAt` on `waitlists` and `carpools` is the time somebody set, or the event's start when nobody did. It's null when nobody set a time and there is no event or the event is all day, because an all-day event's start isn't a time. For an all-day event, show the event's day from `eventStartsAt`. For a place in line, `eventStartsAt` is also null when the event isn't one the person may see.
+- **Request Events.** `eventStartsAt` on a request is null without an event, for one the person may not see, and always for a child the person helps.
+- **Seats.** `seatsTotal` on a ride the person drives is every seat for riders in the car, the taken ones included. Start a [seat change](#ride-day) from it. It can be up to 12, and a seat change takes 1 to 12, so it can always be sent back. It's null on every other ride. It isn't `driver.seatCapacity`, which is what a new offer starts from and is at most 8.
+- **Names.** `passengerNames` on a ride holds the family's own riders. The driver, and anyone else the website's Safety page names the rider to, also gets the ride's first rider while the ride is active. Families sharing a carpool don't see each other. `passengerName` on an open request is null, because the website doesn't name a rider to a driver before a match.
+- **Places.** A family's pickup and drop-off places are private, so the overview holds a general area for them at most. The exact address comes from [one route only](#seeing-an-exact-address). `locationName` on an event is different: it's the event's own venue, in the words the website shows the same members, and it can be a street address. `pickupLocationId` and `dropoffLocationId` are IDs only, and are null when the place is another family's or the person drove a ride that's over.
+- **Buttons.** `nextStatuses` lists what this person may do next with a ride, from the same rules the server applies. The app shows those and no others. When `pickupVerificationRequired` is true, `picked_up` still needs the pickup check first.
+- **Driving.** `driver.ready` asks the same database function that refuses an offer from someone who isn't cleared to drive.
+
+## Asking for a Ride
+
+Both routes call what the website calls, and both answer `{ "dashboard": ... }`, the same overview as `GET /api/v1/dashboard`, so the app redraws from one answer.
+
+`POST /api/v1/ride-requests` asks for a ride.
+
+| Field | Needed | What It Takes |
+| --- | --- | --- |
+| `passengerPersonId` | Yes | Someone in the overview's `people` |
+| `direction` | Yes | `to_event`, `from_event`, `round_trip` or `other` |
+| `eventId` | No | An event in the overview's `events` |
+| `seatsNeeded` | No | 1 to 8. It's 1 when left out |
+| `requestedPickupAt` | No | An ISO date and time in UTC, like `2027-01-02T17:30:00.000Z` |
+| `pickupNote`, `dropoffNote` | No | One line of at most 500 characters |
+| `pickupAddress`, `dropoffAddress` | No | One line of at most 300 characters |
+
+- **Addresses and Notes.** They're trimmed, and control characters are refused, line breaks included. An address is looked up and stored privately, as on the website. This route never repeats an address or a note.
+- **Each Call Asks Again.** Sending the same ride twice makes two requests, as on the website, unless both carry the same [`Idempotency-Key`](#sending-a-write-again).
+
+`POST /api/v1/ride-requests/{id}/approval` takes `{ "approve": true }` or `false` for a request whose `needsApproval` is true. Sending the same answer again changes nothing and answers 200. Any other request, and the opposite answer to one already given, is `not_found`.
+
+## Offering Seats and Accepting an Offer
+
+Both routes call what the website calls and answer `{ "dashboard": ... }`.
+
+`POST /api/v1/ride-requests/{id}/offers` offers seats on a request in the overview's `openRequests`. Every field can be left out, but send at least `{}`.
+
+| Field | What It Takes |
+| --- | --- |
+| `seatsOffered` | 1 to 8. It's 1 when left out |
+| `note` | One line of at most 500 characters. No answer repeats it |
+| `proposedPickupAt` | An ISO date and time in UTC |
+
+- **Driver Setup.** When the overview's `driver.ready` is false, every offer answers `not_allowed` with "Finish Your Driver Setup on the Website First", whatever ID was sent.
+- **Your Own Family.** A family's own requests aren't in its `openRequests`, so offering on one is `not_found`.
+- **Offering Again.** As on the website, a second offer on the same request from the same driver replaces the first one's seats, note and time, and the family is told again. A repeat with the same [`Idempotency-Key`](#sending-a-write-again) does neither.
+
+`POST /api/v1/ride-requests/{id}/offers/{offerId}/accept` takes no body. `{id}` is one of the overview's `requests` and `{offerId}` one of that request's `offers`. Accepting an offer that's already accepted changes nothing and answers 200, and two taps at once still make one ride. An offer that was passed over is no longer listed, so it's `not_found`. If the driver has stopped being cleared since offering, the answer is "That Driver Can't Drive Right Now. Choose Another Offer."
+
+## Ride Day
+
+Both routes call what the website calls and answer `{ "dashboard": ... }`. `{id}` is one of the overview's `rides`.
+
+`POST /api/v1/rides/{id}/status` is every ride day button.
+
+| Field | Needed | What It Takes |
+| --- | --- | --- |
+| `toStatus` | Yes | `driver_en_route`, `arrived`, `picked_up`, `completed`, `cancelled` or `no_show` |
+| `reason` | No | One line of at most 300 characters. No answer repeats it |
+
+- **Which Buttons.** Send only what the ride's `nextStatuses` lists. A driver's step sent by a rider is `not_allowed` with "Only the Driver Can Do That". A step that skips ahead or goes back is `bad_request` with "This Ride Can't Change That Way Right Now". A family that shares the carpool but didn't start it can't cancel it for everyone, and gets `not_found`.
+- **Two Taps.** Sending the status the ride already has answers 200, changes nothing and alerts no one. Two taps at once make one change and one set of alerts, and both answer 200.
+- **After Cancelling.** A ride the family cancelled leaves its overview. The same person cancelling it again still gets 200.
+- **Checked Pickups.** When the pickup has to be checked first, `picked_up` is `not_allowed` with "This Pickup Needs to Be Checked First".
+
+`PUT /api/v1/rides/{id}/seats` takes `{ "seats": 4 }`, from 1 to 12, the same as the website. A number outside that is `bad_request` with "Choose Between 1 and 12 Seats". Offers and ride requests still take 1 to 8. It counts every seat for riders in the car, the taken ones included. The overview's `seatsTotal` is that number now, and `remainingSeats` is what's left. Only the driver can change it, before leaving, and not below what's taken or offered. The number the ride already has answers 200 and changes nothing.
+
+## Waitlists
+
+All three routes use what the website's waitlist buttons use, and answer with the new overview.
+
+`POST /api/v1/rides/{id}/waitlist` takes `{ "passengerPersonId": "..." }`. `{id}` is a `rideId` from the overview's `carpools`, and the rider is one of its `people`. Anything else is `not_found`.
+
+`DELETE /api/v1/waitlist-entries/{id}` gives up a place, and `POST /api/v1/waitlist-entries/{id}/standby` takes `{ "accept": true }` or `false`. `{id}` is an `id` from the overview's `waitlists`. Another family's entry is `not_found`, and so is one on a ride the person drives.
+
+- **A Seat That Opens.** The entry's `status` becomes `offered` and `standbyOfferExpiresAt` says until when. Taking it gives the rider a seat. Passing offers it to the next in line.
+- **Two Taps.** Joining while the rider is already in that line, giving the same answer to an offer again, or leaving a place this person already left answers 200 and changes nothing.
+- **Too Late.** Answering an offer that ran out or was answered the other way is `bad_request` with "That Seat Isn't Available Anymore". Leaving a place that ended any other way is `not_found`.
+- **Who Gets Offered.** A background job offers open seats, so the overview can show the offer a little after the seat opens.
+
+## Trusted Adults
+
+A trusted adult is someone outside the household whom a guardian lets help with their children's rides. These routes call what the website's household page calls. Accepting an invitation happens on the website only.
+
+`GET /api/v1/trusted-adults` answers with what that page shows, and every other route here answers with the same lists.
+
+| Field | What It Holds |
+| --- | --- |
+| `canManage` | Whether the person manages a household. When false, the next two lists are empty |
+| `trustedAdults` | The household's trusted adults: name, relationship, `status`, `mayDo`, which children and when it ends. Removed ones aren't sent |
+| `invitations` | Invitations still waiting: the address or number with most of it hidden, when each was sent and when it ends |
+| `familiesHelped` | The families this person helps. Its `id` is what to send to leave one |
+
+`status` is `active`, `paused`, `not_started` or `expired`. `mayDo` lists `request_rides`, `approve_rides`, `view_ride_details` and `receive_notifications`. The lists are about the whole household, not only the header's community.
+
+`POST /api/v1/trusted-adults` invites someone.
+
+| Field | Needed | What It Takes |
+| --- | --- | --- |
+| `contactType` | Yes | `email` |
+| `contact` | Yes | The email address |
+| `scopes` | Yes | `requestRides`, `approveRides`, `viewRideDetails` and `receiveNotifications`, with at least one true |
+| `childScope` | Yes | `all` or `selected` |
+| `childIds` | With `selected` | The person's own children from the overview's `people` |
+| `relationshipLabel` | No | One line of at most 80 characters |
+| `endsAt` | No | An ISO date and time in UTC when their access ends |
+
+- **Which Invitation.** `invitationId` is the `id` of the invitation this call made, as in `invitations`. A repeat with the same [`Idempotency-Key`](#sending-a-write-again) gives the same one, whatever was sent since. When it isn't in `invitations`, that one is no longer waiting: it was accepted, cancelled, replaced or has expired. It's null only when the ID isn't known, on a repeat of an invitation that an earlier version of the server sent. Don't guess it from the list, which can hold another guardian's invitations.
+- **The Link Is Never Sent.** An invitation's link holds its token, so no answer has it. `emailSent` says whether the email went out. When it's false nobody has been told. Inviting the same person again on the website replaces the invitation and gives a link to share.
+- **By Email Only.** `phone` as the `contactType` is `bad_request` with "Invite by Email Here, or Use the Website to Invite by Phone Number". BandWagon never texts an invitation, so one made here would reach nobody. This try doesn't count toward the limit.
+- **Whose Child.** Every child named has to be one this person is a guardian of, in the header's community. Any other is `not_found`.
+- **Too Many.** The 11th try in a clock hour is `too_many_requests` with `retry-after`. Every try with a well formed body counts.
+
+`POST /api/v1/trusted-adults/{id}/status` takes `{ "status": "active" }`, `paused` or `revoked`. `revoked` removes them for good. `DELETE /api/v1/trusted-adults/invitations/{id}` cancels an invitation. `POST /api/v1/trusted-adults/{id}/leave` takes no body and is for the trusted adult: `{id}` is from their `familiesHelped`.
+
+- **Two Taps.** The status they already have, an invitation that's already cancelled, and a family this person already left all answer 200 and change nothing.
+- **Anyone Else's.** Another household's trusted adult or invitation is `not_found`. So is the trusted adult's own access on the status route, and leaving a family that already removed them.
+
+### Acting for a Child as a Trusted Adult
+
+The overview also holds the children the person helps as an active trusted adult, when the child is in the header's community and it allows trusted adults. It shows what the website's household page shows that adult, and nothing about the rest of the child's family.
+
+- **What They Can Do.** The usual ride routes work for that child, as far as `mayDo` goes: [ask for a ride](#asking-for-a-ride), approve or decline, accept an offer, and cancel. The library checks each one again. Anything else is `not_found`, as for a made-up ID, except a driver's step, which is "Only the Driver Can Do That" as for any rider.
+- **Asking.** For one seat, with no drop-off note or address, as on the website. Anything more is `bad_request`.
+- **Cancelling.** Only before the driver leaves, and only a ride the child's own request started. That holds when the adult's own child shares the carpool too. Having asked for the ride doesn't keep the right to cancel it once access is paused or removed. A person's rights for their own family don't change.
+- **Waitlists and Exact Addresses.** The household page has neither for a trusted adult, so both are `not_found`.
+- **What's Missing.** With `view_ride_details`, the child's requests and rides are there. Without it, only the requests waiting for their answer and a short view of the ones they made. The page draws a request as its event, its status and a button with the name of each driver who offered, so on a request `publicRef`, `eventId`, `direction`, `seatsNeeded` and `dropoffArea` are null, and so are an offer's `seatsOffered` and `proposedPickupAt`. `requestedPickupAt` and `pickupArea` are there only while the request waits for the adult's answer, when the page shows them. On a ride, `remainingSeats`, `pickupVerificationRequired` and the location IDs are null. A matched request is left out once its ride is there.
+- **Paused or Removed.** The child, their requests and their rides are gone from the next answer on, and their IDs are `not_found`, even for repeating something done before.
+- **Members Only.** The community header still has to name a community the adult belongs to. A trusted adult who isn't a member of the child's community uses the website.
+
+## A Whole Ride
+
+A ride from asking to Complete is these calls, in this order. Each needs the person's bearer token and the community header, and each POST answers with the caller's new overview, which holds the IDs the next call needs.
+
+| Step | Who | Call | What Both Sides See Next |
+| --- | --- | --- | --- |
+| 1 | Both | `GET /api/v1/dashboard` | The family's `people` and `events`. The driver's `driver.ready` is true. |
+| 2 | Family | `POST /api/v1/ride-requests` | The request is `open` in the family's `requests` and is in the driver's `openRequests` |
+| 3 | Driver | `POST /api/v1/ride-requests/{id}/offers` | The request has an offer that's `offered`, with the driver's name |
+| 4 | Family | `POST /api/v1/ride-requests/{id}/offers/{offerId}/accept` | The request is `matched`, and both have the ride, `confirmed`, in `rides` |
+| 5 | Driver | `POST /api/v1/rides/{id}/status` with `driver_en_route` | On My Way |
+| 6 | Driver | The same with `arrived` | Arrived |
+| 7 | Driver | The same with `picked_up` | Picked Up. When `pickupVerificationRequired` is true and the pickup hasn't been checked, the answer is `not_allowed` with "This Pickup Needs to Be Checked First" and the ride stays `arrived`. |
+| 8 | Driver | The same with `completed` | The ride and the request are both `completed` |
+
+- **A Student Who Asks.** A request that needs a guardian's approval is `pending_approval` after step 2, and no driver sees it until the guardian sends `POST /api/v1/ride-requests/{id}/approval`.
+- **App and Website Together.** Either side can do its steps on the website instead. Both use the same rides, so each step shows up in the other.
+- **Anyone Else.** Someone from another community gets `not_allowed` with this community's header and `not_found` with their own, at every step, and nothing changes.
+
+`apps/web/e2e/api-v1-whole-ride.spec.ts` runs all of this through the public routes.
+
+## Seeing an Exact Address
+
+`POST /api/v1/locations/{id}/view` is the only route that returns the exact address of a family's pickup or drop-off place, and each view is recorded: who asked, for which place and ride, when, and whether it was shown. It calls what the website's View Pickup and View Drop-Off buttons call. The one other place an address appears is `GET /api/v1/account/export`, the person's own data download, which holds the places they saved themself.
+
+- `{id}` is a `pickupLocationId` or `dropoffLocationId` from the overview's `rides`. Any other ID is `not_found`, and nothing is recorded.
+- **A driver's access ends with the ride.** The overview gives a driver these IDs only while the ride is `confirmed`, `driver_en_route`, `arrived` or `picked_up`. Once it's `completed`, `cancelled` or `no_show`, both are null and this route answers `not_found`. The family's own rides keep theirs.
+- The body is `{ "rideId": "..." }`, or at least `{}`. A driver has to send `rideId`, and the place has to be on that ride. The person whose place it is can leave it out.
+- The answer is `{ "location": { "label", "address" } }`, and `label` can be null. Coordinates are never sent, because the website's page doesn't show them.
+- Someone on the ride who may not see the address gets `not_allowed` with "The Exact Address Isn't Available to You Yet". That try is recorded too.
+- An account can ask 30 times in a clock hour. Every try for a place on the caller's own rides counts, ones that are `not_allowed` too. One that's `not_found` doesn't. After that the answer is `too_many_requests` with `retry-after`.
+- The app should ask only when the person taps to see the address, and not store or log it. The server doesn't put it in any log or error report.
+
+## Ride Errors
+
+Ride routes are made with `rideRoute(...)` in `src/lib/api-v1/ride-route.ts`, which is the usual wrapper with these rules added:
+
+- **One Table of Words.** The ride library's errors are looked up in `src/lib/api-v1/ride-errors.ts` and answered in the table's words, never the library's. An ID that doesn't exist, belongs to another family or belongs to another community gets one `not_found` answer. A message that isn't in the table is reported and answers `server_problem`. A test fails when the library gains a message without a row.
+- **Your Own IDs Only.** Before it calls the library, a ride route checks each ID it was sent against the caller's own overview for the header's community (`src/lib/api-v1/ride-guards.ts`). One that isn't there is `not_found`, the same as a made-up one.
+- **Safe to Send Again.** Each write says how it answers a repeat with the same `Idempotency-Key` (`src/lib/api-v1/repeats.ts`), and calls `wrote()` right after the library made the write, before it reads the answer. See [Sending a Write Again](#sending-a-write-again).
+- **A Limit on Writes.** An account can make 60 ride writes a minute, on top of the general limit. After that the answer is `too_many_requests` with `retry-after`.
+
+## Checks Every Ride Route Makes
+
+A request to the API can hold anything, so each v1 ride route makes these checks itself, on the server, before it calls the ride library. Each one matches what a page of the website offers, so the app and the website stay in step. When one of those pages changes, change its row here and the check behind it.
+
+First, **your own IDs only**: every ride route finds the ID it was sent in the caller's own overview for the header's community, and the trusted adult routes find theirs in the caller's own household or grants. Anything else is `not_found` before the library is called. After that, each of these keeps v1 to what one page of the website offers:
+
+| Check | The Website Page It Mirrors |
+| --- | --- |
+| Someone who isn't ready to drive gets no `openRequests`, and an offer from them is refused before its ID is looked at | Driver, `/app/driver` |
+| An open request doesn't name the rider | Driver, `/app/driver` |
+| A ride status is only accepted when it's in the ride's `nextStatuses` | Rides, `/app/rides` |
+| Only an offer still on the request can be accepted | Rides, `/app/rides` |
+| A place in line is only for the person's own family, never for a child they help | Rides, `/app/rides` |
+| A ride's first rider is named only to the people that page names them to, while the ride is active | Safety, `/app/safety` |
+| A trusted adult asks for a child only with `request_rides`, for one seat and with no drop-off note or address | Household, `/app/household` |
+| A trusted adult cancels only a ride the child's own request started, before the driver leaves | Household, `/app/household` |
+| A trusted adult can't see an exact address | Household, `/app/household` |
+| An invitation names only children this person is a guardian of, in the header's community | Household, `/app/household` |
+
+Three more rules apply to every answer. Events for a group and private events aren't shown to anyone, an invitation by phone number is refused because its link is only on the website, and a driver gets the exact addresses only while the ride is on.
+
+`POST /api/v1/trusted-adults/{id}/leave` is part of the pinned surface like every route in the [list](#routes): it's in the OpenAPI document, and its path, method and answer don't change in version 1.
 
 ## Phones on an Account
 
@@ -218,7 +459,7 @@ Each export, scheduled deletion and cancellation writes the same audit row as on
 
 - Signed in, send the bearer token as usual. Not signed in, send `X-BandWagon-Attest-Key` with the registered key's ID. The request isn't signed, so the key only decides whose count it goes on.
 - With neither, or with a key that's unknown or revoked, the answer is `not_allowed`. Only a server with the gate off takes those.
-- The report goes to GlitchTip and isn't stored in BandWagon. The server removes tokens, email addresses, phone numbers and six digit codes, the same way as for the website's reports. It can't recognize names or street addresses, so the app must remove those before sending. Nothing says which account or key a report came from.
+- The report goes to GlitchTip and isn't stored in BandWagon. The server removes tokens, email addresses, phone numbers and six digit codes, the same way as for the website's reports. Any run of 32 or more token characters counts as a token, except a UUID and a run of only lowercase letters and underscores, which is how database constraints are named. It can't recognize names or street addresses, so the app must remove those before sending. Nothing says which account or key a report came from.
 
 ## Failed Code Deliveries
 
@@ -253,6 +494,7 @@ App sign-in is closed in production today, so none of this is live. All of these
 - [ ] Passkey sign-in and adding a passkey are proven on a real iPhone. The tests use made-up passkeys.
 - [x] Unknown v1 paths and wrong methods answer in the v1 shape.
 - [x] The Redis limit check has a short timeout and a circuit breaker, and sends one error report for each outage instead of one for each request.
+- [x] CI runs the app's route tests with the gate open, on a build labelled staging. The step is in `web-build.yml`, and its first green run on GitHub was Web Build 51931158900, on `bdadb9b`.
 - [x] Phones with no live session are hidden or marked in the device list.
 - [x] The OpenAPI document is polished before the app builds a client from it: `challengeId` and `{id}` marked as UUIDs, operation IDs and the `retry-after` header.
 
@@ -262,8 +504,7 @@ App sign-in is closed in production today, so none of this is live. All of these
 - Derive the v1 TypeScript types from the schemas.
 - Purge removed phones with old sessions.
 - Build the OpenAPI document once instead of for each request.
-- Move to a typed, people-facing error before ride writes arrive.
-- Scope `people` in the dashboard to the selected community.
+- Show group events to the group's members, once the website records which group an event is for.
 
 ## Deploying
 
@@ -301,9 +542,9 @@ Older code doesn't check what kind of session it's looking at, so it would accep
 
 ## Running the Route Tests
 
-The route tests are in `apps/web/e2e/api-v1.spec.ts`. They run with the gate closed or open, and [App Sign-In Gate: Two Ways to Run](TEST_AUTOMATION.md#app-sign-in-gate-two-ways-to-run) shows both.
+The route tests are in `apps/web/e2e/api-v1.spec.ts`, and the ride routes have their own in `apps/web/e2e/api-v1-rides.spec.ts`, `api-v1-rides-waitlists.spec.ts`, `api-v1-repeats.spec.ts`, `api-v1-trusted-adults.spec.ts` and `api-v1-whole-ride.spec.ts` (run one with `npm run test:e2e -- api-v1-trusted-adults`). They run with the gate closed or open, and [App Sign-In Gate: Two Ways to Run](TEST_AUTOMATION.md#app-sign-in-gate-two-ways-to-run) shows both. CI does both too.
 
-With the gate open (your own computer only). The team ID is made up, and the App Attest tests need it on both sides:
+With the gate open, on your own computer. The team ID is made up, and the App Attest tests need it on both sides:
 
 ```sh
 APP_ATTEST_MODE=off APPLE_TEAM_ID=ABCDE12345 IOS_BUNDLE_ID=club.bandwagon.app npm run dev

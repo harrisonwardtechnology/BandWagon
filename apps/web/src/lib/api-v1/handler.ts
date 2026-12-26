@@ -29,7 +29,8 @@ export type V1Options = {
   body?: "ignored";
 };
 
-async function report(error: unknown, request: Request) {
+/** Send an error to monitoring, with the route it came from. Never throws. */
+export async function report(error: unknown, request: Request) {
   // Named by route and not by path, so reports group together and leave out the IDs in it.
   const routePath = matchV1Route(new URL(request.url).pathname)?.template ?? "/api/v1/[...rest]";
   // Reporting must never change the answer, even when the database is what failed.

@@ -5,9 +5,18 @@ import { zodToJsonSchema } from "zod-to-json-schema";
 import type { V1Method } from "./route-methods.ts";
 import {
   accountResponse, attestChallengeResponse, attestRegisterRequest, clientErrorRequest, codeRequest, codeRequestResponse, codeVerifyRequest, codeVerifyResponse,
-  dashboardResponse, deletionRequest, deletionResponse, devicesResponse, exportResponse, okResponse, openApiResponse, passkeyOptionsResponse, passkeyRegisterRequest,
-  passkeyRegisterResponse, passkeyVerifyRequest, pingResponse, problem, sessionResponse,
+  dashboardResponse, deletionRequest, deletionResponse, devicesResponse, exportResponse, locationViewRequest, locationViewResponse, okResponse, openApiResponse, passkeyOptionsResponse, passkeyRegisterRequest,
+  passkeyRegisterResponse, passkeyVerifyRequest, pingResponse, problem, rideApprovalRequest, rideOfferRequest, rideRequestRequest, rideSeatsRequest, rideStatusRequest, standbyAnswerRequest, trustedAdultInviteRequest, trustedAdultInviteResponse, trustedAdultsResponse, trustedAdultStatusRequest, waitlistJoinRequest, sessionResponse,
 } from "./schemas.ts";
+
+/** The one parameter that many routes share. */
+const IDEMPOTENCY_KEY = {
+  name: "Idempotency-Key",
+  in: "header",
+  required: false,
+  description: "Makes a write safe to send again. Make up a new one for each tap, and send the same one when trying that tap again. A repeat within 15 minutes changes nothing and gets a fresh answer.",
+  schema: { type: "string", pattern: "^[A-Za-z0-9_-]{16,64}$" },
+};
 
 type V1Route = {
   method: V1Method;
@@ -21,6 +30,8 @@ type V1Route = {
   signed?: true;
   /** Works without a sign-in, but takes one, or the ID of the app's key, when there is one. */
   optionalSignIn?: true;
+  /** A write made with rideRoute, which takes an Idempotency-Key. */
+  repeatable?: true;
   request?: ZodTypeAny;
   response: ZodTypeAny;
 };
@@ -43,6 +54,21 @@ export const v1Routes: V1Route[] = [
   { method: "POST", path: "/api/v1/account/deletion", operationId: "scheduleAccountDeletion", summary: "Schedule the account for deletion", auth: "session", organization: false, request: deletionRequest, response: deletionResponse },
   { method: "DELETE", path: "/api/v1/account/deletion/{id}", operationId: "cancelAccountDeletion", summary: "Cancel a scheduled deletion", auth: "session", organization: false, response: okResponse },
   { method: "GET", path: "/api/v1/dashboard", operationId: "getDashboard", summary: "A family's rides in one community", auth: "session", organization: true, response: dashboardResponse },
+  { method: "POST", path: "/api/v1/ride-requests", operationId: "createRideRequest", summary: "Ask for a ride", auth: "session", organization: true, repeatable: true, request: rideRequestRequest, response: dashboardResponse },
+  { method: "POST", path: "/api/v1/ride-requests/{id}/approval", operationId: "approveRideRequest", summary: "Approve or decline a ride request that is waiting", auth: "session", organization: true, repeatable: true, request: rideApprovalRequest, response: dashboardResponse },
+  { method: "POST", path: "/api/v1/ride-requests/{id}/offers", operationId: "offerRide", summary: "Offer seats on another family's ride request", auth: "session", organization: true, repeatable: true, request: rideOfferRequest, response: dashboardResponse },
+  { method: "POST", path: "/api/v1/ride-requests/{id}/offers/{offerId}/accept", operationId: "acceptRideOffer", summary: "Accept a driver's offer", auth: "session", organization: true, repeatable: true, response: dashboardResponse },
+  { method: "POST", path: "/api/v1/rides/{id}/status", operationId: "setRideStatus", summary: "Move a ride to its next status, or cancel it", auth: "session", organization: true, repeatable: true, request: rideStatusRequest, response: dashboardResponse },
+  { method: "PUT", path: "/api/v1/rides/{id}/seats", operationId: "setRideSeats", summary: "Change how many seats a driver's ride has", auth: "session", organization: true, repeatable: true, request: rideSeatsRequest, response: dashboardResponse },
+  { method: "POST", path: "/api/v1/rides/{id}/waitlist", operationId: "joinWaitlist", summary: "Put a rider in line for a full carpool", auth: "session", organization: true, repeatable: true, request: waitlistJoinRequest, response: dashboardResponse },
+  { method: "DELETE", path: "/api/v1/waitlist-entries/{id}", operationId: "leaveWaitlist", summary: "Give up a place in line", auth: "session", organization: true, repeatable: true, response: dashboardResponse },
+  { method: "POST", path: "/api/v1/waitlist-entries/{id}/standby", operationId: "answerStandbyOffer", summary: "Take or pass on a seat that opened", auth: "session", organization: true, repeatable: true, request: standbyAnswerRequest, response: dashboardResponse },
+  { method: "POST", path: "/api/v1/locations/{id}/view", operationId: "viewLocation", summary: "See the exact address of a ride's pickup or drop-off place, which is recorded", auth: "session", organization: true, repeatable: true, request: locationViewRequest, response: locationViewResponse },
+  { method: "GET", path: "/api/v1/trusted-adults", operationId: "listTrustedAdults", summary: "The household's trusted adults and invitations, and the families the person helps", auth: "session", organization: true, response: trustedAdultsResponse },
+  { method: "POST", path: "/api/v1/trusted-adults", operationId: "inviteTrustedAdult", summary: "Invite a trusted adult", auth: "session", organization: true, repeatable: true, request: trustedAdultInviteRequest, response: trustedAdultInviteResponse },
+  { method: "POST", path: "/api/v1/trusted-adults/{id}/status", operationId: "setTrustedAdultStatus", summary: "Pause, resume or remove a trusted adult", auth: "session", organization: true, repeatable: true, request: trustedAdultStatusRequest, response: trustedAdultsResponse },
+  { method: "POST", path: "/api/v1/trusted-adults/{id}/leave", operationId: "leaveTrustedAdultRole", summary: "Stop helping a family", auth: "session", organization: true, repeatable: true, response: trustedAdultsResponse },
+  { method: "DELETE", path: "/api/v1/trusted-adults/invitations/{id}", operationId: "cancelTrustedAdultInvitation", summary: "Cancel an invitation", auth: "session", organization: true, repeatable: true, response: trustedAdultsResponse },
   { method: "GET", path: "/api/v1/ping", operationId: "ping", summary: "Check a sign-in and a community", auth: "session", organization: true, response: pingResponse },
   { method: "POST", path: "/api/v1/client-errors", operationId: "reportProblem", summary: "Report a problem in the app", auth: "none", organization: false, optionalSignIn: true, request: clientErrorRequest, response: okResponse },
   { method: "GET", path: "/api/v1/openapi.json", operationId: "getOpenApiDocument", summary: "This document", auth: "none", organization: false, response: openApiResponse },
@@ -67,7 +93,7 @@ function parameters(route: V1Route) {
   const inPath = [...route.path.matchAll(/\{(\w+)\}/g)].map(([, name]) => ({ name, in: "path", required: true, schema: { type: "string", format: "uuid" } }));
   const known = [...inPath, ...(route.signed ? ATTEST_HEADERS : []), ...(route.optionalSignIn ? [KEY_HEADER] : [])];
   if (!route.organization) return known;
-  return [...known, {
+  return [...known, ...(route.repeatable ? [{ $ref: "#/components/parameters/IdempotencyKey" }] : []), {
     name: "X-BandWagon-Organization",
     in: "header",
     required: true,
@@ -113,6 +139,7 @@ export function buildOpenApiDocument(): Record<string, unknown> {
     paths,
     components: {
       securitySchemes: { bearerAuth: { type: "http", scheme: "bearer" } },
+      parameters: { IdempotencyKey: IDEMPOTENCY_KEY },
       schemas: { Problem: jsonSchema(problem) },
     },
   };

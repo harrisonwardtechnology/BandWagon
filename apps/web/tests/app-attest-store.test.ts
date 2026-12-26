@@ -126,6 +126,9 @@ test("while Redis is down or hung, using a challenge answers unavailable and is 
   let now: keyof typeof answers = "up";
   t.mock.method(redis, "set", () => answers[now]());
   redisOutage.answered();
+  t.after(() => redisOutage.answered());
+  const logged: unknown[][] = [];
+  t.mock.method(console, "warn", (...line: unknown[]) => { logged.push(line); });
 
   const use = async () => {
     const error = await markChallengeUsed(issueChallenge()).then(() => null, (thrown: unknown) => thrown);
@@ -139,7 +142,10 @@ test("while Redis is down or hung, using a challenge answers unavailable and is 
     const reported = [];
     for (let i = 0; i < 6; i++) reported.push(await use());
     assert.deepEqual(reported, [false, false, true, false, false, false], failure);
+    // The two before the report leave a line each, with nothing about who asked.
+    assert.deepEqual(logged.splice(0), Array(2).fill(["Redis failed for app sign-in", { reason: "used_challenge" }]), failure);
     now = "up";
     assert.equal(await markChallengeUsed(issueChallenge()), true);
+    assert.deepEqual(logged, []);
   }
 });

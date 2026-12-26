@@ -1,8 +1,9 @@
+import { signInUnavailable } from "./policy.ts";
 import { getRedis, withRedisTimeout } from "../redis.ts";
 
 export type LimitAnswer = { allowed: boolean; retryAfterSeconds: number };
 
-async function connectedRedis() {
+export async function connectedRedis() {
   const redis = getRedis();
   if (redis?.status === "wait") await redis.connect();
   return redis;
@@ -65,34 +66,52 @@ export function createOutageWatch() {
   };
 }
 
-/** One for the whole server process, shared by the account limit and the used challenges, so an outage is one report. */
+/** One for the whole server process, shared by the account limit, the sign-in counts and the used challenges, so an outage is one report. */
 export const redisOutage = createOutageWatch();
 
 /**
- * takeToken for the limit on every signed-in request. A Redis outage never stops
- * anyone from getting their rides, so a failed count lets the request through.
- * After three failures in a row Redis is left alone for 30 seconds, and then one
+ * What app sign-in throws when Redis fails, because nobody gets past a check
+ * that couldn't be made. Only the failure that starts an outage has a cause, so
+ * only that one is reported. The ones before it leave a line in the server's log
+ * that says which check it was and nothing about who asked.
+ */
+export function redisFailedSignIn(error: unknown, check: "used_challenge" | "sign_in_count") {
+  const startsOutage = redisOutage.failed();
+  if (!redisOutage.ongoing()) console.warn("Redis failed for app sign-in", { reason: check });
+  return signInUnavailable(startsOutage ? error : undefined);
+}
+
+/**
+ * Asks Redis for something that a request can go on without. A Redis outage never
+ * stops anyone from getting their rides, so a failure answers `without`. After three failures in a row Redis is left alone for 30 seconds, and then one
  * request tries it again while the rest still pass. An outage is reported once,
  * when that starts, and not again until Redis has answered. Each server process
- * keeps its own state. Unit tests pass their own take, now and outage.
+ * keeps its own state. Unit tests pass their own now and outage.
  */
-export function createAccountLimit({ take = takeToken, now = Date.now, outage = redisOutage }: { take?: typeof takeToken; now?: () => number; outage?: ReturnType<typeof createOutageWatch> } = {}) {
+export function createRedisGuard({ now = Date.now, outage = redisOutage }: { now?: () => number; outage?: ReturnType<typeof createOutageWatch> } = {}) {
   let openUntil = 0;
-  return async (key: string, limit: number, windowSeconds: number, report: (error: unknown) => Promise<void>): Promise<LimitAnswer> => {
+  return async <T>(ask: () => Promise<T>, without: T, report: (error: unknown) => Promise<void>): Promise<T> => {
     if (outage.ongoing()) {
-      if (now() < openUntil) return letThrough();
+      if (now() < openUntil) return without;
       openUntil = now() + OPEN_MS;
     }
     try {
-      const taken = await take(key, limit, windowSeconds);
+      const answered = await ask();
       outage.answered();
-      return taken;
+      return answered;
     } catch (error) {
       if (outage.failed()) {
         openUntil = now() + OPEN_MS;
         await report(error);
       }
-      return letThrough();
+      return without;
     }
   };
+}
+
+/** takeToken for the limit on every signed-in request. An outage lets the request through. Unit tests pass their own take, now and outage. */
+export function createAccountLimit({ take = takeToken, ...guarding }: { take?: typeof takeToken } & Parameters<typeof createRedisGuard>[0] = {}) {
+  const guard = createRedisGuard(guarding);
+  return (key: string, limit: number, windowSeconds: number, report: (error: unknown) => Promise<void>): Promise<LimitAnswer> =>
+    guard(() => take(key, limit, windowSeconds), letThrough(), report);
 }

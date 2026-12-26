@@ -2,6 +2,9 @@
 // into the published document and the sign-in routes check bodies with the
 // request ones. Keep imports relative so unit tests can load this file.
 import { z } from "zod";
+import { DELEGATE_SCOPES } from "../household-delegate-policy.ts";
+import { RIDE_STATUSES } from "../ride-policy.ts";
+import { WAITLIST_STATUSES } from "../ride-waitlist-policy.ts";
 
 const id = z.string().uuid();
 const moment = z.string().datetime();
@@ -51,6 +54,67 @@ export const clientErrorRequest = z.object({
   stack: z.string().nullish().describe("Where in the code. Cut to 6,000 characters."),
   screen: z.string().nullish().describe("The screen's route, without anything personal in it. Cut to 300 characters."),
   appVersion: z.string().describe("Digits and dots, with an optional build number."),
+}).strict();
+
+const direction = z.enum(["to_event", "from_event", "round_trip", "other"]);
+/** Text a person typed: trimmed, one line, no control characters. */
+const typed = (max: number) => z.string().trim().max(max).regex(/^[^\u0000-\u001f\u007f-\u009f]*$/);
+
+export const rideRequestRequest = z.object({
+  eventId: id.optional().describe("An event from the dashboard. Leave it out for a ride that isn't for one."),
+  passengerPersonId: id.describe("Who the ride is for: one of the dashboard's people."),
+  direction,
+  seatsNeeded: z.number().int().min(1).max(8).optional().describe("1 when left out."),
+  requestedPickupAt: moment.optional(),
+  pickupNote: typed(500).optional(),
+  dropoffNote: typed(500).optional(),
+  pickupAddress: typed(300).optional().describe("Looked up and stored privately. No answer repeats it."),
+  dropoffAddress: typed(300).optional().describe("Looked up and stored privately. No answer repeats it."),
+}).strict();
+
+export const rideApprovalRequest = z.object({ approve: z.boolean().describe("False declines the request and cancels it.") }).strict();
+
+export const rideOfferRequest = z.object({
+  seatsOffered: z.number().int().min(1).max(8).optional().describe("1 when left out."),
+  note: typed(500).optional().describe("Kept with the offer. No answer repeats it."),
+  proposedPickupAt: moment.optional(),
+}).strict();
+
+export const waitlistJoinRequest = z.object({ passengerPersonId: id.describe("Who the seat is for: one of the dashboard's people.") }).strict();
+
+export const standbyAnswerRequest = z.object({ accept: z.boolean().describe("False passes the seat to the next in line.") }).strict();
+
+export const rideStatusRequest = z.object({
+  toStatus: z.enum(RIDE_STATUSES).exclude(["confirmed"]).describe("One of the ride's nextStatuses. The status it already has changes nothing."),
+  reason: typed(300).optional().describe("Kept with the ride. No answer repeats it."),
+}).strict();
+
+export const rideSeatsRequest = z.object({
+  seats: z.number().int().min(1).max(12).describe("Every seat for riders in the car, the taken ones included."),
+}).strict();
+
+export const locationViewRequest = z.object({
+  rideId: id.optional().describe("The ride the place is for. A driver has to send it."),
+}).strict();
+
+/** The fields of the website's invite form. The route refuses a phone number first, in words of its own. */
+export const trustedAdultInviteRequest = z.object({
+  contactType: z.enum(["email"]).describe("Inviting by phone number is only on the website."),
+  contact: typed(320).min(1).describe("Their email address. No answer repeats it in full."),
+  relationshipLabel: typed(80).optional().describe("Like Grandma or Nanny."),
+  scopes: z.object({
+    requestRides: z.boolean().optional(),
+    approveRides: z.boolean().optional(),
+    viewRideDetails: z.boolean().optional(),
+    receiveNotifications: z.boolean().optional(),
+  }).strict().describe("What they may do. At least one has to be true."),
+  childScope: z.enum(["all", "selected"]).describe("All of the household's children, or only the ones in childIds."),
+  childIds: z.array(id).max(50).optional().describe("The person's own children from the dashboard's people. Needed when childScope is selected."),
+  endsAt: moment.optional().describe("When their access ends by itself. It doesn't when left out."),
+}).strict();
+
+export const trustedAdultStatusRequest = z.object({
+  status: z.enum(["active", "paused", "revoked"]).describe("Revoked removes them for good. The status they already have changes nothing."),
 }).strict();
 
 // ---- Answers ----
@@ -138,8 +202,174 @@ export const deletionResponse = z.object({
   request: z.object({ id, status: z.literal("scheduled"), scheduledFor: moment, requestedAt: moment }).strict(),
 }).strict();
 
-/** The website's dashboard without its identity block. Its fields aren't pinned in this version. */
-export const dashboardResponse = z.object({ dashboard: z.record(z.unknown()) }).strict();
+const rideStatus = z.enum(RIDE_STATUSES);
+const waitlistStatus = z.enum(WAITLIST_STATUSES);
+const area = z.string().nullable().describe("A general area, never an address.");
+const eventTitle = z.string().nullable();
+/** Why a place in line ended. ride-waitlists.ts writes these. */
+export const waitlistEndReason = z.enum([
+  "accepted", "declined", "offer_expired", "left", "seated_elsewhere", "ride_cancelled", "ride_departed",
+  "waitlists_disabled", "left_organization", "request_closed", "guardian_denied",
+]);
+const seats = z.number().int();
+const mayDo = z.array(z.enum(DELEGATE_SCOPES));
+const departureAt = moment.nullable().describe("When it leaves. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day.");
+const eventAllDay = z.boolean().describe("True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start.");
+
+/** A family's rides in one community. ride-overview-map.ts fills it in. A field that isn't here is never sent. */
+export const rideOverviewSchema = z.object({
+  people: z.array(z.object({
+    id,
+    displayName: z.string(),
+    isSelf: z.boolean(),
+    actingFor: z.boolean().describe("True for another family's child whom the person helps as a trusted adult."),
+    mayDo: mayDo.describe("What a trusted adult may do for this child here. Empty for the person's own family."),
+  }).strict())
+    .describe("The person and their children in this community, then the children they help as a trusted adult."),
+  events: z.array(z.object({
+    id,
+    title: z.string(),
+    locationName: z.string().nullable().describe("The event's own venue, as its organizer or calendar wrote it. It can be a street address. Never a family's pickup or drop-off place."),
+    startsAt: moment.nullable(),
+    endsAt: moment.nullable(),
+    allDay: z.boolean(),
+  }).strict()),
+  requests: z.array(z.object({
+    id,
+    publicRef: z.string().nullable().describe("Null for a child the person helps."),
+    eventId: id.nullable().describe("Null for a ride that isn't for an event, and always null for a child the person helps."),
+    eventTitle,
+    eventStartsAt: moment.nullable().describe("When the event starts. Null without an event, for one the person may not see, and for a child the person helps."),
+    eventAllDay,
+    passengerPersonId: id,
+    passengerName: z.string(),
+    direction: direction.nullable().describe("Null for a child the person helps."),
+    seatsNeeded: seats.nullable().describe("Null for a child the person helps."),
+    status: z.enum(["draft", "pending_approval", "open", "matched", "cancelled", "completed"]),
+    requestedPickupAt: moment.nullable().describe("For a child the person helps, only while the request waits for their answer."),
+    pickupArea: area.describe("A general area, never an address. For a child the person helps, only while the request waits for their answer."),
+    dropoffArea: area,
+    needsApproval: z.boolean().describe("True when the request waits for approval and the person asking may give it."),
+    offers: z.array(z.object({
+      id,
+      driverName: z.string(),
+      status: z.enum(["offered", "accepted"]),
+      seatsOffered: seats.nullable().describe("Null for a child the person helps."),
+      proposedPickupAt: moment.nullable(),
+    }).strict()).describe("Open offers and the accepted one. Offers that are over aren't sent."),
+  }).strict()).describe("The family's own ride requests, and what a trusted adult may see of the ones for children they help."),
+  rides: z.array(z.object({
+    id,
+    eventTitle,
+    eventStartsAt: moment.nullable(),
+    eventAllDay,
+    scheduledPickupAt: moment.nullable().describe("When the pickup is. For a ride home it's after the event starts. Null when nobody set a time."),
+    status: rideStatus,
+    role: z.enum(["driver", "rider"]),
+    driverName: z.string(),
+    passengerNames: z.array(z.string()).describe("Only the riders the website names to this person. Another family's rider in a shared carpool isn't one."),
+    remainingSeats: seats.nullable().describe("Null on a ride that's only there for a child the person helps."),
+    seatsTotal: seats.nullable().describe("Every seat for riders in the car, the taken ones included. What to start a seat change from. Only on rides the person drives."),
+    pickupVerificationRequired: z.boolean().nullable().describe("Null on a ride that's only there for a child the person helps."),
+    pickupLocationId: id.nullable().describe("What to send to see the exact address. Null when the place is another family's, and for the driver once the ride is over."),
+    dropoffLocationId: id.nullable().describe("The same for the drop-off place."),
+    nextStatuses: z.array(rideStatus).describe("The statuses this person may set next. Show a button for these and no others."),
+    waitlist: z.array(z.object({ id, passengerName: z.string(), seatsNeeded: seats, position: seats, status: waitlistStatus, pickupArea: area }).strict())
+      .optional().describe("Who is waiting for a seat. Only on rides the person drives."),
+  }).strict()),
+  waitlists: z.array(z.object({
+    id,
+    rideId: id,
+    eventTitle,
+    passengerPersonId: id,
+    passengerName: z.string(),
+    direction,
+    departureAt,
+    eventStartsAt: moment.nullable().describe("When the event starts. Null without an event, or for one the person may not see."),
+    eventAllDay,
+    position: seats.nullable().describe("The place in line. Null when it's no longer waiting."),
+    waitlistLength: seats.describe("How many are in that line."),
+    status: waitlistStatus,
+    awaitingApproval: z.boolean().describe("True while it's waiting and no seat can be offered until a guardian approves."),
+    endReason: waitlistEndReason.nullable().describe("Why it ended. Null while it's waiting or offered."),
+    standbyOfferExpiresAt: moment.nullable(),
+  }).strict()).describe("The family's own places in line."),
+  carpools: z.array(z.object({
+    rideId: id,
+    eventTitle,
+    eventStartsAt: moment.nullable(),
+    eventAllDay,
+    direction,
+    departureAt,
+    pickupArea: area,
+    remainingSeats: seats,
+    waitlistLength: seats,
+    waitlistsEnabled: z.boolean().describe("Whether a full carpool here takes a waitlist."),
+  }).strict())
+    .describe("Upcoming carpools in the community. Who drives isn't said before a match."),
+  openRequests: z.array(z.object({
+    id,
+    publicRef: z.string(),
+    eventTitle,
+    eventStartsAt: moment.nullable(),
+    eventAllDay,
+    direction,
+    seatsNeeded: seats,
+    requestedPickupAt: moment.nullable(),
+    passengerName: z.string().nullable().describe("Null today: a rider isn't named to a driver before a match."),
+    pickupArea: area,
+    myOffer: z.object({ id, seatsOffered: seats }).strict().nullable().describe("The person's own open offer on this request. Another driver's is never sent."),
+  }).strict()).describe("Other families' requests that need a driver. Empty when driver.ready is false."),
+  driver: z.object({
+    ready: z.boolean().describe("Whether the person may offer rides in this community."),
+    seatCapacity: seats.nullable().describe("How many seats the person's driver profile for this community says they have, at most 8. What an offer form starts from. Null without a profile."),
+    setupUrl: z.string().url().optional().describe("Where to finish driver setup on the website. Only there when not ready."),
+  }).strict(),
+}).strict();
+
+export const dashboardResponse = z.object({ dashboard: rideOverviewSchema }).strict();
+
+/** What the website's household page shows about trusted adults. trusted-adults-map.ts fills it in. */
+export const trustedAdultsResponse = z.object({
+  canManage: z.boolean().describe("Whether the person manages a household. When false, the first two lists are empty and an invitation is refused."),
+  trustedAdults: z.array(z.object({
+    id,
+    name: z.string(),
+    relationshipLabel: z.string().nullable(),
+    status: z.enum(["active", "paused", "not_started", "expired"]),
+    mayDo,
+    allChildren: z.boolean().describe("True when it covers every child in the household, new ones included."),
+    childNames: z.array(z.string()),
+    endsAt: moment.nullable(),
+  }).strict()).describe("The adults the household trusts. Removed ones aren't sent."),
+  invitations: z.array(z.object({
+    id,
+    contactHint: z.string().nullable().describe("The address or number with most of it hidden, as the website shows it."),
+    relationshipLabel: z.string().nullable(),
+    sentAt: moment,
+    expiresAt: moment,
+  }).strict()).describe("Invitations still waiting to be accepted. Their links are never sent."),
+  familiesHelped: z.array(z.object({
+    id: id.describe("What to send to leave this family."),
+    householdName: z.string(),
+    status: z.enum(["active", "paused", "not_started", "expired"]),
+    mayDo,
+    endsAt: moment.nullable(),
+  }).strict()).describe("The families the person helps as a trusted adult."),
+}).strict();
+
+export const trustedAdultInviteResponse = trustedAdultsResponse.extend({
+  emailSent: z.boolean().describe("False when the email couldn't be sent, so nobody has been told. The website can make a link to share."),
+  invitationId: id.nullable().describe("The ID of the invitation this call made, as in invitations. A repeat with the same Idempotency-Key gives the same ID. When it isn't in invitations, it's no longer waiting. Null when the ID isn't known."),
+}).strict();
+
+/** The only ride answer that holds an exact address. Each view is recorded. */
+export const locationViewResponse = z.object({
+  location: z.object({
+    label: z.string().nullable(),
+    address: z.string().describe("The exact address. Show it when asked, and don't store or log it."),
+  }).strict(),
+}).strict();
 
 export const openApiResponse = z.record(z.unknown());
 

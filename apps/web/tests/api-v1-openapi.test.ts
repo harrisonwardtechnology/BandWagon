@@ -4,7 +4,7 @@ import test from "node:test";
 import ts from "typescript";
 import { buildOpenApiDocument, v1Routes } from "../src/lib/api-v1/openapi.ts";
 import { matchV1Route, v1Methods } from "../src/lib/api-v1/route-methods.ts";
-import { clientErrorRequest, codeRequest, codeVerifyRequest, passkeyRegisterRequest, passkeyVerifyRequest } from "../src/lib/api-v1/schemas.ts";
+import { clientErrorRequest, codeRequest, codeVerifyRequest, passkeyRegisterRequest, passkeyVerifyRequest, locationViewRequest, locationViewResponse, rideApprovalRequest, rideRequestRequest, rideSeatsRequest, rideStatusRequest } from "../src/lib/api-v1/schemas.ts";
 
 const api = new URL("../src/app/api/v1/", import.meta.url);
 /** Answers every path that isn't a route, so it isn't in the document. */
@@ -30,7 +30,7 @@ test("each route's methods, sign-in and community header match its file", async 
   for (const folder of await routeFiles(api)) {
     if (folder === CATCH_ALL) continue;
     const source = await readFile(new URL(`.${folder}/route.ts`, api), "utf8");
-    for (const [, method, auth, organization] of source.matchAll(/export const (\w+) = v1\(\{ auth: "(\w+)", organization: (\w+)/g)) {
+    for (const [, method, auth, organization] of source.matchAll(/export const (\w+) = (?:v1|rideRoute)\(\{ auth: "(\w+)", organization: (\w+)/g)) {
       inFiles.push(`${method} /api/v1${folder.replace(/\[(\w+)\]/g, "{$1}")} ${auth} ${organization}`);
     }
   }
@@ -40,7 +40,10 @@ test("each route's methods, sign-in and community header match its file", async 
 const ROUTE_SETTINGS = new Set(["runtime", "dynamic"]);
 const HTTP_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
 
-/** The first line of every export that isn't a route setting or a method wrapped in v1(). */
+/** v1() and rideRoute(), which is v1() with the ride write limit and the ride error words. */
+const WRAPPERS = new Set(["v1", "rideRoute"]);
+
+/** The first line of every export that isn't a route setting or a method wrapped in one of those. */
 function unwrappedExports(source: string): string[] {
   const file = ts.createSourceFile("route.ts", source, ts.ScriptTarget.Latest, true);
   return file.statements.filter((statement) => {
@@ -50,7 +53,7 @@ function unwrappedExports(source: string): string[] {
     if (!ts.isVariableStatement(statement)) return true;
     return !statement.declarationList.declarations.every(({ name, initializer }) => {
       if (ROUTE_SETTINGS.has(name.getText())) return true;
-      return HTTP_METHODS.has(name.getText()) && initializer !== undefined && ts.isCallExpression(initializer) && initializer.expression.getText() === "v1";
+      return HTTP_METHODS.has(name.getText()) && initializer !== undefined && ts.isCallExpression(initializer) && WRAPPERS.has(initializer.expression.getText());
     });
   }).map((statement) => statement.getText().split("\n")[0]);
 }
@@ -112,10 +115,11 @@ test("IDs are marked as UUIDs", () => {
   assert.equal(code.properties.challengeId.format, "uuid");
   assert.equal(doc.paths["/api/v1/auth/code/request"].post.responses["200"].content["application/json"].schema.properties.challengeId.format, "uuid");
   const inPath = v1Routes.filter((route) => route.path.includes("{id}"));
-  assert.equal(inPath.length, 2);
+  assert.equal(inPath.length, 14);
   for (const route of inPath) {
-    const parameter = doc.paths[route.path][route.method.toLowerCase()].parameters.find((p: any) => p.in === "path");
-    assert.deepEqual(parameter, { name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } });
+    const parameters = doc.paths[route.path][route.method.toLowerCase()].parameters.filter((p: any) => p.in === "path");
+    const names = route.path.includes("{offerId}") ? ["id", "offerId"] : ["id"];
+    assert.deepEqual(parameters, names.map((name) => ({ name, in: "path", required: true, schema: { type: "string", format: "uuid" } })));
   }
 });
 
@@ -132,17 +136,43 @@ test("every 429 declares retry-after", () => {
 test("the sign-in routes describe the three App Attest headers, and problem reports only the key", () => {
   const doc = buildOpenApiDocument() as any;
   for (const route of v1Routes) {
-    const headers = doc.paths[route.path][route.method.toLowerCase()].parameters.map((p: any) => p.name).filter((name: string) => name.includes("Attest"));
+    const headers = doc.paths[route.path][route.method.toLowerCase()].parameters.map((p: any) => p.name).filter((name?: string) => name?.includes("Attest"));
     const expected = route.path.startsWith("/api/v1/auth/") ? ["X-BandWagon-Attest-Key", "X-BandWagon-Attest-Challenge", "X-BandWagon-Attest-Assertion"]
       : route.path === "/api/v1/client-errors" ? ["X-BandWagon-Attest-Key"] : [];
     assert.deepEqual(headers, expected, route.path);
   }
 });
 
-test("the dashboard is an object whose fields aren't pinned yet", () => {
+test("every ride write, and nothing else, takes an Idempotency-Key", async () => {
+  const doc = buildOpenApiDocument() as any;
+  const shared = { $ref: "#/components/parameters/IdempotencyKey" };
+  assert.deepEqual(doc.components.parameters.IdempotencyKey.schema, { type: "string", pattern: "^[A-Za-z0-9_-]{16,64}$" });
+  assert.deepEqual([doc.components.parameters.IdempotencyKey.name, doc.components.parameters.IdempotencyKey.in, doc.components.parameters.IdempotencyKey.required], ["Idempotency-Key", "header", false]);
+  for (const route of v1Routes) {
+    const file = new URL(`.${route.path.replace("/api/v1", "").replace(/\{(\w+)\}/g, "[$1]")}/route.ts`, api);
+    const takesKey = (await readFile(file, "utf8")).includes(`export const ${route.method} = rideRoute(`) && route.method !== "GET";
+    const parameters = doc.paths[route.path][route.method.toLowerCase()].parameters;
+    assert.equal(parameters.some((p: any) => p.$ref === shared.$ref), takesKey, `${route.method} ${route.path}`);
+  }
+});
+
+test("ride routes go through v1() too", async () => {
+  const source = await readFile(new URL("../src/lib/api-v1/ride-route.ts", import.meta.url), "utf8");
+  assert.match(source, /export function rideRoute\([^\n]*\{\n  return v1\(options, /);
+});
+
+test("the dashboard is a closed list of fields, all the way down", () => {
   const doc = buildOpenApiDocument() as any;
   const schema = doc.paths["/api/v1/dashboard"].get.responses["200"].content["application/json"].schema;
-  assert.deepEqual(schema.properties, { dashboard: { type: "object", additionalProperties: {} } });
+  assert.deepEqual(Object.keys(schema.properties.dashboard.properties), ["people", "events", "requests", "rides", "waitlists", "carpools", "openRequests", "driver"]);
+  let objects = 0;
+  const visit = (node: any) => {
+    if (!node || typeof node !== "object") return;
+    if (node.type === "object") { objects++; assert.equal(node.additionalProperties, false, JSON.stringify(Object.keys(node.properties ?? {}))); }
+    Object.values(node).forEach(visit);
+  };
+  visit(schema);
+  assert.equal(objects, 13);
 });
 
 test("the document shows shapes only, never example values", () => {
@@ -190,4 +220,56 @@ test("a problem report needs a message and an app version, and refuses unknown f
   assert.equal(accepts({ ...sent, stack: "Error: x", screen: "/rides" }), true);
   assert.equal(accepts({ ...sent, stack: null, screen: null }), true);
   for (const wrong of [{ message: "x" }, { appVersion: "1.0.0" }, { ...sent, message: "" }, { ...sent, stack: 7 }, { ...sent, email: "x" }, null]) assert.equal(accepts(wrong), false, JSON.stringify(wrong));
+});
+
+test("asking for a ride takes only the listed fields, within their limits", () => {
+  const sent = { passengerPersonId: "00000000-0000-4000-8000-000000000000", direction: "to_event" };
+  const accepts = (more: Record<string, unknown>) => rideRequestRequest.safeParse({ ...sent, ...more }).success;
+  assert.equal(accepts({}), true);
+  assert.equal(accepts({
+    eventId: sent.passengerPersonId, seatsNeeded: 8, requestedPickupAt: "2027-01-02T17:30:00.000Z",
+    pickupNote: "a".repeat(500), dropoffNote: "a".repeat(500), pickupAddress: "a".repeat(300), dropoffAddress: "a".repeat(300),
+  }), true);
+  for (const wrong of [
+    { organizationId: sent.passengerPersonId }, { organizationScopeId: sent.passengerPersonId }, { direction: "sideways" }, { passengerPersonId: "x" }, { eventId: "x" },
+    { seatsNeeded: 0 }, { seatsNeeded: 9 }, { seatsNeeded: 1.5 }, { seatsNeeded: "2" },
+    { requestedPickupAt: "tomorrow" }, { requestedPickupAt: "2027-01-02" }, { requestedPickupAt: "2027-02-30T17:30:00Z" },
+    { pickupNote: "a".repeat(501) }, { dropoffNote: "a".repeat(501) }, { pickupAddress: "a".repeat(301) }, { dropoffAddress: "a".repeat(301) },
+    { pickupNote: "one\ntwo" }, { dropoffNote: "nul\u0000" }, { pickupAddress: "1 Test\u007f Way" }, { dropoffAddress: "1 Test\u0085Way" },
+  ]) assert.equal(accepts(wrong), false, JSON.stringify(wrong));
+  assert.equal(rideRequestRequest.parse({ ...sent, pickupNote: "  Side Door  " }).pickupNote, "Side Door");
+});
+
+test("approving a ride takes a yes or no and nothing else", () => {
+  const accepts = (value: unknown) => rideApprovalRequest.safeParse(value).success;
+  assert.equal(accepts({ approve: true }), true);
+  assert.equal(accepts({ approve: false }), true);
+  for (const wrong of [{}, null, { approve: "true" }, { approve: true, rideRequestId: "x" }]) assert.equal(accepts(wrong), false, JSON.stringify(wrong));
+});
+
+test("a ride day change takes only the listed fields, within their limits", () => {
+  const status = (value: unknown) => rideStatusRequest.safeParse(value).success;
+  for (const toStatus of ["driver_en_route", "arrived", "picked_up", "completed", "cancelled", "no_show"]) assert.equal(status({ toStatus, reason: "a".repeat(300) }), true, toStatus);
+  for (const wrong of [null, {}, { toStatus: "confirmed" }, { toStatus: "arrived", reason: "a".repeat(301) }, { toStatus: "arrived", reason: "one\ntwo" }, { toStatus: "arrived", rideId: "x" }]) {
+    assert.equal(status(wrong), false, JSON.stringify(wrong));
+  }
+  const seats = (value: unknown) => rideSeatsRequest.safeParse(value).success;
+  for (const count of [1, 8, 10, 12]) assert.equal(seats({ seats: count }), true);
+  for (const wrong of [null, {}, { seats: 0 }, { seats: 13 }, { seats: 1.5 }, { seats: "2" }, { seats: 2, rideId: "x" }]) assert.equal(seats(wrong), false, JSON.stringify(wrong));
+});
+
+test("only the location view's answer has a place for an address, and none has one for coordinates", () => {
+  const rideId = "00000000-0000-4000-8000-000000000000";
+  assert.equal(locationViewRequest.safeParse({}).success, true);
+  assert.equal(locationViewRequest.safeParse({ rideId }).success, true);
+  for (const wrong of [null, { rideId: "x" }, { rideId, actorPersonId: rideId }]) assert.equal(locationViewRequest.safeParse(wrong).success, false);
+
+  const location = { label: "Pickup", address: "1 Test Way" };
+  assert.equal(locationViewResponse.safeParse({ location }).success, true);
+  for (const more of [{ latitude: 33 }, { longitude: -97 }, { generalizedArea: "Flower Mound, TX" }]) assert.equal(locationViewResponse.safeParse({ location: { ...location, ...more } }).success, false, JSON.stringify(more));
+
+  const doc = buildOpenApiDocument() as any;
+  const withField = (field: RegExp) => v1Routes.filter((route) => field.test(JSON.stringify(doc.paths[route.path][route.method.toLowerCase()].responses["200"]))).map((route) => route.path);
+  assert.deepEqual(withField(/"address":/), ["/api/v1/locations/{id}/view"]);
+  assert.deepEqual(withField(/"(latitude|longitude)":/), []);
 });

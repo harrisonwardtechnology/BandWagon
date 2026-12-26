@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { problemFromError, V1Problem } from "../src/lib/api-v1/policy.ts";
+import { redisOutage } from "../src/lib/api-v1/rate-limit.ts";
 import { checkPasskeyLimit, checkSignInLimit, CodeRefused, recordWrongCode, requireSignInCounters, withRefusalFloor, type SignInCounters } from "../src/lib/api-v1/sign-in-limits.ts";
 
 const HOUR = 3600;
@@ -49,6 +50,15 @@ const downCounters = (error: Error): SignInCounters => ({ configured: () => true
 /** A database where this address has had this many wrong codes. */
 const addressWith = (wrongCodes: number, retryAfter: number | null = null) => ({ query: async () => ({ rows: [{ wrong_codes: wrongCodes, retry_after: retryAfter }] }) });
 const noDatabase = { query: async () => assert.fail("the database shouldn't be read") };
+
+/** Starts a test with Redis working, and collects the lines the server logs. */
+function watchOutage(t: TestContext) {
+  redisOutage.answered();
+  t.after(() => redisOutage.answered());
+  const logged: unknown[][] = [];
+  t.mock.method(console, "warn", (...line: unknown[]) => { logged.push(line); });
+  return logged;
+}
 
 const ids = (attestKeyId: string | null, identifierLookup = "someone@example.org") => ({ attestKeyId, identifierLookup });
 const allowed = { allowed: true, retryAfterSeconds: 0 };
@@ -184,18 +194,48 @@ test("without Redis, enforce answers unavailable", async (t) => {
   await assert.rejects(checkSignInLimit("wrong_code", ids("key-a"), { counters: noRedis, db: addressWith(0) }), unavailable);
 });
 
-test("when Redis is down, nothing it counts is let through", async (t) => {
-  const outage = new Error("connect ECONNREFUSED");
-  const counters = downCounters(outage);
-  const sameOutage = (error: unknown) => unavailable(error) && (error as Error).cause === outage;
+test("when Redis is down, nothing it counts is let through, and the whole outage is one report", async (t) => {
+  const logged = watchOutage(t);
+  const down = new Error("connect ECONNREFUSED");
+  const counters = downCounters(down);
   setEnv(t, { ...enforce, NODE_ENV: "test", NEXT_PUBLIC_ENVIRONMENT: undefined });
-  await assert.rejects(checkSignInLimit("code_request", ids("key-a"), { counters }), sameOutage);
-  await assert.rejects(checkSignInLimit("wrong_code", ids("key-a"), { counters, db: addressWith(0) }), sameOutage);
-  await assert.rejects(recordWrongCode("key-a", counters), sameOutage);
+  /** Whether the handler would report it. */
+  const refused = async (answer: Promise<unknown>) => {
+    const error = await answer.then(() => null, (thrown: unknown) => thrown);
+    assert.ok(error instanceof V1Problem, String(error));
+    const { code, message, unexpected } = problemFromError(error);
+    assert.deepEqual({ code, message }, { code: "unavailable", message: "Sign-in isn't available right now. Try again in a few minutes." });
+    assert.equal(error.cause, unexpected ? down : undefined);
+    return unexpected;
+  };
+  const everyCount = async () => [
+    await refused(checkSignInLimit("code_request", ids("key-a"), { counters })),
+    await refused(checkSignInLimit("wrong_code", ids("key-a"), { counters, db: addressWith(0) })),
+    await refused(recordWrongCode("key-a", counters)),
+    await refused(checkPasskeyLimit("key-a", counters)),
+  ];
+  assert.deepEqual(await everyCount(), [false, false, true, false]);
+  assert.deepEqual(await everyCount(), [false, false, false, false]);
+  // The two before the report leave a line each, with nothing about who asked.
+  assert.deepEqual(logged, Array(2).fill(["Redis failed for app sign-in", { reason: "sign_in_count" }]));
+
+  // An answer ends the outage, so the next one is reported too.
+  assert.deepEqual(await checkPasskeyLimit("key-a", memoryCounters().counters), allowed);
+  assert.deepEqual(await everyCount(), [false, false, true, false]);
+
   // With the gate off there's no key, but the daily total still can't be checked.
   process.env.APP_ATTEST_MODE = "off";
-  await assert.rejects(checkSignInLimit("code_request", ids(null), { counters }), sameOutage);
+  assert.equal(await refused(checkSignInLimit("code_request", ids(null), { counters })), false);
   assert.deepEqual(await checkSignInLimit("wrong_code", ids(null), { counters, db: addressWith(0) }), allowed);
+});
+
+test("sign-in counts share one outage with the other limits", async (t) => {
+  watchOutage(t);
+  redisOutage.failed();
+  redisOutage.failed();
+  const down = downCounters(new Error("down"));
+  await assert.rejects(checkPasskeyLimit("key-a", down), (error) => problemFromError(error).unexpected);
+  await assert.rejects(checkPasskeyLimit("key-a", down), (error) => !problemFromError(error).unexpected);
 });
 
 test("a refused code takes at least 600 ms, and nothing else is slowed down", async () => {
@@ -235,10 +275,11 @@ test("one copy of the app can start 20 passkey sign-ins an hour, apart from its 
 });
 
 test("passkey sign-ins with no app key aren't counted, and a count that fails lets nobody through", async (t) => {
+  watchOutage(t);
   setEnv(t, { APP_ATTEST_MODE: "off" });
   assert.deepEqual(await checkPasskeyLimit(null, downCounters(new Error("down"))), allowed);
   assert.deepEqual(await checkPasskeyLimit("key-1", noRedis), allowed);
-  await assert.rejects(checkPasskeyLimit("key-1", downCounters(new Error("down"))), (error) => problemFromError(error).code === "unavailable" && problemFromError(error).unexpected);
+  await assert.rejects(checkPasskeyLimit("key-1", downCounters(new Error("down"))), (error) => problemFromError(error).code === "unavailable");
   setEnv(t, enforce);
   await assert.rejects(checkPasskeyLimit("key-1", noRedis), (error) => problemFromError(error).code === "unavailable");
 });

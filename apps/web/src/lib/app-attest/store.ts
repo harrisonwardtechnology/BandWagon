@@ -7,8 +7,7 @@ import crypto from "node:crypto";
 import type Redis from "ioredis";
 // app-integrity.ts imports this file too, so use what comes from it inside functions only.
 import { integrityMode, isTestDeployment, type IntegrityEnv, type IntegrityResult } from "../app-integrity.ts";
-import { signInUnavailable } from "../api-v1/policy.ts";
-import { redisOutage } from "../api-v1/rate-limit.ts";
+import { redisFailedSignIn, redisOutage } from "../api-v1/rate-limit.ts";
 import { buildAppleAppSiteAssociation } from "../apple-app-site-association.ts";
 import { getDb } from "../db.ts";
 import { privateHmac } from "../private-hash.ts";
@@ -69,8 +68,7 @@ async function rememberInRedis(redis: Redis, payload: string, keepUntil: number)
  * Uses a challenge up. True once, then false. Call it only after what the
  * challenge protects has verified. When Redis is configured but down or hung this
  * throws "unavailable", because looking anywhere else could let a challenge be
- * used twice. Only the failure that starts an outage has a cause, so only that
- * one is reported.
+ * used twice.
  */
 export async function markChallengeUsed(challenge: string): Promise<boolean> {
   const read = readChallenge(challenge);
@@ -83,7 +81,7 @@ export async function markChallengeUsed(challenge: string): Promise<boolean> {
       redisOutage.answered();
       return marked;
     } catch (error) {
-      throw signInUnavailable(redisOutage.failed() ? error : undefined);
+      throw redisFailedSignIn(error, "used_challenge");
     }
   }
   const marked = await dbRequired().query(

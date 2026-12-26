@@ -36,3 +36,14 @@ test("what a website report needs is left alone",()=>{
   for(const text of ["/rides/r_abc123","TypeError: Cannot read properties of undefined (reading 'token')","    at onClick (https://bandwagon.club/_next/static/chunks/app/app/settings/security/page-1a2b3c4d5e6f7a8b.js:1:2345)"])
     assert.equal(redactApplicationErrorText(text),text);
 });
+
+test("long database constraint names stay readable, and a token doesn't",()=>{
+  for(const name of ["driver_org_settings_route_deviation_check","driver_org_settings_route_extra_minutes_check"]){
+    assert.ok(name.length>=32);
+    const text=`new row for relation "driver_organization_settings" violates check constraint "${name}"`;
+    assert.equal(redactApplicationErrorText(text),text);
+  }
+  assert.equal(redactApplicationErrorText(`"driver_org_settings_route_deviation_check" ${sessionToken}`),'"driver_org_settings_route_deviation_check" [token]');
+  // Only lowercase letters and underscores make a name. A capital, a digit or a dash could be a token's.
+  for(const one of ["A","7","-"])assert.equal(redactApplicationErrorText(`${"abcdef_".repeat(6)}${one}`),"[token]");
+});
