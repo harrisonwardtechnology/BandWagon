@@ -4,6 +4,9 @@ import { deliverToIphones, iphonesFor } from "../src/lib/apns-delivery";
 import { alertSettingsResponse, deviceResponse, devicesResponse, testAlertResponse } from "../src/lib/api-v1/schemas";
 import { sendTestAlert } from "../src/lib/api-v1/test-alert";
 import { clearPushTokensOf } from "../src/lib/api-v1/push-token";
+import { GET as alertSettingsRoute } from "../src/app/api/v1/alert-settings/route";
+import type { SessionIdentity } from "../src/lib/auth";
+import { updateNotificationPreferences } from "../src/lib/notification-preferences";
 import { setManagedStudentAccountAccess, updateManagedStudentSettings } from "../src/lib/onboarding";
 import { processPrivacyMaintenance } from "../src/lib/privacy-maintenance";
 import { bearer, createV1Seeds } from "./v1-seeds";
@@ -644,4 +647,62 @@ test("changes are counted for each account, 30 a minute", async () => {
   expect(Number(refused.headers()["retry-after"])).toBeGreaterThan(0);
   expect((await readSettings(busy)).settings.push).toBe(true);
   expect((await changeSettings(await seedPhone("Calm Settings"), { push: false })).status()).toBe(200);
+});
+
+/** Every stored switch of one row: a community's, or the one for no community. */
+const storedSwitches = async (personId: string, organizationId: string | null) =>
+  (await pool.query(
+    `select push_enabled,email_enabled,sms_enabled,sms_for_critical_only,reminder_push_enabled,reminder_email_enabled,reminder_sms_enabled
+       from notification_preferences where person_id=$1 and organization_id is not distinct from $2`,
+    [personId, organizationId]
+  )).rows;
+const DEFAULT_COLUMNS = { push_enabled: true, email_enabled: true, sms_enabled: true, sms_for_critical_only: true, reminder_push_enabled: true, reminder_email_enabled: false, reminder_sms_enabled: false };
+
+test("two changes at once, to a community's switches or to no community's, are both kept", async () => {
+  const personId = await personIdFor(await seedAccount(`Two At Once ${runId}`, org));
+  const identity = { personId, organizationIds: [org] } as SessionIdentity;
+  for (const organizationId of [org, null]) {
+    for (let round = 0; round < 25; round++) {
+      // Every other round starts with no row, so the first write is raced too.
+      if (round % 2) await pool.query("update notification_preferences set sms_enabled=true,email_enabled=true where person_id=$1", [personId]);
+      else await pool.query("delete from notification_preferences where person_id=$1", [personId]);
+      await Promise.all([
+        updateNotificationPreferences(identity, { organizationId, smsEnabled: false }),
+        updateNotificationPreferences(identity, { organizationId, emailEnabled: false }),
+      ]);
+      expect(await storedSwitches(personId, organizationId), `${organizationId ? "community" : "no community"}, round ${round}`)
+        .toEqual([{ ...DEFAULT_COLUMNS, sms_enabled: false, email_enabled: false }]);
+    }
+  }
+});
+
+test("a change from the website makes the row from the defaults, then moves only what it names", async () => {
+  const account = await seedAccount(`Website Changer ${runId}`, org);
+  const personId = await personIdFor(account);
+  const headers = webCookie((await seedWebSession(account)).token);
+  for (const organizationId of [org, null]) {
+    const save = async (change: Record<string, boolean>) => {
+      const res = await api.post("/api/notification-preferences", { headers, data: { organizationId, ...change } });
+      expect(res.status()).toBe(200);
+      return (await res.json()).preferences;
+    };
+    const first = { ...DEFAULT_COLUMNS, sms_enabled: false };
+    expect(await save({ smsEnabled: false })).toMatchObject(first);
+    expect(await storedSwitches(personId, organizationId)).toEqual([first]);
+    const second = { ...first, reminder_email_enabled: true, push_enabled: false };
+    expect(await save({ reminderEmailEnabled: true, pushEnabled: false })).toMatchObject(second);
+    expect(await storedSwitches(personId, organizationId)).toEqual([second]);
+  }
+});
+
+test("the route says the server is ready once Apple push is set up", async () => {
+  const phone = await seedPhone("Server Ready");
+  // Called here and not over HTTP, because the settings are this process's and not the running server's.
+  const serverReady = async () => {
+    const res = await alertSettingsRoute(new Request(`${baseURL}${SETTINGS}`, { headers: inCommunity(phone) }), { params: Promise.resolve({}) });
+    expect(res.status).toBe(200);
+    return alertSettingsResponse.parse(await res.json()).serverReady;
+  };
+  await withAppleOn(async () => expect(await serverReady()).toBe(true));
+  expect(await serverReady()).toBe(false);
 });

@@ -472,7 +472,7 @@ The app turns a phone's alerts on and off, reads and changes the person's alert 
 - **`serverReady`** is false while Apple push isn't set up on the server.
 - **`recent`** holds the person's own newest 20 deliveries, newest first. Like the website's page, it takes in every community, not only the one in the header. Each has the alert's type, the channel (`push`, `email`, `sms` or `rcs`), the status as recorded and when. It never says where the alert went, what it said or what it cost.
 
-`PUT` takes any of the seven switches by the names above, each `true` or `false`, and at least one. Switches that aren't sent stay as they are. Anything else in the body is `bad_request`. An account can make 30 changes a minute. It takes no `Idempotency-Key`, because setting a switch twice changes nothing. Send one change at a time and wait for its answer: two at the same moment can undo each other.
+`PUT` takes any of the seven switches by the names above, each `true` or `false`, and at least one. Switches that aren't sent stay as they are. Anything else in the body is `bad_request`. An account can make 30 changes a minute. It takes no `Idempotency-Key`, because setting a switch twice changes nothing. Changes sent at the same moment are all kept. When two name the same switch, the later one wins.
 
 ### Alerts on a Phone
 
@@ -519,13 +519,15 @@ Alerts go straight to Apple's own push service, with no company in between.
 
 Apple push is off until these are done, in this order:
 
-- [ ] Create the Apple push key. In the Apple Developer account, open Keys, make a key and turn on Apple Push Notifications service. One key works for both TestFlight and development builds, so if Apple asks which environment it's for, choose both Sandbox and Production. Download the `.p8` file, which Apple offers once, and note the Key ID.
-- [ ] In Coolify, set `APNS_KEY_ID`, `APNS_PRIVATE_KEY` (the whole text of the `.p8` file) and `APNS_MODE=on`. `APPLE_TEAM_ID` and `IOS_BUNDLE_ID` have to be there too. Never put the key in git, and never paste it into a chat or an issue. If Coolify won't keep the line breaks, write the key on one line with `\n` where each break was.
+- [ ] Create the Apple push key. This takes the Account Holder or Admin role. In the Apple Developer account, open Certificates, Identifiers & Profiles, then Keys, then the plus button. Name the key and tick Apple Push Notifications service (APNs). If Apple asks for an environment, take the choice that covers both Sandbox and Production, because one key then works for TestFlight and development builds. Apple's screen may word this differently. Note the Key ID, and download the `.p8` file. It can be downloaded once only, so keep it somewhere safe, such as a password manager.
+- [ ] In Coolify, set `APNS_KEY_ID`, `APNS_PRIVATE_KEY` (the whole text of the `.p8` file) and `APNS_MODE=on`. `APPLE_TEAM_ID` and `IOS_BUNDLE_ID` have to be there too. Never put the key in git, and never paste it into a chat or an issue.
+- [ ] Still in Coolify, make `APNS_KEY_ID` and `APNS_PRIVATE_KEY` run time only: turn off the option that makes a variable available at build time, which Coolify may have on for a new one. A build can print these values or keep them in the image, and only the running app needs them. Set the value type of `APNS_PRIVATE_KEY` to Multiline. If that isn't there or the line breaks are lost, write the key on one line with `\n` where each break was.
 - [ ] Make sure `NOTIFICATION_DELIVERY=queue` is set, so a ride action never waits on Apple. The staging and HA compose files already set it. `docker-compose.coolify.example.yml` doesn't set it or pass it through, so add `- NOTIFICATION_DELIVERY=queue` to the app's `environment` list there. With `APP_ROLE` unset, that one container also runs the queue.
-- [ ] Deploy.
-- [ ] Send a test alert from the app's Alerts tab, and see it arrive.
-- [ ] Right after a deploy, test one person with two iPhones. Cause a real alert for them, like a driver offer on their ride request, and check that both phones get it. A test alert only goes to the phone that asks.
-- [ ] Confirm a fallback text still arrives for a phone with alerts off. Use someone who has agreed to texts, has turned off Text Only for Critical Alerts, has no browser notifications and has alerts off on their only iPhone, then cause a Ride Matched alert for them. On staging their number has to be on `SANDBOX_ALLOWED_PHONES`.
+- [ ] Deploy, as in [Deploying](#deploying). Migration `066` has to be applied before the new code runs.
+- [ ] Install the app build that has the Alerts tab (Phase 4B) on your iPhone, open Alerts and tap Turn On Alerts. Without Phase 4B the app can't turn alerts on or send a test.
+- [ ] In the Alerts tab, tap Send a Test Alert, and see it arrive.
+- [ ] Right after a deploy, test one person with two iPhones, with Turn On Alerts tapped on both. Cause a real alert for them, like a driver offer on their ride request, and check that both phones get it. A test alert only goes to the phone that asks.
+- [ ] Confirm a fallback text still arrives for a phone with alerts off. Use someone who has agreed to texts, has no browser notifications and has alerts off on their only iPhone. On the website, under Settings, Notifications, choose the same community as the ride and turn off SMS Only For Critical Events. Then cause a Ride Matched alert for them. On staging their number has to be on `SANDBOX_ALLOWED_PHONES`.
 
 **To turn it off again,** remove `APNS_MODE` in Coolify and deploy. Nothing is sent to Apple, and texts and emails go as they did before.
 
