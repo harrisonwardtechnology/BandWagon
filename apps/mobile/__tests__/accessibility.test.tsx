@@ -43,8 +43,8 @@ jest.mock("../src/config", () => ({ apiBaseUrl: () => mockServer }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
 /** Set to make the Rides screen break while drawing. */
 let mockBroken = false;
-jest.mock("../src/app/(app)/rides", () => {
-  const Rides = jest.requireActual("../src/app/(app)/rides").default;
+jest.mock("../src/app/(app)/rides/index", () => {
+  const Rides = jest.requireActual("../src/app/(app)/rides/index").default;
   return {
     __esModule: true,
     default: () => {
@@ -232,7 +232,9 @@ test("every route file is one the sweep knows about", () => {
       "(app)/alerts.tsx",
       "(app)/home.tsx",
       "(app)/pass.tsx",
-      "(app)/rides.tsx",
+      "(app)/rides/ask.tsx",
+      "(app)/rides/index.tsx",
+      "(app)/rides/request/[id].tsx",
       "(auth)/code.tsx",
       "(auth)/sign-in.tsx",
       "index.tsx",
@@ -320,13 +322,123 @@ test("each tab and the community sheet", async () => {
   sweep();
   await press(t("cancel"));
   for (const [path, title] of [
-    ["/rides", "ridesComing"],
+    ["/rides", "upcomingEvents"],
     ["/pass", "passComing"],
     ["/alerts", "alertsComing"],
     ["/account", "tabAccount"],
   ] as const) {
     await go(path);
     await header(t(title));
+    sweep();
+  }
+});
+
+// ---- Rides ----
+
+const person = (id: string, displayName: string, actingFor = false) => ({
+  id,
+  displayName,
+  isSelf: id === "p",
+  actingFor,
+  mayDo: actingFor ? (["request_rides"] as const).slice() : [],
+});
+const RIDES = overview({
+  people: [person("p", "Test Person"), person("h", "Helped Child", true)],
+  events: DASHBOARD.events,
+  rides: DASHBOARD.rides,
+  requests: [
+    request("q", "pending_approval", {
+      needsApproval: true,
+      pickupArea: "Test Town",
+      offers: [{ id: "o", driverName: "Dana Driver", status: "offered", seatsOffered: 2, proposedPickupAt: soon() }],
+    }),
+    request("empty", "open"),
+  ],
+});
+const refusal = (): Reply => ({ status: 403, body: { error: { code: "not_allowed", message: "Not You." } } });
+
+async function ridesTab(dashboard = RIDES) {
+  routes["/api/v1/dashboard"] = () => ok({ dashboard });
+  await renderRouter("./src/app");
+  await screen.findByTestId("home-scroll");
+  await go("/rides");
+  await header(t("upcomingEvents"));
+}
+
+test("Rides with requests and rides, with nothing, and its Drive view", async () => {
+  await ridesTab();
+  sweep();
+  await press(t("drive"));
+  await header(t("driveComing"));
+  sweep();
+});
+
+test("Rides with nothing to show", async () => {
+  await ridesTab(overview());
+  sweep();
+});
+
+test("Rides with no community", async () => {
+  routes["/api/v1/session"] = session([]);
+  await renderRouter("./src/app");
+  await header(t("noCommunities"));
+  await go("/rides");
+  await screen.findByTestId("rides-scroll");
+  sweep();
+});
+
+test.each([
+  ["youAreOffline", offline],
+  ["notAvailable", unavailable],
+] as const)("the ride screens showing %s", async (title, failure) => {
+  routes["/api/v1/dashboard"] = failure;
+  await renderRouter("./src/app");
+  await header(t(title));
+  for (const [path, testID] of [
+    ["/rides", "rides-scroll"],
+    ["/rides/ask", "ask-scroll"],
+    ["/rides/request/q", "request-scroll"],
+  ]) {
+    await go(path);
+    await screen.findByTestId(testID);
+    sweep();
+  }
+});
+
+test("asking for a ride, for the family and for a helped child, and refused", async () => {
+  await ridesTab();
+  await go("/rides/ask");
+  await screen.findByLabelText(t("dropoffAddress"));
+  sweep();
+  await press("Helped Child");
+  sweep();
+  await fireEvent.changeText(screen.getByLabelText(t("pickupTime")), "soon");
+  await press(t("askForRide"));
+  await screen.findByText(t("pickupTimeUnreadable"));
+  sweep();
+  await fireEvent.changeText(screen.getByLabelText(t("pickupTime")), "");
+  routes["/api/v1/ride-requests"] = refusal;
+  await press(t("askForRide"));
+  await screen.findByText("Not You.");
+  sweep();
+});
+
+test("asking for a ride when there's nobody to ask for", async () => {
+  await ridesTab(overview());
+  await go("/rides/ask");
+  await screen.findByText(t("nobodyToAsk"));
+  sweep();
+});
+
+test("a request with offers, without any, and gone", async () => {
+  await ridesTab();
+  for (const [id, shows] of [
+    ["q", "Dana Driver"],
+    ["empty", t("noOffers")],
+    ["gone", t("requestGone")],
+  ]) {
+    await go(`/rides/request/${id}`);
+    await screen.findByText(shows);
     sweep();
   }
 });
@@ -431,7 +543,9 @@ test("a screen that breaks shows Something Went Wrong, reports its route once an
 
   mockBroken = false;
   await press(t("tryAgain"));
-  await header(t("ridesComing"));
+  // The app starts over on Home.
+  await go("/rides");
+  await header(t("upcomingEvents"));
 });
 
 test("a screen that breaks behind the lock stays behind it", async () => {

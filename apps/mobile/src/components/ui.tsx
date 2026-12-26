@@ -29,15 +29,21 @@ const palette = {
 
 export const useColors = () => palette[useColorScheme() === "dark" ? "dark" : "light"];
 
-type ScreenProps = { testID: string; children: ReactNode; refreshControl?: ScrollViewProps["refreshControl"] };
+type ScreenProps = {
+  testID: string;
+  children: ReactNode;
+  refreshControl?: ScrollViewProps["refreshControl"];
+  /** Starts at the top, for a list. Otherwise a short screen sits in the middle. */
+  top?: boolean;
+};
 
-export function Screen({ testID, children, refreshControl }: ScreenProps) {
+export function Screen({ testID, children, refreshControl, top = false }: ScreenProps) {
   const colors = useColors();
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
       <ScrollView
         testID={testID}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, top && styles.top]}
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets
         refreshControl={refreshControl}
@@ -140,6 +146,7 @@ export function Busy({ busy }: { busy: boolean }) {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   content: { flexGrow: 1, justifyContent: "center", padding: 24, gap: 16 },
+  top: { justifyContent: "flex-start" },
   title: { fontSize: 28, fontWeight: "700", textAlign: "center" },
   body: { fontSize: 17, textAlign: "center" },
   field: { gap: 8 },

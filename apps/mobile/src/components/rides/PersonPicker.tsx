@@ -1,0 +1,22 @@
+// Who a ride is for.
+import type { RideOverview } from "../../api/types";
+import { t } from "../../strings";
+import { Choices } from "./Choices";
+
+type Person = RideOverview["people"][number];
+
+/** The person's own family, and the children they help whom they may ask for a ride for. */
+export const ridersToAskFor = (people: Person[]) =>
+  people.filter((person) => !person.actingFor || person.mayDo.includes("request_rides"));
+
+export function PersonPicker({ riders, value, onChange }: { riders: Person[]; value: string; onChange: (id: string) => void }) {
+  return (
+    <Choices
+      name="rider"
+      label={t("riderLabel")}
+      options={riders.map((person) => ({ value: person.id, label: person.displayName }))}
+      value={value}
+      onChange={onChange}
+    />
+  );
+}

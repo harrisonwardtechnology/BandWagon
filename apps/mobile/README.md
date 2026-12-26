@@ -4,7 +4,7 @@
 
 The native iPhone app for BandWagon, for parents, kids and drivers. Community admin stays on the website.
 
-**Status:** Phase 2. You can sign in with a passkey or with a code sent by email or text. Signed in, there are five tabs. Home shows the next event, your next ride and your open requests, and you can switch communities. Account has your phones, passkeys, the Face ID lock, your data and account deletion, About and Sign Out. Rides, Ride Pass and Alerts say they're coming in later phases. There are no screenshots yet, because the app has not run on a real iPhone.
+**Status:** Phase 2. You can sign in with a passkey or with a code sent by email or text. Signed in, there are five tabs. Home shows the next event, your next ride and your open requests, and you can switch communities. Account has your phones, passkeys, the Face ID lock, your data and account deletion, About and Sign Out. On Rides a family asks for a ride and accepts a driver's offer. Its Drive view, Ride Pass and Alerts say they're coming later. There are no screenshots yet, because the app has not run on a real iPhone.
 
 ## Where Things Are
 
@@ -18,7 +18,8 @@ The native iPhone app for BandWagon, for parents, kids and drivers. Community ad
 | `src/auth/` | Sign-in by passkey and by code, and the messages for when it fails |
 | `src/components/` | Pieces the screens share, the community switcher and the offer to add a passkey |
 | `src/home/` | What Home shows |
-| `src/rides/` | The ride overview every ride screen shares, ride actions, and the words for times and statuses |
+| `src/rides/` | The ride overview every ride screen shares, ride actions, one function for each ride route, and the words for times and statuses |
+| `src/components/rides/` | The pieces of the ride screens |
 | `src/account/` | Loading and messages for the Account screens, and Download My Data |
 | `src/reporting/` | Problem reports and the cleaning done before one is sent |
 | `src/theme.ts` | A community's colors and the contrast check |
@@ -101,6 +102,10 @@ The server only takes `label` and `appVersion` about the phone, and the label is
 - **Trying Again.** After a failure, the same action with the same body reuses its `Idempotency-Key`, so a lost answer doesn't make two rides. Every screen shares the keys, so that holds for a form that was closed and opened again, and after a lock. A key lasts until any action works in that community, because that answer shows what is true and a later tap is a new one. Signing out or closing the app forgets them all. The key isn't a secret, it's only in memory, and only a hash of the body is kept beside it. See [Sending a Write Again](../../docs/API-V1.md#sending-a-write-again).
 - **Other Writes.** `useKeyedAction()` is the same without the store, for a route that doesn't answer with the overview.
 - **Words.** `src/rides/format.ts` has the day, time, direction and status labels.
+- **Routes.** `src/rides/api.ts` has one function for each ride and trusted adult route. A write takes the key and community from `run()`. `__tests__/rides-api.test.ts` fails when a path, method or field isn't in the saved API document.
+- **The Rides Tab.** The screens are in `src/app/(app)/rides/`. **My Rides** lists upcoming events (tap one to ask for a ride to it), open requests and rides. A request's screen has **Accept** on each offer, and **Approve** and **Not This Time** when `needsApproval` is true. Tapping a ride does nothing yet, and **Drive** is a placeholder.
+- **Asking.** The date and time are typed (`src/rides/pickupTime.ts`). A time like 5:30 with no AM or PM isn't guessed at. What's typed lives in the form only, so it's gone when the screen closes, the app locks or the community changes. A trusted adult asking for a child gets no seats or drop-off fields.
+- **Hidden Tabs.** The tab bar draws every tab, so Rides draws nothing until it's first opened and shows a problem only while it's in front. Otherwise VoiceOver would read it twice.
 
 ## Account
 

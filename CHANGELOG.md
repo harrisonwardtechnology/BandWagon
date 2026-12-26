@@ -4,6 +4,7 @@
 
 ### BandWagon for iPhone: Rides in the App
 
+- **Ask for a Ride in the App.** The Rides tab lists upcoming events, open requests and rides. A family can ask for a ride to an event or for another trip, see who has offered and accept one, and a guardian can approve or decline a request that waits for them. The buttons follow what the server says, and a refusal is shown in its words. A typed address or note is only kept while the form is open.
 - **One Ride Overview for Every Screen.** Home reads the new field names, so it works with the server again. Its rides now come from one shared store that later ride screens will use too. The store is only in memory, and it's emptied when the app locks, signs out or changes community. A ride action sends one request at a time, waits up to 30 seconds and carries an `Idempotency-Key`, so trying it again after a lost answer doesn't do it twice. An answer that arrives after a lock or for another community is never shown.
 - **Clearer When Something Fails.** A server that takes too long now says "BandWagon Isn't Answering Right Now", and only a failed network says "You're Offline". VoiceOver reads both out. Try Again on Home also checks your communities, so someone removed from one isn't stuck. Problem reports now carry the problem's code and Apple's code, never the server's sentence.
 - **The Saved API Document Can't Fall Behind.** A website test now fails when the app's saved copy of the API document differs from the one the server builds, and gives the command that fixes it.

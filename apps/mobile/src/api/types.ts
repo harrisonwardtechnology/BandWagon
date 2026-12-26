@@ -194,6 +194,43 @@ export type RideOverview = {
 /** GET /api/v1/dashboard, and what every ride write answers. */
 export type DashboardResponse = { dashboard: RideOverview };
 
+/** One object type out of two, which the drift check can compare. */
+type Flat<T> = { [K in keyof T]: T[K] };
+
+type TrustedStatus = "active" | "paused" | "not_started" | "expired";
+type MayDo = "request_rides" | "approve_rides" | "view_ride_details" | "receive_notifications";
+
+/** GET /api/v1/trusted-adults, and what every trusted adult write answers. */
+export type TrustedAdultsResponse = {
+  /** Whether the person manages a household. */
+  canManage: boolean;
+  trustedAdults: {
+    id: string;
+    name: string;
+    relationshipLabel: string | null;
+    status: TrustedStatus;
+    mayDo: MayDo[];
+    allChildren: boolean;
+    childNames: string[];
+    endsAt: string | null;
+  }[];
+  invitations: {
+    id: string;
+    contactHint: string | null;
+    relationshipLabel: string | null;
+    sentAt: string;
+    expiresAt: string;
+  }[];
+  /** The families the person helps. */
+  familiesHelped: { id: string; householdName: string; status: TrustedStatus; mayDo: MayDo[]; endsAt: string | null }[];
+};
+
+/** POST /api/v1/trusted-adults */
+export type TrustedAdultInviteResponse = Flat<TrustedAdultsResponse & { emailSent: boolean }>;
+
+/** POST /api/v1/locations/{id}/view. Show the address when asked, and don't store or log it. */
+export type LocationViewResponse = { location: { label: string | null; address: string } };
+
 /** GET /api/v1/account */
 export type AccountResponse = {
   requests: {
