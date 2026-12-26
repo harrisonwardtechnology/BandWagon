@@ -87,6 +87,14 @@ test("the token goes in the Authorization header and nowhere else", async () => 
   expect(JSON.stringify({ ...init, headers: { ...init.headers, authorization: undefined } })).not.toContain(TOKEN);
 });
 
+test.each(["Authorization", "authorization"])("a caller's own %s header loses to the token", async (name) => {
+  mockFetch(200, {});
+  await request("/api/v1/session", { token: TOKEN, headers: { [name]: "Bearer someone-else" } });
+  const { headers } = fetchMock.mock.calls[0][1];
+  expect(headers.authorization).toBe("Bearer " + TOKEN);
+  expect(JSON.stringify(headers)).not.toContain("someone-else");
+});
+
 test("no token means no Authorization header, and no cookies or redirects are followed", async () => {
   mockFetch(200, {});
   await request("/api/v1/ping", { token: null });

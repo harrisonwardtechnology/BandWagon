@@ -7,14 +7,10 @@ import { CommunitySwitcher } from "../../components/CommunitySwitcher";
 import { StateMessage, StateScreen } from "../../components/StateScreen";
 import { Busy, useColors } from "../../components/ui";
 import { eventDay, rideAt, useDashboard } from "../../home/dashboard";
+import { rideDay, rideDayAndTime } from "../../rides/format";
 import { useSession } from "../../session/SessionProvider";
 import { t } from "../../strings";
 import { communityColors } from "../../theme";
-
-const DATE = { weekday: "short", month: "short", day: "numeric" } as const;
-/** In the phone's own language and time zone. */
-const dateAndTime = (iso: string) =>
-  new Date(iso).toLocaleString(undefined, { ...DATE, hour: "numeric", minute: "2-digit" });
 
 /** A heading and its lines. The empty lines are left out. */
 function Card({ title, lines }: { title: string; lines: (string | null)[] }) {
@@ -115,8 +111,8 @@ export default function Home() {
                   ? [
                       nextEvent.title,
                       nextEvent.allDay
-                        ? eventDay(nextEvent.startsAt!).toLocaleDateString(undefined, DATE)
-                        : dateAndTime(nextEvent.startsAt!),
+                        ? rideDay(eventDay(nextEvent.startsAt!).toISOString())
+                        : rideDayAndTime(nextEvent.startsAt!),
                       nextEvent.locationName,
                     ]
                   : [t("noEvents")]
@@ -128,7 +124,7 @@ export default function Home() {
                 nextRide
                   ? [
                       nextRide.eventTitle ?? t("rideWithoutEvent"),
-                      dateAndTime(rideAt(nextRide)!),
+                      rideDayAndTime(rideAt(nextRide)!),
                       t("rideDriver").replace("{name}", () => nextRide.driverName),
                     ]
                   : [t("noRides")]

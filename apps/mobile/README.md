@@ -88,15 +88,17 @@ The server only takes `label` and `appVersion` about the phone, and the label is
 ## Rides
 
 - **Reading.** `useRides()` in `src/rides/store.ts` gives `overview`, `state` (`loading`, `ready`, `offline` or `unavailable`) and `refresh()`. Every screen that calls it shares one `GET /api/v1/dashboard` for the community on screen. It asks again once each time the app comes back from the background, after any unlock. The overview is only in memory, and it's emptied when the app locks, signs out or changes community.
-- **Doing Something.** `useRideAction()` in `src/rides/useRideAction.ts` gives `run()`, `busy` and `words`. Send the write with `safeWrite()`, which adds the key and waits 30 seconds:
+- **Doing Something.** `useRideAction()` in `src/rides/useRideAction.ts` gives `run()`, `busy` and `words`. Send the write with `safeWrite()`, which adds the key and the community and waits 30 seconds:
 
   ```ts
   const body = { toStatus: "arrived" };
-  await run(`status:${ride.id}`, body, (key) => safeWrite("POST", `/api/v1/rides/${ride.id}/status`, key, body));
+  await run(`status:${ride.id}`, body, (key, communityId) =>
+    safeWrite("POST", `/api/v1/rides/${ride.id}/status`, key, communityId, body),
+  );
   ```
 
-  It sends one at a time and puts the answer in the store. A failure sets `words`, for `ErrorText`. If the app locks, signs out or changes community first, nothing from the answer is shown.
-- **Trying Again.** The same action with the same body reuses its `Idempotency-Key` until it works, so a lost answer doesn't make two rides. The key isn't a secret. Only a hash of the body is kept beside it. See [Sending a Write Again](../../docs/API-V1.md#sending-a-write-again).
+  It sends one at a time for a community, whichever screen asks, and `busy` is true on all of them meanwhile. It puts the answer in the store. A failure sets `words`, for `ErrorText`. If the app locks, signs out or changes community first, nothing from the answer is shown.
+- **Trying Again.** After a failure, the same action with the same body reuses its `Idempotency-Key`, so a lost answer doesn't make two rides. Every screen shares the keys, so that holds for a form that was closed and opened again, and after a lock. A key lasts until any action works in that community, because that answer shows what is true and a later tap is a new one. Signing out or closing the app forgets them all. The key isn't a secret, it's only in memory, and only a hash of the body is kept beside it. See [Sending a Write Again](../../docs/API-V1.md#sending-a-write-again).
 - **Other Writes.** `useKeyedAction()` is the same without the store, for a route that doesn't answer with the overview.
 - **Words.** `src/rides/format.ts` has the day, time, direction and status labels.
 

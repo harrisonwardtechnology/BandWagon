@@ -1,10 +1,10 @@
 // The ride overview every ride screen shares, and the one way a ride action is sent.
-import { act, renderHook, waitFor } from "@testing-library/react-native";
-import type { ReactNode } from "react";
+import { act, render, renderHook, waitFor } from "@testing-library/react-native";
+import { useState, type ReactNode } from "react";
 import { AppState } from "react-native";
 
 import type { RideOverview } from "../src/api/types";
-import { directionLabel, rideDay, rideTime, statusLabel } from "../src/rides/format";
+import { directionLabel, rideDay, rideDayAndTime, rideTime, statusLabel } from "../src/rides/format";
 import { useRides } from "../src/rides/store";
 import { safeWrite } from "../src/rides/useKeyedAction";
 import { useRideAction } from "../src/rides/useRideAction";
@@ -129,9 +129,44 @@ async function away(milliseconds: number) {
   await tell("active");
 }
 
-const send = (key: string) => safeWrite<{ dashboard: RideOverview }>("POST", "/api/v1/rides/r1/status", key, BODY);
+const send = (key: string, communityId: string | null) =>
+  safeWrite<{ dashboard: RideOverview }>("POST", "/api/v1/rides/r1/status", key, communityId, BODY);
 const BODY = { toStatus: "arrived" };
 type App = Awaited<ReturnType<typeof open>>;
+
+/** One provider with a list of forms to put up and take down, each with its own useRideAction(). */
+async function forms(...names: string[]) {
+  const shown: Record<string, ReturnType<typeof useRideAction>> = {};
+  let session!: ReturnType<typeof useSession>;
+  let setNames!: (names: string[]) => void;
+  function Form({ name }: { name: string }) {
+    shown[name] = useRideAction();
+    return null;
+  }
+  function Screens() {
+    const [open, setOpen] = useState(names);
+    setNames = setOpen;
+    session = useSession();
+    useRides();
+    return open.map((name) => <Form key={name} name={name} />);
+  }
+  await render(
+    <SessionProvider>
+      <Screens />
+    </SessionProvider>,
+  );
+  await waitFor(() => expect(session.status).toBe("signedIn"));
+  return {
+    form: (name: string) => shown[name],
+    session: () => session,
+    show: (...next: string[]) => act(async () => setNames(next)),
+    tap: async (name: string, action = "ask", body: unknown = BODY) => {
+      let worked!: boolean;
+      await act(async () => void (worked = await shown[name].run(action, body, send)));
+      return worked;
+    },
+  };
+}
 
 /** Starts an action and leaves it out. `outcome()` waits for what run() said. */
 async function begin(app: App, action = "status:r1", body: unknown = BODY) {
@@ -287,6 +322,17 @@ describe("with the Face ID lock on", () => {
     expect(writes()).toHaveLength(1);
   });
 
+  test("words from just before the lock are gone after the unlock", async () => {
+    const app = await locking();
+    write = () => refused(403, "not_allowed", "That carpool is full.");
+    await act1(app);
+    expect(app.now().action.words).toBe("That carpool is full.");
+    await away(60_000);
+    expect(app.now().action.words).toBeNull();
+    await act(async () => void (await app.now().session.unlock()));
+    expect(app.now().action.words).toBeNull();
+  });
+
   test("an action that ends after the unlock has the overview read again, not shown", async () => {
     const app = await locking();
     const answer = deferred();
@@ -382,6 +428,79 @@ describe("a ride action", () => {
     expect(reads()).toEqual(["north", "south"]);
   });
 
+  test.each([
+    ["answer", () => ok(named("after the action"))],
+    ["refusal", () => refused(403, "not_allowed", "That carpool is full.")],
+  ])("one still out at sign-out shows nothing from its %s", async (_name, reply) => {
+    const app = await loaded();
+    const answer = deferred();
+    write = () => answer.promise;
+    const outcome = await begin(app);
+    await act(async () => app.now().session.signOut());
+    expect(app.now().session.status).toBe("signedOut");
+    await act(async () => answer.resolve(reply()));
+    expect(await outcome()).toBe(false);
+    expect(app.now().home.overview).toBeNull();
+    expect(app.now().action).toMatchObject({ busy: false, words: null });
+    expect(writes()).toHaveLength(1);
+    expect(reads()).toHaveLength(1);
+  });
+
+  test("two screens can't both have one out, and both look busy", async () => {
+    const app = await forms("one", "two");
+    const answer = deferred();
+    write = () => answer.promise;
+    let first!: Promise<boolean>;
+    await act(async () => void (first = app.form("one").run("ask", BODY, send)));
+    expect(app.form("one").busy).toBe(true);
+    expect(app.form("two").busy).toBe(true);
+    expect(await app.tap("two", "something else")).toBe(false);
+    await act(async () => answer.resolve(ok(named("after the action"))));
+    expect(await first).toBe(true);
+    expect(app.form("two").busy).toBe(false);
+    expect(writes()).toHaveLength(1);
+    expect(await app.tap("two")).toBe(true);
+  });
+
+  test("one still out for another community doesn't hold this one up, or end this one's turn", async () => {
+    const app = await loaded();
+    const [north, south] = [deferred(), deferred()];
+    write = () => north.promise;
+    const first = await begin(app);
+    await act(async () => app.now().session.pickCommunity("south"));
+    expect(app.now().action.busy).toBe(false);
+    write = () => south.promise;
+    const second = await begin(app);
+    await act(async () => north.resolve(ok(named("north's"))));
+    await first();
+    expect(app.now().action.busy).toBe(true);
+    await act(async () => south.resolve(ok(named("south's"))));
+    expect(await second()).toBe(true);
+    expect(app.title()).toBe("south's");
+  });
+
+  test("a body that can't be turned into JSON fails without leaving the button held", async () => {
+    const app = await loaded();
+    const loop: { self?: unknown } = {};
+    loop.self = loop;
+    expect(await act1(app, "status:r1", loop)).toBe(false);
+    expect(app.now().action).toMatchObject({ busy: false, words: t("somethingWentWrong") });
+    expect(writes()).toHaveLength(0);
+    expect(await act1(app)).toBe(true);
+  });
+
+  test("a write names the community it was tapped in, whatever is picked by the time it's sent", async () => {
+    const app = await loaded();
+    await act(async () => {
+      void app.now().action.run("status:r1", BODY, async (key, communityId) => {
+        app.now().session.pickCommunity("south");
+        return send(key, communityId);
+      });
+    });
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0].community).toBe("north");
+  });
+
   test("words from one community aren't shown in the next", async () => {
     const app = await loaded();
     write = () => refused(403, "not_allowed", "That carpool is full.");
@@ -440,6 +559,62 @@ describe("the Idempotency-Key", () => {
     expect(changed).not.toBe(one);
   });
 
+  test("is new once any other action has worked, because its answer showed what is true", async () => {
+    const app = await loaded();
+    write = noNetwork;
+    await act1(app, "join:r1");
+    write = () => ok(named("after the action"));
+    await act1(app, "leave:w1", undefined);
+    await act1(app, "join:r1");
+    expect(keys()[2]).not.toBe(keys()[0]);
+  });
+
+  test("is kept when the action in between failed, or worked in another community", async () => {
+    const app = await loaded();
+    write = noNetwork;
+    await act1(app, "join:r1");
+    await act1(app, "leave:w1");
+    write = () => ok(named("after the action"));
+    await act(async () => app.now().session.pickCommunity("south"));
+    await act1(app, "join:r9");
+    await act(async () => app.now().session.pickCommunity("north"));
+    await act1(app, "join:r1");
+    expect(keys()[3]).toBe(keys()[0]);
+  });
+
+  test("is the same from a form closed after a failure and opened again", async () => {
+    const app = await forms("form");
+    write = noNetwork;
+    await app.tap("form");
+    await app.show();
+    await app.show("form again");
+    write = () => ok(named("after the action"));
+    expect(await app.tap("form again")).toBe(true);
+    expect(keys()[1]).toBe(keys()[0]);
+  });
+
+  test("is forgotten at sign-out, and so is an action still out", async () => {
+    const app = await forms("form");
+    write = noNetwork;
+    await app.tap("form");
+    const answer = deferred();
+    write = () => answer.promise;
+    let old!: Promise<boolean>;
+    await act(async () => void (old = app.form("form").run("other", BODY, send)));
+    await act(async () => app.session().signOut());
+    await act(async () => app.session().signIn("token-2"));
+    expect(app.form("form").busy).toBe(false);
+    // The new account's action fails. The old account's then works, and that changes nothing for the new one.
+    write = noNetwork;
+    await app.tap("form");
+    await act(async () => answer.resolve(ok(named("the old account's"))));
+    expect(await old).toBe(false);
+    await app.tap("form");
+    const [first, , second, third] = keys();
+    expect(second).not.toBe(first);
+    expect(third).toBe(second);
+  });
+
   test("is still the same after a lock cut the first try off", async () => {
     mockStore.set("bandwagon.faceIdLock", "on");
     const app = await open("locked");
@@ -478,6 +653,9 @@ describe("the words for a ride", () => {
     const at = new Date(AT);
     expect(rideTime(AT)).toBe(at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }));
     expect(rideDay(AT)).toBe(at.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }));
+    expect(rideDayAndTime(AT)).toBe(
+      at.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }),
+    );
   });
 
   test("each direction and status has its own words", () => {

@@ -83,6 +83,16 @@ export function setSessionUsable(now: boolean) {
   if (!now) closedListeners.forEach((listener) => listener());
 }
 
+const accountListeners = new Set<() => void>();
+
+/** Calls `listener` on a sign-out and before a session loads, but not on a lock, which keeps the account. */
+export function onAccountChange(listener: () => void) {
+  accountListeners.add(listener);
+}
+
+/** Call when what was kept for the last account must go. */
+export const tellAccountChange = () => accountListeners.forEach((listener) => listener());
+
 let requestCommunity: string | null = null;
 
 /** The community that signed-in requests are about. */

@@ -26,13 +26,19 @@ const STATUSES: Record<Status, StringKey> = {
   matched: "statusMatched",
 };
 
+const DAY = { weekday: "short", month: "short", day: "numeric" } as const;
+const TIME = { hour: "numeric", minute: "2-digit" } as const;
+
 /** The time of day, in the phone's own language and time zone. */
 export const rideTime = (iso: string) =>
-  new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  new Date(iso).toLocaleTimeString(undefined, TIME);
 
 /** The day, in the phone's own language and time zone. */
 export const rideDay = (iso: string) =>
-  new Date(iso).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  new Date(iso).toLocaleDateString(undefined, DAY);
+
+/** Both, joined the way the phone's language joins them. */
+export const rideDayAndTime = (iso: string) => new Date(iso).toLocaleString(undefined, { ...DAY, ...TIME });
 
 export const directionLabel = (direction: Direction) => t(DIRECTIONS[direction]);
 
