@@ -58,7 +58,7 @@ E2E_EXPECT_APP_GATE=open APPLE_TEAM_ID=ABCDE12345 IOS_BUNDLE_ID=club.bandwagon.a
 
 The open tests need the same `DATA_ENCRYPTION_KEY` as the server. CI skips them, so run them locally after any change to app sign-in.
 
-The check on signed requests (`APP_ATTEST_MODE=enforce`) has no run of its own. `tests/app-integrity.test.ts` covers its rules, and `e2e/api-v1.spec.ts` runs it against the real database and Redis in both ways above.
+The check on signed requests (`APP_ATTEST_MODE=enforce`) has no run of its own. `tests/app-integrity.test.ts` covers its rules, and `e2e/api-v1.spec.ts` runs it against the real database and Redis in both ways above. It does that by calling the server's code inside the test process, not over HTTP, so no test sends a signed request to a running server with the gate set to `enforce`.
 
 ## Still external
 

@@ -87,14 +87,27 @@ POST
 
 - The path has no host and no query. Queries aren't signed, and these routes don't read them.
 - A request with no body is signed with the SHA-256 of nothing.
-- Sign the body exactly as it's sent, in plain UTF-8 with no byte order mark. The server hashes the text it read, so a body it can't read back byte for byte fails.
+- Sign the body exactly as it's sent, in plain UTF-8 with no byte order mark. The server hashes the text it read. Bytes that aren't valid UTF-8 fail. A byte order mark at the start is dropped before hashing, so a body that had one added on the way still passes.
 - Each request works once. Its challenge is used up, and Apple's counter has to be higher than the last one the server saw. Send one signed request at a time, because two that arrive out of order cost the earlier one.
 
 A missing header, a key the server doesn't know or has revoked, an old or used challenge, a bad signature and a repeated counter all get one answer: `not_allowed`, "This copy of BandWagon can't be checked. Update the app and try again." Before showing that, the app can try once more with a new challenge.
 
-With the gate set to `enforce`, the server's log says why each signed request or registration was refused, as one short code like `bad_signature` or `unknown_key`. It never holds the key, the address or a token. Look there first when a real iPhone is refused.
+The server's log says why each signed request (with the gate set to `enforce`) or registration (with `enforce` or `off`) was refused, as one short code like `bad_signature` or `unknown_key`. A registration can also be refused with `bad_challenge` (made up, expired or used), `revoked_key` or `no_app_id` (`APPLE_TEAM_ID` or `IOS_BUNDLE_ID` is missing or badly formed). The log never holds the key, the address or a token. Look there first when a real iPhone is refused.
 
 **Not proven yet:** we're assuming the phone library hands this text to Apple as UTF-8 and that Apple signs its SHA-256. The tests use made-up keys that follow that rule. Only a run on a real iPhone can prove it.
+
+### Revoking an App Key
+
+To stop one registered key from being used, set `revoked_at` on it:
+
+```sql
+update app_attest_keys set revoked_at = now() where key_id = '<the key ID>' and revoked_at is null;
+```
+
+- The phone's next signed request gets the usual `not_allowed`, "This copy of BandWagon can't be checked. Update the app and try again." Registering the same key again gets the same answer.
+- A phone that's already signed in stays signed in, because a session isn't tied to a key. Remove the phone to sign it out.
+- The app can make a new key and register that, so this stops a key and not a person or a phone.
+- Nothing stored says whose key it is.
 
 ## The Community Header
 
@@ -127,23 +140,31 @@ The app should decide what to do from `code`. `message` is written for people.
 | `unavailable` | 503 | This isn't open right now |
 | `server_problem` | 500 | Something failed on our side |
 
-A path under `/api/v1/` that doesn't exist is `not_found`, whatever is sent to it. A real path with a method it doesn't have is `bad_request`, because version 1 has no code for a 405. Neither needs a sign-in or touches the database. The first comes from the catch-all route, `src/app/api/v1/[...rest]/route.ts`. The second comes from the middleware, because Next never tries a catch-all when the path is real. A new route or method has to be added to `src/lib/api-v1/route-methods.ts` too, or the middleware refuses it. A unit test checks that.
+A path under `/api/v1/` that doesn't exist is `not_found`, whatever is sent to it. A real path with a method it doesn't have is `bad_request`, because version 1 has no code for a 405. Neither needs a sign-in or touches the database. Three things don't follow this:
 
-None of the API's answers may be cached. Each one carries `cache-control: no-store, private` and `x-robots-tag: noindex, nofollow`, unknown paths and wrong methods included.
+- `OPTIONS` on a real path gets Next's own empty 204 with an `allow` header.
+- `/api/v1` by itself gets the website's 404 page.
+- A real path with percent-encoded letters, like `/api/v1/%70ing`, is `not_found`, whatever the method.
+
+The `not_found` answer comes from the catch-all route, `src/app/api/v1/[...rest]/route.ts`. The `bad_request` one comes from the middleware, because Next never tries a catch-all when the path is real. A new route or method has to be added to `src/lib/api-v1/route-methods.ts` too, or the middleware refuses it. A unit test checks that.
+
+None of the API's answers may be cached. Each one carries `cache-control: no-store, private` and `x-robots-tag: noindex, nofollow`, unknown paths and wrong methods included. The `OPTIONS` and bare `/api/v1` answers above aren't the API's own, so they don't carry both.
 
 ## Limits
 
-- **Signed-in requests:** 120 a minute for each account, shared by all of that account's phones. Limits are never counted by network address. If Redis is down, requests are let through. After 3 failures in a row the server stops asking Redis for 30 seconds, then tries it with one request at a time. An outage is reported once, when that starts, and not again until Redis has answered.
+- **Signed-in requests:** 120 a minute for each account, shared by all of that account's phones. Limits are never counted by network address. If Redis is down, requests are let through. After 3 failures in a row the server stops asking Redis for 30 seconds, then tries it with one request at a time. An outage is reported once, when that starts, and not again until Redis has answered. The App Attest check shares that report.
 - **Codes for one address:** 5 in 15 minutes for one email address or mobile number. The app and the website count their own, so neither uses up the other's.
-- **Wrong codes for one address:** 10 in 24 hours through the app, across all of its codes and every phone. After that even a right code gets the usual "That code didn't work" answer until the oldest wrong ones are a day past expiring. The website isn't affected, so the person can still sign in there.
-- **One copy of the app:** 10 codes an hour, 30 codes a day and 10 wrong codes a day. These follow the app's registered key, so they apply when the gate is set to `enforce`.
-- **Passkey sign-ins:** one copy of the app can start 20 an hour, counted by its registered key when the gate is set to `enforce`.
+- **Wrong codes for one address:** 10 in 24 hours through the app, across all of its codes and every phone. After that even a right code gets the usual "That code didn't work" answer until the oldest wrong ones are a day past expiring. The website isn't affected, so the person can still sign in there. These are counted in the database, even when Redis fails.
+- **One registered key:** 10 codes an hour, 30 codes a day and 10 wrong codes a day. These apply when the gate is set to `enforce`.
+- **Passkey sign-ins:** one registered key can start 20 an hour, when the gate is set to `enforce`.
 - **Adding a passkey:** 10 tries an hour for each account, shared with the website.
 - **Data exports:** 5 an hour for each account through the app.
-- **Problem reports:** 20 an hour for each account, or for each copy of the app when nobody is signed in. With the gate off, reports with neither share 60 an hour. If Redis is down, reports are let through.
-- **Everyone together:** `APP_SIGNIN_DAILY_CAP` codes a day through the app, 2000 when it's blank.
+- **Problem reports:** 20 an hour for each account, or for each registered key when nobody is signed in. With the gate off, reports with neither share 60 an hour. If Redis is down, reports are let through.
+- **Everyone together:** `APP_SIGNIN_DAILY_CAP` codes a day through the app, 2000 when it's blank. The first code past half of that each day sends one error report, "App sign-in codes passed half of the daily cap", with nothing personal in it.
 
-Asking for too many codes is `too_many_requests` with `retry-after`. The hourly and daily counts are for clock hours and UTC days, and they live in Redis. If Redis is down, nobody gets past a sign-in or export count that can't be checked, and the answer is `unavailable`. Every limit and the used-challenge check wait 150 ms for Redis at most, so a hung Redis counts as down and can't hold a request or a database connection. With `enforce`, the App Attest check needs Redis first and answers `server_problem`. With `enforce` and no `REDIS_URL`, both code routes and both passkey sign-in routes answer `unavailable`. With the gate off and no `REDIS_URL`, the counts kept in Redis are skipped.
+A registered key isn't the same as a phone. App Attest proves that a key was made by our app on a real iPhone, but doesn't tie it to one device, so one phone can register many keys and get a new count for each. Against someone doing that, the limits that hold are the ones for each address and the daily total. Using up the daily total stops sign-in by code in the app until midnight UTC. Passkeys in the app and everything on the website keep working.
+
+Asking for too many codes is `too_many_requests` with `retry-after`. The hourly and daily counts are for clock hours and UTC days, and they live in Redis. If Redis is down, nobody gets past a sign-in or export count that can't be checked, and the answer is `unavailable`. Every limit and the used-challenge check wait 150 ms for Redis at most, so a hung Redis counts as down and can't hold a request or a database connection. With `enforce`, the App Attest check needs Redis first, and answers `unavailable` too. With `enforce` and no `REDIS_URL`, both code routes and both passkey sign-in routes answer `unavailable`. With the gate off and no `REDIS_URL`, the counts kept in Redis are skipped.
 
 ## Routes
 
@@ -197,7 +218,7 @@ Each export, scheduled deletion and cancellation writes the same audit row as on
 
 - Signed in, send the bearer token as usual. Not signed in, send `X-BandWagon-Attest-Key` with the registered key's ID. The request isn't signed, so the key only decides whose count it goes on.
 - With neither, or with a key that's unknown or revoked, the answer is `not_allowed`. Only a server with the gate off takes those.
-- The report goes to GlitchTip and isn't stored in BandWagon. It's cleaned the same way as the website's reports: email addresses, phone numbers, six digit codes and tokens are taken out. Nothing says which account or key it came from. The app still shouldn't put anything personal in `message` or `screen`.
+- The report goes to GlitchTip and isn't stored in BandWagon. The server removes tokens, email addresses, phone numbers and six digit codes, the same way as for the website's reports. It can't recognize names or street addresses, so the app must remove those before sending. Nothing says which account or key a report came from.
 
 ## Failed Code Deliveries
 
@@ -216,7 +237,11 @@ App sign-in is closed in production today, so none of this is live. All of these
 - [ ] The readiness check (`npm run release:check-env`) has passed inside the built image with the production settings and `APP_ATTEST_MODE=enforce`.
 - [x] There's a cap on wrong codes for each address: 10 in 24 hours through the app.
 - [x] App code requests can't use up a person's website sign-in codes.
-- [x] There's a cap on how many code requests and wrong tries one app install can make, and a daily total.
+- [x] There's a cap on how many code requests and wrong tries one registered key can make, and a daily total.
+- [ ] The network edge limits how fast one source can call `/api/v1/attest/*` and `/api/v1/auth/*`. The API itself never counts by network address, and one phone can register many keys.
+- [ ] Someone gets an alert when the daily total passes half of its cap. The server sends the error report. GlitchTip needs a rule that passes it on.
+- [ ] On staging with `enforce`, a script without a real iPhone can't get a code. With `off`, a script can sign in, list phones, export data and remove a phone.
+- [ ] A registration with a real iPhone's attestation fits in the 16 KB body limit.
 - [x] A lost phone can be signed out from the website, under Settings, Security.
 - [x] Failed code deliveries are reported, without the address or the code.
 - [x] A test shows that an undelivered code is closed.
@@ -233,6 +258,7 @@ App sign-in is closed in production today, so none of this is live. All of these
 
 ## Later
 
+- Use the risk metric in Apple's App Attest receipts, which says how many keys one device has made lately. That's the long-term answer to one phone registering many keys.
 - Derive the v1 TypeScript types from the schemas.
 - Purge removed phones with old sessions.
 - Build the OpenAPI document once instead of for each request.
@@ -241,12 +267,20 @@ App sign-in is closed in production today, so none of this is live. All of these
 
 ## Deploying
 
-Run the database migrations, including `063`, before the new code takes traffic. Every signed-in website request now reads what `063` adds, so all of them fail if the new code runs first. The App Attest routes need `064`, and asking for or checking any sign-in code, on the website too, needs `065`. All three migrations are safe to run while the old code is still serving.
+Run the database migrations before the new code takes traffic. All of these are safe to run while the old code is still serving:
+
+- **`063`:** every signed-in website request reads what it adds, so all of them fail if the new code runs first.
+- **`064`:** the App Attest routes need it.
+- **`065`:** asking for a sign-in code and checking one, on the website too, write and read the `channel` it adds. Nobody can sign in with a code if the new code runs first.
+
+Which compose file you use decides who runs them:
 
 - `docker-compose.coolify.ha.yml` and `docker-compose.coolify.staging.yml` run migrations first.
-- `docker-compose.coolify.example.yml` doesn't, and neither does the order of steps in the [Coolify Deployment Guide](COOLIFY.md#setup). With either one, run the migrations yourself before switching to the new code.
+- `docker-compose.coolify.example.yml` doesn't. Run them yourself before you deploy, as in [Upgrading With the Basic Compose File](COOLIFY.md#upgrading-with-the-basic-compose-file).
 
 ## Rolling Back
+
+Going back to the Phase 1 code (migration `063` and app sessions, before `064`) is safe with `064` and `065` applied. Leave them in place. That code ignores what they add, and its gate treats `enforce` as closed, so app sign-in stops until you roll forward.
 
 Before you deploy code older than migration `063`:
 

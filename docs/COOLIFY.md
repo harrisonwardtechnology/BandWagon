@@ -17,10 +17,20 @@
 5. Generate strong `AUTH_SECRET` and `DATA_ENCRYPTION_KEY` values.
 6. Configure SMTP, Twilio, Google Maps, Google Calendar OAuth, and Microsoft Graph OAuth as needed.
 7. Set `APP_URL` to the final HTTPS public URL before configuring OAuth redirect URIs.
-8. Deploy. When you're upgrading a running site, read [Deploying](API-V1.md#deploying) first, because some migrations must run before the new code takes traffic.
-9. Run database migrations.
+8. Deploy. This is for a new site. To upgrade a running one, follow [Upgrading With the Basic Compose File](#upgrading-with-the-basic-compose-file) instead.
+9. Run database migrations. `docker-compose.coolify.ha.yml` and `docker-compose.coolify.staging.yml` have already done this in step 8. `docker-compose.coolify.example.yml` hasn't, so run `npm run db:migrate` before anyone uses the site.
 10. Bootstrap the first Platform Admin through a documented one-time CLI/bootstrap action.
 11. Confirm the Configuration Health screen is green before inviting organizations.
+
+## Upgrading With the Basic Compose File
+
+`docker-compose.coolify.example.yml` doesn't run migrations, so the order matters. If the new code runs first, website sign-in can fail. See [Deploying](API-V1.md#deploying) for which migrations need this.
+
+1. Leave the old version running.
+2. Get the new code on a computer that can reach the site's database, and run `npm ci` in `apps/web`.
+3. In `apps/web`, run `npm run db:migrate` with `DATABASE_URL` set to the site's database.
+4. Run `npm run db:verify` the same way, and stop here if it fails.
+5. Deploy the new version in Coolify.
 
 ## Coolify Notes
 
