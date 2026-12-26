@@ -20,6 +20,7 @@ import {
   sessionRequest,
   setRequestCommunity,
   setSessionUsable,
+  tellAccountChange,
 } from "./store";
 
 type State = {
@@ -71,6 +72,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     latest.current += 1;
     setSessionUsable(false);
     endSessionPass();
+    tellAccountChange();
     setRequestCommunity(null);
     setState(SIGNED_OUT);
   }, []);
@@ -78,6 +80,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const load = useCallback(async () => {
     const mine = ++latest.current;
     setSessionUsable(false);
+    tellAccountChange();
     setState(LOADING);
     try {
       const session = await sessionRequest<SessionResponse>("/api/v1/session");

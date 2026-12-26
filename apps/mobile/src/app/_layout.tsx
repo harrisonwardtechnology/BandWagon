@@ -1,7 +1,7 @@
 import { Stack, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import type { ReactNode } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from "react-native";
+import { useEffect, type ReactNode } from "react";
+import { AccessibilityInfo, ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { ErrorBoundary } from "../components/ErrorBoundary";
@@ -23,16 +23,21 @@ const palette = {
 function SessionCover() {
   const { status, problem, retry } = useSession();
   const colors = palette[useColorScheme() === "dark" ? "dark" : "light"];
+  const words = problem && t(problem === "offline" ? "youAreOffline" : "notAvailable");
+  // Trying again clears the problem first, so ending the same way is said again.
+  useEffect(() => {
+    if (words) AccessibilityInfo.announceForAccessibility(words);
+  }, [words]);
   if (status !== "loading") return null;
 
   return (
     // Modal to VoiceOver, so it can't reach the screen underneath.
     <SafeAreaView accessibilityViewIsModal style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]}>
       <ScrollView contentContainerStyle={styles.content}>
-        {problem ? (
+        {words ? (
           <View style={styles.message}>
             <Text accessibilityRole="header" style={[styles.title, { color: colors.title }]}>
-              {t(problem === "offline" ? "youAreOffline" : "notAvailable")}
+              {words}
             </Text>
             <Pressable
               accessibilityRole="button"

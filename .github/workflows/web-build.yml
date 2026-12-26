@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "apps/web/**"
+      - "apps/mobile/__tests__/fixtures/openapi.json"
       - "demo/**"
       - ".github/workflows/web-build.yml"
   push:

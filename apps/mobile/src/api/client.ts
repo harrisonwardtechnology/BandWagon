@@ -1,6 +1,6 @@
 // The one place the app talks to the network. docs/API-V1.md describes the server.
 import { apiBaseUrl } from "../config";
-import { offline, problemFrom, serverProblem } from "./problem";
+import { notAnswering, offline, problemFrom, serverProblem } from "./problem";
 
 export type RequestOptions = {
   method?: string;
@@ -11,8 +11,12 @@ export type RequestOptions = {
   token?: string | null;
   organizationId?: string;
   headers?: Record<string, string>;
+  /** How long to wait for the whole answer. 10 seconds when left out. */
   timeoutMs?: number;
 };
+
+/** What Expo's fetch says when `redirect: "error"` stops a redirect. It has no code to go by. */
+const REDIRECT_REFUSED = /redirect is not allowed/i;
 
 /** Calls the API and returns its answer. Every failure from the network or server is an ApiError. */
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -48,8 +52,10 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
       redirect: "error",
     });
     text = await response.text();
-  } catch {
-    throw offline();
+  } catch (error) {
+    // The phone had a network in both cases, so "offline" would be the wrong thing to fix.
+    const reached = abort.signal.aborted || REDIRECT_REFUSED.test(String(error));
+    throw reached ? notAnswering() : offline();
   } finally {
     clearTimeout(timer);
   }

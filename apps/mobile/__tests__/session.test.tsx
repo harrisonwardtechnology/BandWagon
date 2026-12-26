@@ -1,5 +1,6 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react-native";
 import type { ReactNode } from "react";
+import { AccessibilityInfo } from "react-native";
 
 import RootLayout from "../src/app/_layout";
 import { lockEnabled, unlock } from "../src/session/lock";
@@ -432,9 +433,18 @@ test.each([
 ] as const)("the layout shows %s with Try Again", async (title, failure) => {
   mockStore.set(TOKEN_KEY, "token-1");
   respond = failure;
+  const announce = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => {});
+  announce.mockClear();
   await render(<RootLayout />);
   expect(await screen.findByRole("header", { name: t(title) })).toBeTruthy();
+  // VoiceOver is told, and told again when trying again ends the same way.
+  expect(announce.mock.calls).toEqual([[t(title)]]);
+  const again = () => fireEvent.press(screen.getByRole("button", { name: t("tryAgain") }));
+  await again();
+  await waitFor(() => expect(announce.mock.calls).toEqual([[t(title)], [t(title)]]));
   respond = good;
-  await fireEvent.press(screen.getByRole("button", { name: t("tryAgain") }));
+  await again();
+  await waitFor(() => expect(screen.getByText("the screens")).toBeTruthy());
   await waitFor(() => expect(screen.queryByRole("header", { name: t(title) })).toBeNull());
+  expect(announce).toHaveBeenCalledTimes(2);
 });

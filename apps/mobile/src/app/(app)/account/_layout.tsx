@@ -7,6 +7,8 @@ import { t } from "../../../strings";
 const SCREENS = [
   { name: "phones", title: "yourPhones" },
   { name: "passkeys", title: "passkeys" },
+  { name: "trusted-adults", title: "trustedAdults" },
+  { name: "invite-trusted-adult", title: "inviteTrustedAdult" },
   { name: "privacy", title: "privacyAndData" },
   { name: "delete", title: "deleteAccount" },
   { name: "about", title: "about" },

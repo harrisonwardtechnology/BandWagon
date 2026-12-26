@@ -43,6 +43,7 @@ jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
 
 const passkeys = jest.requireMock("react-native-passkeys") as { get: jest.Mock; create: jest.Mock };
 const secureStore = jest.requireMock("expo-secure-store") as { setItemAsync: jest.Mock; deleteItemAsync: jest.Mock };
+const { generateAssertionAsync } = jest.requireMock("@expo/app-integrity") as { generateAssertionAsync: jest.Mock };
 const shareAsync = (jest.requireMock("expo-sharing") as { shareAsync: jest.Mock }).shareAsync;
 
 const { authenticateAsync } = jest.requireMock("expo-local-authentication") as { authenticateAsync: jest.Mock };
@@ -141,6 +142,14 @@ test("a passkey error from the iPhone on Sign In sends one report", async () => 
   expect(reports[0].headers["x-bandwagon-attest-key"]).toBe("key-1");
 });
 
+test("Apple refusing the app check sends one report with Apple's code", async () => {
+  generateAssertionAsync.mockRejectedValueOnce(native("Unknown system failure", "ERR_APP_INTEGRITY_SYSTEM_FAILURE"));
+  await signedOut();
+  await press(t("passkeyButton"));
+  await said("somethingWentWrong");
+  await expectOneReport("server_problem (Apple: SYSTEM_FAILURE)", "(auth)/sign-in");
+});
+
 test("and so does one while adding a passkey", async () => {
   passkeys.create.mockRejectedValue(native("The passkey request failed", "ERR_PASSKEY_REQUEST_FAILED"));
   await signedIn("/account/passkeys");
@@ -224,7 +233,8 @@ test("a server problem during an account deletion sends one report, without the 
   await fireEvent.changeText(await screen.findByLabelText(t("confirmationLabel")), "MY TYPED WORDS");
   await press(t("deleteAccount"));
   await said("somethingWentWrong");
-  await expectOneReport("Server words.", "(app)/account/delete");
+  await expectOneReport("server_problem", "(app)/account/delete");
+  expect(JSON.stringify(reports)).not.toContain("Server words");
   expect(JSON.stringify(reports)).not.toContain("TYPED");
 });
 

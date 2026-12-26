@@ -4,7 +4,7 @@
 
 The native iPhone app for BandWagon, for parents, kids and drivers. Community admin stays on the website.
 
-**Status:** Phase 2. You can sign in with a passkey or with a code sent by email or text. Signed in, there are five tabs. Home shows the next event, your next ride and your open requests, and you can switch communities. Account has your phones, passkeys, the Face ID lock, your data and account deletion, About and Sign Out. Rides, Ride Pass and Alerts say they're coming in later phases. There are no screenshots yet, because the app has not run on a real iPhone.
+**Status:** Phase 3. You can sign in with a passkey or with a code sent by email or text. Signed in, there are five tabs. Home shows the next event, your next ride and your open requests, and you can switch communities. Account has your phones, passkeys, trusted adults, the Face ID lock, your data and account deletion, About and Sign Out. On Rides a family asks for a ride and accepts a driver's offer, and on its Drive view a driver offers seats. Tapping a ride opens it, with the ride day buttons and the exact addresses. Ride Pass and Alerts say they're coming later. There are no screenshots yet, because the app has not run on a real iPhone.
 
 ## Where Things Are
 
@@ -17,7 +17,9 @@ The native iPhone app for BandWagon, for parents, kids and drivers. Community ad
 | `src/api/` | The API client, its problems and the answer types |
 | `src/auth/` | Sign-in by passkey and by code, and the messages for when it fails |
 | `src/components/` | Pieces the screens share, the community switcher and the offer to add a passkey |
-| `src/home/` | What Home shows and how it's fetched |
+| `src/home/` | What Home shows |
+| `src/rides/` | The ride overview every ride screen shares, ride actions, one function for each ride route, and the words for times and statuses |
+| `src/components/rides/` | The pieces of the ride screens |
 | `src/account/` | Loading and messages for the Account screens, and Download My Data |
 | `src/reporting/` | Problem reports and the cleaning done before one is sent |
 | `src/theme.ts` | A community's colors and the contrast check |
@@ -39,6 +41,17 @@ npm test
 ```
 
 The type check runs twice: the app without Node's types, because the iPhone has no Node, then the tests with them (`__tests__/tsconfig.json`). Expo's own types let any member of `process` through, so `__tests__/node-globals.test.ts` allows only `process.env`.
+
+## Native Modules
+
+Packages with their own iPhone code, so a change to one needs a new build:
+
+| Package | What For |
+| --- | --- |
+| `@expo/app-integrity` | App Attest |
+| `react-native-passkeys` | The passkey sheet |
+| `@react-native-community/datetimepicker` | The pickup date and time picker |
+| Expo's own modules | Keychain, Face ID, files, sharing, device and app details |
 
 ## App Attest
 
@@ -77,11 +90,43 @@ The server only takes `label` and `appVersion` about the phone, and the label is
 
 `src/app/(app)/_layout.tsx` sets up the iPhone's own tab bar (Expo Router's `NativeTabs`) with SF Symbols: Home, Rides, Pass, Alerts and Account. `src/app/index.tsx` sends a signed-in person from `/` to `/home`.
 
-- **Home.** `useDashboard()` in `src/home/dashboard.ts` asks `GET /api/v1/dashboard` for the community on screen and drops an answer for any other. It asks again when the app comes back from the background, after any unlock. Pull down to ask again, which also reloads your communities with `reload()` from the session. With no community, **Check Again** does the same. Nothing from it is saved on the phone. The answer's fields aren't in the OpenAPI document, so the `Dashboard` type follows `apps/web/src/lib/product.ts` and no test compares them.
-- **Open Requests.** The count uses the same statuses as the website's home: `open`, `pending_approval` and `matched`.
+- **Home.** `useDashboard()` in `src/home/dashboard.ts` picks the next event, the next ride and the open requests out of the shared ride overview, below. Pulling down or **Try Again** asks again, and also reloads your communities with `reload()` from the session. With no community, **Check Again** does the same.
+- **Open Requests.** The count is the requests still `open` or `pending_approval`, the same ones **My Rides** lists. A matched one shows as its ride. The website's home counts matched ones too.
 - **Communities.** The header button opens a sheet of your other communities. With one community there's no button.
 - **Colors.** `communityColors()` in `src/theme.ts` puts white or navy on the community's color, whichever reads better. Under 4.5 to 1 it uses navy and gold. Only the Home header uses it.
-- **In Place of Content.** `StateScreen` covers offline, unavailable, no communities and coming soon.
+- **In Place of Content.** `StateScreen` covers offline, unavailable, no communities and coming soon. VoiceOver reads out the first two when they appear.
+- **Offline or Not Answering.** "You're Offline" is only for a failed network. A server that takes too long, sends the app elsewhere or refuses says "BandWagon Isn't Answering Right Now". iOS doesn't say in a way the app can rely on that a server refused the connection, so that one still reads as offline.
+
+## Rides
+
+- **Reading.** `useRides()` in `src/rides/store.ts` gives `overview`, `state` (`loading`, `ready`, `offline` or `unavailable`) and `refresh()`. Every screen that calls it shares one `GET /api/v1/dashboard` for the community on screen. It asks again once each time the app comes back from the background, after any unlock. The overview is only in memory, and it's emptied when the app locks, signs out or changes community.
+- **Doing Something.** `useRideAction()` in `src/rides/useRideAction.ts` gives `run()`, `busy` and `words`. Send the write with `safeWrite()`, which adds the key and the community and waits 30 seconds:
+
+  ```ts
+  const body = { toStatus: "arrived" };
+  await run(`status:${ride.id}`, body, (key, communityId) =>
+    safeWrite("POST", `/api/v1/rides/${ride.id}/status`, key, communityId, body),
+  );
+  ```
+
+  It sends one at a time for a community, whichever screen asks, and `busy` is true on all of them meanwhile. It puts the answer in the store. A failure sets `words`, for `ErrorText`. If the app locks, signs out or changes community first, nothing from the answer is shown.
+- **Trying Again.** After a failure, the same action with the same body reuses its `Idempotency-Key`, so a lost answer doesn't make two rides. Every screen shares the keys, so that holds for a form that was closed and opened again, and after a lock. A key lasts until any action works in that community, because that answer shows what is true and a later tap is a new one. Signing out or closing the app forgets them all. The key isn't a secret, it's only in memory, and only a hash of the body is kept beside it. See [Sending a Write Again](../../docs/API-V1.md#sending-a-write-again).
+- **Other Writes.** `useKeyedAction()` is the same without the store, for a route that doesn't answer with the overview.
+- **Words.** `src/rides/format.ts` has the day, time, direction and status labels. A value the server adds later still gets plain words, because `t()` throws without a key.
+- **When.** `rideWhen()` in the same file is the one rule for when a ride, request, carpool or place in line happens: a set time if there is one, otherwise the event's day and time, with the day alone for an all-day event, otherwise "Time Not Set". A request card says nothing when its event's time isn't sent, because then it's unknown and not unset.
+- **Routes.** `src/rides/api.ts` has one function for each ride and trusted adult route. A write takes the key and community from `run()`. `__tests__/rides-api.test.ts` fails when a path, method or field isn't in the saved API document.
+- **The Rides Tab.** The screens are in `src/app/(app)/rides/`. **My Rides** lists every event the server sends (tap one to ask for a ride to it), open requests and rides. A request's screen has **Accept** on each offer, and **Approve** and **Not This Time** when `needsApproval` is true. **Not This Time** asks first, because it can't be undone. A helped child's matched request that has no ride to show is listed with the rides. Tapping a ride here or in **Drive** opens it. `listedEvents()` in `src/home/dashboard.ts` puts the started events last, and they say so. Home's next event is only ever one that hasn't started.
+- **Driving.** **Drive** lists the rides you're driving that aren't over, then the community's open requests with their general pickup area. **Offer a Ride** opens a form with seats (it starts from your driver profile), an optional pickup time and a note. A request you've offered on says so, and changing that offer stays on the website. When `driver.ready` is false there are no requests or offers, only a card about finishing driver setup. Its button shows only for an `https` address on the server the app talks to. If the server refuses an offer as not allowed or not found, its words are shown and the overview is read again.
+- **Ride Day.** `ride/[id].tsx` shows one ride and a button for each of its `nextStatuses`, with the next step large. **Cancel Ride** and **Mark No-Show** ask first, and Cancel takes an optional reason, kept only until it's sent. Once the status changes, every one of these buttons waits a second, so a second tap can't press the next step, and VoiceOver says the new status. A driver whose pickup must be checked is told so from the start. After a refusal the server's words are shown until the ride's status changes, and the overview is read again. When **Picked Up** isn't allowed and `pickupVerificationRequired` is true, a button opens the Rides page of the website the build talks to. Pulling down reads the overview again.
+- **Carpools.** **My Rides** ends with the community's upcoming carpools. The waitlist route refuses a carpool with open seats, so one with room offers an ask button, which opens the form going the same way (a direction the form doesn't know has to be chosen) and on the carpool's event when exactly one listed event has its title and start. When none or several do, the event has to be chosen. A row says when your family already rides in it. A full one offers **Join the Waitlist** for the person's own family only, never for a child they help, and nobody is chosen for them when there's more than one. A full one with `waitlistsEnabled` false only says it's full.
+- **Places in Line.** They're listed first. A waiting one shows the place and **Leave the Waitlist**, and an ended one says why. An offered one has **Take the Seat** and **No Thanks** until `standbyOfferExpiresAt` has passed by the phone's clock, which `useNow()` reads each time the list draws. It opts out of the React Compiler, which would otherwise keep the first answer. Leaving and passing ask first. `useWaitlistActions()` keeps a refusal with its card and reads the overview again.
+- **Who's Waiting.** The driver's ride screen lists the ride's `waitlist`, with nothing to press.
+- **Exact Addresses.** `AddressReveal` asks for an address only on a tap, and the server records every look. The address is in that component's state and nowhere else. It's dropped when the screen loses focus, the app stops being active (lock on or off), the app locks or the community changes, and an answer that comes after any of those is never shown. Never pass it to a route, a log, `report()` or `useFailureWords()`.
+- **Maps.** `src/rides/maps.ts` builds the Apple Maps and Google Maps links. A maps app gets the address only when its button is tapped. Google's shows only when iOS says the app is there, which needs `comgooglemaps` in `LSApplicationQueriesSchemes`. iOS puts the link in its error when a map can't be opened, so that error isn't reported.
+- **Changing Seats.** The driver of a confirmed ride can set how many seats the car has for riders. The stepper starts from the ride's `seatsTotal`, which counts the taken seats too, and sends the new total, from 1 to 12.
+- **Moving On.** `useStillInFront()` in `src/rides/useStillInFront.ts` says whether a screen may still navigate once its action has worked. Use it instead of `isFocused()`, which stays true when a change of community has drawn the screen afresh.
+- **Asking.** **Add a Pickup Time** opens the iPhone's own picker, which starts at the event (noon for an all-day one). `src/rides/pickupTime.ts` has that start and the time sent. A start that has passed becomes now, and a past time is never sent. The start is worked out from the moment the time is added, so it doesn't move on its own and trying again after a lost answer sends the same one. A rider is picked for you only when there's just one. The form never puts one choice in another's place: a rider or event that's no longer listed has to be chosen again. The offer form uses the same picker (`src/components/rides/PickupTime.tsx`), starting at the time the family asked for, or the event. Every choice on both forms is held while it's sent, because a changed one would be a new request after a lost answer. What's typed lives in the form only, so it's gone when the screen closes, the app locks or the community changes. A trusted adult asking for a child gets no seats or drop-off fields.
+- **Hidden Tabs.** The tab bar draws every tab, so Rides draws nothing until it's first opened and shows a problem only while it's in front. Otherwise VoiceOver would read it twice.
 
 ## Account
 
@@ -92,6 +137,9 @@ The screens are in `src/app/(app)/account/`, under the iPhone's own header with 
 - **Download My Data.** `src/account/export.ts` writes the export to a JSON file in the cache folder, opens the share sheet and deletes the file, even if sharing fails. A file left behind by a closed app is deleted at the next start. It's never logged. If the app locks or signs out before the share sheet opens, nothing is shared.
 - **Delete My Account.** Shows what blocks deletion, or takes the phrase `DELETE MY ACCOUNT`. A scheduled deletion shows its date and **Cancel Deletion**. A blocked one lists why and gives the date as the next try. One being processed can't be cancelled.
 - **About.** Version and build, the server when it isn't `bandwagon.club`, who built it, and Privacy and Terms on the build's server, opened in the browser.
+- **Trusted Adults.** `trusted-adults.tsx` lists `GET /api/v1/trusted-adults`: the household's trusted adults (which children, what they may do, when it ends), invitations still waiting, and the families you help. It reads again each time it comes to the front, and when a write it didn't send itself finishes, and keeps nothing once it closes, locks or the community changes. **Pause** and **Resume** send at once. **Remove**, **Cancel Invitation** and **Stop Helping This Family** ask first. Someone who manages no household sees only the families they help. Every permission and status has words in `src/rides/format.ts`, and a test fails when the saved API document gains one without them.
+- **Inviting.** `invite-trusted-adult.tsx` invites by email only, and the person accepts on the website. No permission or child is chosen for you, only your own children are offered, and a past end is never sent. The typed address lives in the form only. While an invitation is being sent the form is locked and both ways back are off. Afterwards only the server's masked hint is shown, and only for the invitation the answer's `invitationId` names. When that one isn't listed, no address or card is shown. Cancelling asks with the address in the question. When `emailSent` is false the screen says so and offers **Cancel Invitation** right there.
+- **After a Change.** These writes answer with the trusted adults lists, not the ride overview, so `useTrustedAction()` in `src/rides/useTrustedAction.ts` reads the overview again. That keeps who you may ask for a ride for up to date.
 
 ## Face ID Lock and the Privacy Cover
 
@@ -106,14 +154,18 @@ The screens are in `src/app/(app)/account/`, under the iPhone's own header with 
 
 `report(error, screen)` in `src/reporting/report.ts` sends `POST /api/v1/client-errors`. It holds the error's message and stack, the screen's route (such as `(app)/home`, never its values) and the app version.
 
-- **Cleaning.** `scrub()` removes email addresses, phone numbers, street addresses, runs of 20 or more token characters, six digit codes and quoted words with a space in them. A name that isn't quoted can't be recognized, so never put anything from the server or a person into an error's message.
+- **Cleaning.** `scrub()` removes email addresses, phone numbers, street addresses, runs of 20 or more token characters, six digit codes and quoted words with a space in them. A name that isn't quoted can't be recognized, so never put anything from the server or a person into an error's message. An `ApiError` is reported by its code and any code from Apple, never by its sentence.
 - **Limits.** At most 5 a minute. Offline, signed out, too many tries and unavailable are normal and aren't reported. A report that can't be sent is dropped.
 - **Who It Counts Against.** The sign-in token, and the App Attest key's ID for when the server no longer takes the token. With neither, nothing is sent.
 - **When.** A failure a screen shows only as "Something went wrong" is reported by `useFailureWords()` in `src/reporting/useFailureWords.ts`, which gives the words to show. Use it wherever a screen catches a failure. `ErrorBoundary` in `src/components/ErrorBoundary.tsx` reports a screen that breaks while drawing, and shows **Something Went Wrong** with **Try Again**. It sits under the lock.
 
 ## Accessibility
 
-`__tests__/accessibility.test.tsx` draws every screen and state and fails on a control with no label or role, a touch target under 44 points, a fixed or capped text size, or anything outside a scroll view. It also fails when a route file is added without being listed there. It can't judge how VoiceOver sounds or how large text looks, which the [Test Run](../../docs/mobile/PHASE-2-TEST-RUN.md) checks on a real iPhone.
+`__tests__/accessibility.test.tsx` draws every screen and state and fails on a control with no label or role, a touch target under 44 points, a fixed or capped text size, or anything outside a scroll view. It also fails when a route file is added without being listed there. It also fails on text with no color of its own, or under 4.5 to 1 against what's behind it, and `__tests__/accessibility-dark.test.tsx` runs the whole sweep again in Dark Mode. It can't judge how VoiceOver sounds or how large text looks, which the [Phase 2](../../docs/mobile/PHASE-2-TEST-RUN.md) and [Phase 3](../../docs/mobile/PHASE-3-TEST-RUN.md) test runs check on a real iPhone.
+
+## Where Ride Data May Go
+
+Names, addresses and notes stay in memory. `__tests__/strings.test.ts` fails when a file under `src/rides/`, `src/components/rides/`, `src/components/trusted/`, `src/app/(app)/rides/` or either trusted adult screen imports the Keychain, files, AsyncStorage or problem reporting, or uses `console`. The one exception is `useFailureWords()`, which only reports a failure shown as "Something went wrong", by the screen's route.
 
 ## Which Server a Build Uses
 
@@ -131,7 +183,7 @@ Passkeys work for `bandwagon.club`, and a build for another `bandwagon.club` hos
 
 ## The Saved API Document
 
-`src/api/types.ts` is written by hand, and `__tests__/api-types.test.ts` compares it with `__tests__/fixtures/openapi.json`, a saved copy of the server's OpenAPI document. When an API route changes, save a new copy and fix any type the test names. With `npm install` done in `apps/web`:
+`src/api/types.ts` is written by hand, and `__tests__/api-types.test.ts` compares it with `__tests__/fixtures/openapi.json`, a saved copy of the server's OpenAPI document. `apps/web/tests/api-v1-fixture-drift.test.ts` fails when the copy is out of date. When an API route changes, save a new copy and fix any type the test names. With `npm install` done in `apps/web`:
 
 ```powershell
 cd apps\web
@@ -143,7 +195,7 @@ node --experimental-strip-types -e "import('./src/lib/api-v1/openapi.ts').then(m
 There is no Mac in the loop. Builds run on Expo's build service and land in TestFlight.
 
 - **First build:** follow the [Setup Guide](../../docs/mobile/SETUP-GUIDE.md).
-- **Trying it on staging:** follow the [Phase 2 Test Run](../../docs/mobile/PHASE-2-TEST-RUN.md). It uses a `staging` build, installed from TestFlight.
+- **Trying it on staging:** follow the [Phase 2 Test Run](../../docs/mobile/PHASE-2-TEST-RUN.md), then the [Phase 3 Test Run](../../docs/mobile/PHASE-3-TEST-RUN.md) for rides. Both use a `staging` build, installed from TestFlight.
 - **Every build after that:** on GitHub, open **Actions**, pick **Mobile Build**, then **Run Workflow**. Pick the `production` or `staging` profile.
 
 ## House Rules

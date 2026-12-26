@@ -34,6 +34,10 @@ test("App Attest and Face ID are set up for the store", () => {
   expect(expo.ios?.infoPlist?.NSFaceIDUsageDescription).toBe("Use Face ID to Unlock BandWagon");
 });
 
+test("the only other app it may look for is Google Maps", () => {
+  expect(expo.ios?.infoPlist?.LSApplicationQueriesSchemes).toEqual(["comgooglemaps"]);
+});
+
 test("each build profile names its own server", () => {
   expect(eas.build.preview.env.EXPO_PUBLIC_API_BASE_URL).toBe("https://staging.bandwagon.club");
   expect(eas.build.production.env.EXPO_PUBLIC_API_BASE_URL).toBe("https://bandwagon.club");
@@ -85,6 +89,7 @@ test("every package added since the template is pinned exactly", () => {
   expect(added.map(([name]) => name)).toEqual(
     expect.arrayContaining([
       "@expo/app-integrity",
+      "@react-native-community/datetimepicker",
       "@types/node",
       "expo-application",
       "expo-device",

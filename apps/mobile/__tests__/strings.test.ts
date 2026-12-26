@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync, existsSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import ts from "typescript";
 
 import { t } from "../src/strings";
@@ -89,4 +89,104 @@ test("no screen file holds its own sentence", () => {
     sentences(readFileSync(path, "utf8")).map((text) => `${relative(root, path)}: ${text}`),
   );
   expect(offenders).toEqual([]);
+});
+
+test("no string holds an em dash", () => {
+  expect(Object.entries(strings).filter(([, text]) => text.includes("\u2014"))).toEqual([]);
+});
+
+// ---- Where Ride Data May Go ----
+// Names, addresses and notes are in these files. None of it is saved on the phone,
+// logged or put in a problem report.
+
+const RIDE_FILES = [
+  ...["src/rides", "src/components/rides", "src/components/trusted", "src/app/(app)/rides"].flatMap((dir) =>
+    screenFiles(join(root, dir)),
+  ),
+  // Home shows a part of the same overview.
+  join(root, "src/home/dashboard.ts"),
+  join(root, "src/app/(app)/home.tsx"),
+  join(root, "src/app/(app)/account/trusted-adults.tsx"),
+  join(root, "src/app/(app)/account/invite-trusted-adult.tsx"),
+];
+
+/** Places something can be saved or sent from. A path under src/ is one of the app's own. */
+const BARRED = [
+  /^expo-secure-store/,
+  /^expo-file-system/,
+  /async-storage/,
+  /^src\/reporting\//,
+  /^src\/session\/(keys|lock|freshInstall)$/,
+  /^src\/auth\/code$/,
+  /^src\/account\/export$/,
+  /^src\/integrity\/attest$/,
+];
+
+/**
+ * The one shared helper that may report. It sends a failure only when all the screen
+ * can say is "Something went wrong", with the screen's route and never its values, and
+ * a server problem goes by its code alone. No ride code hands it an address: see
+ * openMap() in AddressReveal.tsx.
+ */
+const ALLOWED = ["src/reporting/useFailureWords"];
+
+/** What a file imports or logs that could keep or send ride data. */
+function leaks(path: string, source: string): string[] {
+  const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const found: string[] = [];
+  const check = (name: string) => {
+    const from = name.startsWith(".") ? relative(root, join(dirname(path), name)) : name;
+    if (!ALLOWED.includes(from) && BARRED.some((barred) => barred.test(from))) found.push(from);
+  };
+  const visit = (node: ts.Node) => {
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) {
+      check((node.moduleSpecifier as ts.StringLiteral).text);
+    }
+    if (ts.isCallExpression(node) && ["require", "import"].includes(node.expression.getText())) {
+      const [name] = node.arguments;
+      if (name && ts.isStringLiteralLike(name)) check(name.text);
+    }
+    if (ts.isIdentifier(node) && node.text === "console") found.push("console");
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
+}
+
+test("the guard catches each way ride data could be kept or sent", () => {
+  const path = join(root, "src/rides/made-up.ts");
+  expect(
+    leaks(
+      path,
+      `
+        import * as SecureStore from "expo-secure-store";
+        import { File } from "expo-file-system/legacy";
+        import Storage from "@react-native-async-storage/async-storage";
+        import { report } from "../reporting/report";
+        export { KEYS } from "../session/keys";
+        const later = () => import("../account/export");
+        const attest = require("../integrity/attest");
+        console.log("a ride");
+      `,
+    ),
+  ).toEqual([
+    "expo-secure-store",
+    "expo-file-system/legacy",
+    "@react-native-async-storage/async-storage",
+    "src/reporting/report",
+    "src/session/keys",
+    "src/account/export",
+    "src/integrity/attest",
+    "console",
+  ]);
+  expect(leaks(path, 'import { useFailureWords } from "../reporting/useFailureWords";')).toEqual([]);
+});
+
+test("no ride file can save, log or report ride data", () => {
+  const names = RIDE_FILES.map((path) => relative(root, path));
+  // So a folder that moves can't leave this passing on nothing.
+  for (const name of ["src/rides/store.ts", "src/components/rides/AddressReveal.tsx", "src/app/(app)/rides/ask.tsx"]) {
+    expect(names).toContain(name);
+  }
+  expect(RIDE_FILES.flatMap((path) => leaks(path, readFileSync(path, "utf8")).map((leak) => `${relative(root, path)}: ${leak}`))).toEqual([]);
 });

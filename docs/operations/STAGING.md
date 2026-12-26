@@ -53,6 +53,7 @@ Key settings baked into the file:
    - `STAGING_POSTGRES_PASSWORD` (new random value)
    - `AUTH_SECRET`, `DATA_ENCRYPTION_KEY`, `LOOKUP_HASH_KEY` (new random values, 32+ characters, all different)
    - `SANDBOX_ALLOWED_PHONES`, `SANDBOX_ALLOWED_EMAILS` (your test phones and inboxes)
+   - `GOOGLE_MAPS_SERVER_API_KEY` (a staging key with the Geocoding API; without it, asking for a ride with an address fails)
    - `APP_URL` if the hostname differs from the default
    - Optional: `NEXT_PUBLIC_HELP_DESK_URL`, `NEXT_PUBLIC_STATUS_PAGE_URL` (mark as build variables)
 7. **Provider credentials, staging only:**

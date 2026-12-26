@@ -12,10 +12,15 @@ const SERVER_CODES = [
 ] as const;
 
 export type Problem = {
-  /** The server's codes, plus "offline" when no answer arrived. */
+  /**
+   * The server's codes, plus "offline" when the network failed. "unavailable" is also
+   * the app's own, for a server that takes too long or sends the app elsewhere.
+   */
   code: (typeof SERVER_CODES)[number] | "offline";
   message: string;
   retryAfterSeconds?: number;
+  /** What Apple's side called a failed App Attest step, for a problem report. */
+  appleCode?: string;
 };
 
 export class ApiError extends Error {
@@ -30,6 +35,10 @@ export class ApiError extends Error {
 
 export function offline(): ApiError {
   return new ApiError({ code: "offline", message: t("youAreOffline") });
+}
+
+export function notAnswering(): ApiError {
+  return new ApiError({ code: "unavailable", message: t("notAvailable") });
 }
 
 export function serverProblem(): ApiError {

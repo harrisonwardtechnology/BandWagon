@@ -29,12 +29,16 @@ const save = (name: KeychainKey, keyId: string) =>
 
 const errorCode = (error: unknown) => (error as { code?: unknown } | null)?.code;
 
-const appleUnavailable = () => new ApiError({ code: "unavailable", message: t("integrityAppleUnavailable") });
+const appleUnavailable = (appleCode?: string) =>
+  new ApiError({ code: "unavailable", message: t("integrityAppleUnavailable"), appleCode });
 
-/** Turns a failure from Apple's side into the shape the screens handle. */
+/** Turns a failure from Apple's side into the shape the screens handle, with Apple's code kept on it. */
 function appleProblem(error: unknown): ApiError {
   if (error instanceof ApiError) return error;
-  return errorCode(error) === SERVER_UNAVAILABLE ? appleUnavailable() : serverProblem();
+  const code = errorCode(error);
+  const appleCode = typeof code === "string" ? code : undefined;
+  if (appleCode === SERVER_UNAVAILABLE) return appleUnavailable(appleCode);
+  return new ApiError({ ...serverProblem().problem, appleCode });
 }
 
 /**

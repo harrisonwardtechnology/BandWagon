@@ -48,6 +48,9 @@ const answers = [
   ["CodeVerifyResponse", "/api/v1/auth/passkey/verify", "post"],
   ["PasskeyOptionsResponse", "/api/v1/auth/passkey/options", "post"],
   ["AttestChallengeResponse", "/api/v1/attest/challenge", "post"],
+  ["TrustedAdultsResponse", "/api/v1/trusted-adults", "get"],
+  ["TrustedAdultInviteResponse", "/api/v1/trusted-adults", "post"],
+  ["LocationViewResponse", "/api/v1/locations/{id}/view", "post"],
 ] as const;
 
 /** The names that no longer match, checked by compiling one small file next to types.ts. */

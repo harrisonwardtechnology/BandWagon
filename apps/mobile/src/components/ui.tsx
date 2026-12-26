@@ -29,15 +29,21 @@ const palette = {
 
 export const useColors = () => palette[useColorScheme() === "dark" ? "dark" : "light"];
 
-type ScreenProps = { testID: string; children: ReactNode; refreshControl?: ScrollViewProps["refreshControl"] };
+type ScreenProps = {
+  testID: string;
+  children: ReactNode;
+  refreshControl?: ScrollViewProps["refreshControl"];
+  /** Starts at the top, for a list. Otherwise a short screen sits in the middle. */
+  top?: boolean;
+};
 
-export function Screen({ testID, children, refreshControl }: ScreenProps) {
+export function Screen({ testID, children, refreshControl, top = false }: ScreenProps) {
   const colors = useColors();
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
       <ScrollView
         testID={testID}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, top && styles.top]}
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets
         refreshControl={refreshControl}
@@ -93,12 +99,14 @@ type ButtonProps = {
   onPress: () => void;
   disabled?: boolean;
   plain?: boolean;
+  /** For the one main step, easy to hit in a parked car. */
+  large?: boolean;
   /** For VoiceOver, when the words on the button don't say enough on their own. */
   accessibilityLabel?: string;
 };
 
 /** `plain` is the quieter text-only kind. */
-export function Button({ label, onPress, disabled = false, plain = false, accessibilityLabel = label }: ButtonProps) {
+export function Button({ label, onPress, disabled = false, plain = false, large = false, accessibilityLabel = label }: ButtonProps) {
   const colors = useColors();
   return (
     <Pressable
@@ -107,9 +115,9 @@ export function Button({ label, onPress, disabled = false, plain = false, access
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={[styles.button, !plain && { backgroundColor: colors.accent }, disabled && styles.disabled]}
+      style={[styles.button, large && styles.large, !plain && { backgroundColor: colors.accent }, disabled && styles.disabled]}
     >
-      <Text style={[styles.buttonText, { color: plain ? colors.title : colors.onAccent }, plain && styles.underlined]}>
+      <Text style={[styles.buttonText, { color: plain ? colors.title : colors.onAccent }, plain && styles.underlined, large && styles.largeText]}>
         {label}
       </Text>
     </Pressable>
@@ -140,6 +148,7 @@ export function Busy({ busy }: { busy: boolean }) {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   content: { flexGrow: 1, justifyContent: "center", padding: 24, gap: 16 },
+  top: { justifyContent: "flex-start" },
   title: { fontSize: 28, fontWeight: "700", textAlign: "center" },
   body: { fontSize: 17, textAlign: "center" },
   field: { gap: 8 },
@@ -147,6 +156,8 @@ const styles = StyleSheet.create({
   input: { minHeight: 44, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, fontSize: 17 },
   button: { minHeight: 44, minWidth: 44, borderRadius: 12, paddingHorizontal: 24, paddingVertical: 12, justifyContent: "center" },
   buttonText: { fontSize: 17, fontWeight: "600", textAlign: "center" },
+  large: { minHeight: 72 },
+  largeText: { fontSize: 24, fontWeight: "700" },
   underlined: { textDecorationLine: "underline" },
   disabled: { opacity: 0.5 },
   link: { minHeight: 44, minWidth: 44, justifyContent: "center" },

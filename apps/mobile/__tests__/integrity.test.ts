@@ -152,6 +152,14 @@ describe("ensureAttestedKey", () => {
     expect(mockApple.generateKeyAsync).toHaveBeenCalledTimes(1);
   });
 
+  test.each([
+    ["ERR_APP_INTEGRITY_SERVER_UNAVAILABLE", "unavailable"],
+    ["ERR_APP_INTEGRITY_UNKNOWN", "server_problem"],
+  ])("Apple's %s stays on the problem", async (appleCode, code) => {
+    mockApple.attestKeyAsync.mockRejectedValueOnce(appleError(appleCode));
+    await expect(ensureAttestedKey()).rejects.toMatchObject({ problem: { code, appleCode } });
+  });
+
   test("any other attestation error discards the key", async () => {
     mockApple.attestKeyAsync.mockRejectedValueOnce(appleError("ERR_APP_INTEGRITY_INVALID_KEY"));
 

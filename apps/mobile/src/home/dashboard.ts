@@ -1,130 +1,93 @@
-// What Home shows, and how it is fetched. It lives in memory only.
-import { useCallback, useEffect, useRef, useState } from "react";
-import { AppState } from "react-native";
+// What Home shows of the ride overview, which src/rides/store.ts fetches and holds.
+import { useState } from "react";
 
-import { ApiError } from "../api/problem";
-import type { Dashboard, DashboardResponse } from "../api/types";
+import type { RideOverview } from "../api/types";
+import { isWholeDay, rideInstant, rideWhen } from "../rides/format";
+import { useRides } from "../rides/store";
+import { useNow } from "../rides/useNow";
 import { useSession } from "../session/SessionProvider";
-import { authedRequest } from "../session/store";
+import { t } from "../strings";
 
-type Event = Dashboard["events"][number];
-type Ride = Dashboard["rides"][number];
+type Event = RideOverview["events"][number];
+type Ride = RideOverview["rides"][number];
 
 const DAY = 24 * 60 * 60 * 1000;
-// The statuses the website counts as "Active Ride Requests" on its product home,
-// apps/web/src/app/app/page.tsx. Keep the two the same.
-const STILL_OPEN: Dashboard["requests"][number]["status"][] = ["open", "pending_approval", "matched"];
 const UNDER_WAY: Ride["status"][] = ["driver_en_route", "arrived", "picked_up"];
 
-export const rideTime = (ride: Ride) => ride.scheduled_pickup_at ?? ride.event_starts_at;
+/** Still waiting, for a driver or a guardian. A matched request is shown as its ride. */
+export const isWaiting = ({ status }: RideOverview["requests"][number]) =>
+  status === "open" || status === "pending_approval";
 
-/**
- * The calendar day of an all-day event, at midnight on this phone. Calendars store
- * it as midnight UTC, which in America would otherwise read as the day before.
- */
-export function eventDay(startsAt: string): Date {
-  const at = new Date(startsAt);
-  return at.getUTCHours() === 0 && at.getUTCMinutes() === 0
-    ? new Date(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate())
-    : new Date(at.getFullYear(), at.getMonth(), at.getDate());
+const timed = ({ startsAt, allDay }: Event) => ({ eventStartsAt: startsAt, eventAllDay: allDay });
+
+/** The moment to sort an event by. Zero for one with no start, which is only ever sorted with its like. */
+const eventAt = (event: Event) => rideInstant(timed(event))?.getTime() ?? 0;
+
+/** Midnight this morning, on this phone. */
+const startOfDay = (now: number) => new Date(now).setHours(0, 0, 0, 0);
+
+/** An all-day event is still to come for its whole day. */
+const hasStarted = (event: Event, now: number) =>
+  event.startsAt !== null && eventAt(event) < (event.allDay ? startOfDay(now) : now);
+
+/** When an event is, its day alone when it lasts all day, and that it has started once it has. */
+export function eventWhen(event: Event, now: number): string {
+  const when = rideWhen(timed(event));
+  return hasStarted(event, now) ? t("eventStarted").replace("{when}", () => when) : when;
 }
 
+/** The events that haven't started, the soonest first. An all-day one stays for its whole day. */
+export const upcomingEvents = (events: Event[], now: number): Event[] =>
+  events
+    .filter((event) => event.startsAt !== null && !hasStarted(event, now))
+    .sort((a, b) => eventAt(a) - eventAt(b));
+
+/**
+ * Every event the server sent, since a ride home is asked for once one is under way:
+ * the ones to come, then any with no start, then the started ones, the latest first.
+ */
+export const listedEvents = (events: Event[], now: number): Event[] => [
+  ...upcomingEvents(events, now),
+  ...events.filter((event) => event.startsAt === null),
+  ...events.filter((event) => hasStarted(event, now)).sort((a, b) => eventAt(b) - eventAt(a)),
+];
+
 /** The next event, the next ride and how many of the family's requests are still open. */
-export function summarize({ events, rides, requests }: Dashboard, now = new Date()) {
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const upcoming = (event: Event) =>
-    event.starts_at !== null &&
-    (event.all_day ? eventDay(event.starts_at) >= today : new Date(event.starts_at) >= now);
-  const nextEvent =
-    events.filter(upcoming).sort((a, b) => Date.parse(a.starts_at!) - Date.parse(b.starts_at!))[0] ?? null;
+export function summarize({ events, rides, requests }: RideOverview, now: number) {
+  const nextEvent = upcomingEvents(events, now)[0] ?? null;
 
   // A ride under way comes first. A day-old one was never marked finished.
   const rank = (ride: Ride) => (UNDER_WAY.includes(ride.status) ? 0 : 1);
+  const today = startOfDay(now);
   const nextRide =
     rides
       .filter((ride) => {
-        const time = rideTime(ride);
-        if (!time) return false;
-        const at = Date.parse(time);
-        if (UNDER_WAY.includes(ride.status)) return at >= now.getTime() - DAY;
-        return ride.status === "confirmed" && at >= now.getTime();
+        const at = rideInstant(ride)?.getTime();
+        if (at === undefined) return false;
+        if (UNDER_WAY.includes(ride.status)) return at >= now - DAY;
+        // With only an all-day event's day to go by, it's still to come all that day.
+        return ride.status === "confirmed" && at >= (isWholeDay(ride) ? today : now);
       })
-      .sort((a, b) => rank(a) - rank(b) || Date.parse(rideTime(a)!) - Date.parse(rideTime(b)!))[0] ?? null;
+      .sort((a, b) => rank(a) - rank(b) || rideInstant(a)!.getTime() - rideInstant(b)!.getTime())[0] ?? null;
 
-  const openRequests = requests.filter((request) => STILL_OPEN.includes(request.status)).length;
+  const openRequests = requests.filter(isWaiting).length;
   return { nextEvent, nextRide, openRequests };
 }
 
-type Answer = { communityId: string } & (
-  | { summary: ReturnType<typeof summarize>; problem?: undefined }
-  | { summary?: undefined; problem: "offline" | "unavailable" }
-);
+/** The summary of the shared ride overview, for the community on screen. */
+export function useDashboard() {
+  const { communityId } = useSession();
+  const { overview, state, refresh: ask } = useRides();
+  const now = useNow();
+  const summary = overview ? summarize(overview, now) : null;
 
-/** Goes up each time the app comes back from the background. */
-function useReturns(): number {
-  const [returns, setReturns] = useState(0);
-  useEffect(() => {
-    let away = false;
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "background") away = true;
-      if (state !== "active" || !away) return;
-      away = false;
-      setReturns((count) => count + 1);
-    });
-    return () => subscription.remove();
-  }, []);
-  return returns;
-}
-
-/** The dashboard for one community. An answer for any other community is never returned. */
-export function useDashboard(communityId: string | null) {
-  const [answer, setAnswer] = useState<Answer | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-  // Goes up with each request, so only the newest one's answer is kept.
-  const latest = useRef(0);
-
-  const load = useCallback(async () => {
-    const mine = ++latest.current;
-    if (!communityId) return;
-    let next: Answer;
-    try {
-      const { dashboard } = await authedRequest<DashboardResponse>("/api/v1/dashboard", {
-        organizationId: communityId,
-      });
-      next = { communityId, summary: summarize(dashboard as Dashboard) };
-    } catch (error) {
-      const offline = error instanceof ApiError && error.problem.code === "offline";
-      next = { communityId, problem: offline ? "offline" : "unavailable" };
-    }
-    if (mine !== latest.current) return;
-    setAnswer(next);
-    setRefreshing(false);
-  }, [communityId]);
-
-  useEffect(() => {
-    setRefreshing(false);
-    void load();
-  }, [load]);
-
-  // Asked again once for each return. One that ends at the lock waits for the unlock.
-  const { status } = useSession();
-  const returns = useReturns();
-  const answered = useRef(0);
-  useEffect(() => {
-    if (status !== "signedIn" || returns === answered.current) return;
-    answered.current = returns;
-    void load();
-  }, [status, returns, load]);
-
-  const refresh = () => {
-    setRefreshing(true);
-    void load();
-  };
-  /** Back to loading, then ask again. */
-  const retry = () => {
-    setAnswer(null);
-    void load();
+  // Kept by community, so a pull in one doesn't spin on in the next.
+  const [pulled, setPulled] = useState<string | null>(null);
+  const refresh = async () => {
+    setPulled(communityId);
+    await ask();
+    setPulled((before) => (before === communityId ? null : before));
   };
 
-  return { answer: answer?.communityId === communityId ? answer : null, refreshing, refresh, retry };
+  return { summary, now, state, refreshing: pulled !== null && pulled === communityId, refresh: () => void refresh() };
 }
