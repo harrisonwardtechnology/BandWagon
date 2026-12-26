@@ -3,6 +3,7 @@ import { StatusBar } from "expo-status-bar";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { LockScreen, PrivacyCover } from "../components/LockScreen";
 import { PasskeyOffer } from "../components/PasskeyOffer";
 import { apiBaseUrl } from "../config";
 import { SessionProvider, useSession } from "../session/SessionProvider";
@@ -48,17 +49,20 @@ function SessionCover() {
   );
 }
 
-/** Signed in sees the app, and anyone else sees Sign In. */
+/** Signed in sees the app, and anyone else sees Sign In. A lock covers either. */
 function Screens() {
-  const signedIn = useSession().status === "signedIn";
+  const { status, account } = useSession();
+  const signedIn = status === "signedIn";
+  // Locked while signed in keeps the screens where they were, under the lock.
+  const inApp = signedIn || (status === "locked" && account !== null);
   return (
     <>
       <Stack screenOptions={{ headerShown: false }}>
-        <Stack.Protected guard={signedIn}>
+        <Stack.Protected guard={inApp}>
           <Stack.Screen name="index" />
           <Stack.Screen name="(app)" />
         </Stack.Protected>
-        <Stack.Protected guard={!signedIn}>
+        <Stack.Protected guard={!inApp}>
           <Stack.Screen name="(auth)" />
         </Stack.Protected>
       </Stack>
@@ -67,12 +71,18 @@ function Screens() {
   );
 }
 
+function Lock() {
+  return useSession().status === "locked" ? <LockScreen /> : null;
+}
+
 export default function RootLayout() {
   return (
     <SessionProvider>
       <StatusBar style="auto" />
       <Screens />
       <SessionCover />
+      <Lock />
+      <PrivacyCover />
     </SessionProvider>
   );
 }

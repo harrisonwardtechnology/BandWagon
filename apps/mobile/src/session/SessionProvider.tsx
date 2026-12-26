@@ -1,9 +1,11 @@
 // The one place a screen learns who is signed in.
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { AppState } from "react-native";
 
+import { removeExport } from "../account/export";
 import { ApiError } from "../api/problem";
 import type { Account, Community, SessionResponse } from "../api/types";
-import { lockEnabled, unlock as askToUnlock } from "./lock";
+import { LOCK_AFTER_MS, lockEnabled, lockIsOn, unlock as askToUnlock } from "./lock";
 import {
   authedRequest,
   clearToken,
@@ -55,6 +57,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<State>(LOADING);
   // Goes up whenever who is signed in changes, so a slow answer for before is dropped.
   const latest = useRef(0);
+  const status = useRef(state.status);
+  status.current = state.status;
 
   const showSignedOut = useCallback(() => {
     latest.current += 1;
@@ -97,18 +101,44 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const stopListening = onSignedOut(showSignedOut);
     const start = async () => {
       const mine = ++latest.current;
+      try {
+        removeExport();
+      } catch {
+        // Nothing to do here: the next download replaces the file and removes it.
+      }
+      // Read even when signed out, so a later sign-in locks too.
+      // If it can't be read, stay locked rather than show the account.
+      const locked = await lockEnabled().catch(() => true);
       const token = await readToken().catch(() => null);
       if (mine !== latest.current) return;
       if (!token) return showSignedOut();
-      // If the setting can't be read, stay locked rather than show the account.
-      const locked = await lockEnabled().catch(() => true);
-      if (mine !== latest.current) return;
       if (locked) setState({ ...SIGNED_OUT, status: "locked" });
       else await load();
     };
     void start();
     return stopListening;
   }, [load, showSignedOut]);
+
+  // Locks when the person comes back after being away. "inactive" alone, such as
+  // a system sheet or a glance at the app switcher, isn't being away.
+  useEffect(() => {
+    let leftAt: number | null = null;
+    const subscription = AppState.addEventListener("change", (next) => {
+      if (next === "background") leftAt ??= Date.now();
+      if (next !== "active" || leftAt === null) return;
+      const away = Date.now() - leftAt;
+      leftAt = null;
+      // A clock set back while away counts as long enough.
+      if (!lockIsOn() || (away >= 0 && away < LOCK_AFTER_MS)) return;
+      // A session still loading is dropped, and loaded again after unlocking.
+      if (status.current === "loading") latest.current += 1;
+      setState((before) => {
+        if (before.status === "signedIn") return { ...before, status: "locked" };
+        return before.status === "loading" ? { ...SIGNED_OUT, status: "locked" } : before;
+      });
+    });
+    return () => subscription.remove();
+  }, []);
 
   const signIn = async (token: string) => {
     try {
@@ -154,7 +184,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (state.status !== "locked") return true;
     const mine = latest.current;
     const unlocked = await askToUnlock().catch(() => false);
-    if (unlocked && mine === latest.current) await load();
+    if (unlocked && mine === latest.current) {
+      // Locked while signed in: what was on screen is still there underneath.
+      if (state.account) setState((before) => (before.status === "locked" ? { ...before, status: "signedIn" } : before));
+      else await load();
+    }
     return unlocked;
   };
 

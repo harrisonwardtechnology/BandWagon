@@ -20,7 +20,7 @@ const secureStore = jest.requireMock("expo-secure-store") as {
   deleteItemAsync: jest.Mock;
 };
 
-jest.mock("../src/session/lock", () => ({ lockEnabled: jest.fn(), unlock: jest.fn() }));
+jest.mock("../src/session/lock", () => ({ lockEnabled: jest.fn(), unlock: jest.fn(), lockIsOn: () => false }));
 const lockEnabledMock = jest.mocked(lockEnabled);
 const unlockMock = jest.mocked(unlock);
 
@@ -414,7 +414,6 @@ test("a lock setting that can't be read keeps the app locked", async () => {
 test("the lock starts off", async () => {
   const real = jest.requireActual("../src/session/lock") as typeof import("../src/session/lock");
   expect(await real.lockEnabled()).toBe(false);
-  expect(await real.unlock()).toBe(true);
 });
 
 test("the layout shows loading, then the screens", async () => {

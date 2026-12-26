@@ -2,16 +2,12 @@
 import { useState } from "react";
 import { AccessibilityInfo, StyleSheet, View } from "react-native";
 
-import { ApiError } from "../api/problem";
-import { signInMessage } from "../auth/message";
+import { addPasskeyMessage } from "../auth/message";
 import { endOffer, passkeyOffered } from "../auth/offer";
 import { addPasskey } from "../auth/passkey";
 import { useAttempt } from "../auth/useAttempt";
 import { t } from "../strings";
 import { Body, Busy, Button, ErrorText, Screen, Title } from "./ui";
-
-const explain = (error: unknown) =>
-  error instanceof ApiError && error.problem.code === "not_allowed" ? t("signInAgainToAddPasskey") : signInMessage(error);
 
 export function PasskeyOffer() {
   const [open, setOpen] = useState(passkeyOffered);
@@ -27,7 +23,7 @@ export function PasskeyOffer() {
       await addPasskey();
       AccessibilityInfo.announceForAccessibility(t("passkeyAdded"));
       close();
-    }, explain);
+    }, addPasskeyMessage);
 
   return (
     // Modal to VoiceOver, so it can't reach the screen underneath.

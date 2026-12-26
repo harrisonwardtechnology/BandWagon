@@ -27,6 +27,9 @@ export default function SignIn() {
     });
   }, [status, supported, router]);
 
+  // A locked phone shows the lock and nothing else.
+  if (status === "locked") return null;
+
   if (!supported) {
     return (
       <Screen testID="sign-in-scroll">

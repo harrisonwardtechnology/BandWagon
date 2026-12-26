@@ -4,7 +4,7 @@
 
 The native iPhone app for BandWagon, for parents, kids and drivers. Community admin stays on the website.
 
-**Status:** Phase 2. You can sign in with a passkey or with a code sent by email or text. Signed in, there are five tabs. Home shows the next event, your next ride and your open requests, and you can switch communities. Account shows your name and signs you out. Rides, Ride Pass and Alerts say they're coming in later phases. Screenshots get added here in Phase 2, when there are real screens to show.
+**Status:** Phase 2. You can sign in with a passkey or with a code sent by email or text. Signed in, there are five tabs. Home shows the next event, your next ride and your open requests, and you can switch communities. Account has your phones, passkeys, the Face ID lock, your data and account deletion, About and Sign Out. Rides, Ride Pass and Alerts say they're coming in later phases. Screenshots get added here in Phase 2, when there are real screens to show.
 
 ## Where Things Are
 
@@ -18,8 +18,9 @@ The native iPhone app for BandWagon, for parents, kids and drivers. Community ad
 | `src/auth/` | Sign-in by passkey and by code, and the messages for when it fails |
 | `src/components/` | Pieces the screens share, the community switcher and the offer to add a passkey |
 | `src/home/` | What Home shows and how it's fetched |
+| `src/account/` | Loading and messages for the Account screens, and Download My Data |
 | `src/theme.ts` | A community's colors and the contrast check |
-| `src/session/` | The sign-in token, who is signed in, and signed-in requests |
+| `src/session/` | The sign-in token, who is signed in, signed-in requests and the Face ID lock |
 | `src/integrity/` | App Attest: the phone's registered key and the headers that sign a request |
 | `src/strings/en.ts` | Every label the app shows |
 | `src/strings/index.ts` | `t(key)`, the one way screens read a label |
@@ -51,7 +52,7 @@ It registers a key the first time, signs a fresh challenge for every request, se
 
 Make signed-in requests with `authedRequest()` from `src/session/store.ts`. It adds the token and the community header. If the server answers `not_signed_in`, the token is cleared, the app signs out and nothing is retried. `signOut()` always signs the app out. It rejects if the Keychain won't delete or blank the token, so the screen calling it has to catch that.
 
-The Keychain holds the token and the ID of the last community picked (plus a pending sign-in code's challenge, below). `src/session/lock.ts` says the Face ID lock is off until the lock is built.
+The Keychain holds the token, the ID of the last community picked and whether the Face ID lock is on (plus a pending sign-in code's challenge, below).
 
 ## Signing In
 
@@ -73,6 +74,24 @@ The server only takes `label` and `appVersion` about the phone, and the label is
 - **Communities.** The header button opens a sheet of your other communities. With one community there's no button.
 - **Colors.** `communityColors()` in `src/theme.ts` puts white or navy on the community's color, whichever reads better. Under 4.5 to 1 it uses navy and gold. Only the Home header uses it.
 - **In Place of Content.** `StateScreen` covers offline, unavailable, no communities and coming soon.
+
+## Account
+
+The screens are in `src/app/(app)/account/`, under the iPhone's own header with its Back button.
+
+- **Your Phones.** `GET /api/v1/devices`. The one you're using says "This iPhone". **Remove** asks first, and removing this iPhone signs it out.
+- **Passkeys.** Adds a passkey to this iPhone. The server allows it for 10 minutes after sign-in.
+- **Download My Data.** `src/account/export.ts` writes the export to a JSON file in the cache folder, opens the share sheet and deletes the file, even if sharing fails. A file left behind by a closed app is deleted at the next start. It's never logged.
+- **Delete My Account.** Shows what blocks deletion, or takes the phrase `DELETE MY ACCOUNT`. A scheduled deletion shows its date and **Cancel Deletion**.
+- **About.** Version and build, who built it, and Privacy and Terms on the build's server, opened in the browser.
+
+## Face ID Lock and the Privacy Cover
+
+- **The setting.** Turning it on takes a successful Face ID. `src/session/lock.ts` keeps it in the Keychain.
+- **When It Locks.** At start, and on coming back after 60 seconds or more in the background. `LockScreen` has **Try Again** and **Sign Out**, and signing out needs no unlock. iOS offers the passcode if Face ID keeps failing.
+- **The Cover.** Whether the lock is on or not, a blank cover is drawn while the app isn't active, so the app switcher shows nothing.
+- **System Sheets.** The passkey and Face ID prompts make the app "inactive". Wrap any call that opens a system sheet in `withSystemSheet()` from `src/session/sheets.ts`, so the cover doesn't draw over it. The cover still draws if the app goes to the background.
+- **Above Everything.** Both use `FullWindowOverlay` from `react-native-screens`, so they sit over sheets and modals too. Jest can't show how that looks. It needs a check on a real iPhone.
 
 ## Which Server a Build Uses
 

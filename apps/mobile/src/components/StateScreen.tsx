@@ -1,9 +1,9 @@
 // What a screen shows instead of its content.
-import { Alert, Linking, Pressable, StyleSheet, Text, View, type ScrollViewProps } from "react-native";
+import { StyleSheet, View, type ScrollViewProps } from "react-native";
 
 import { apiBaseUrl } from "../config";
 import { t, type StringKey } from "../strings";
-import { Body, Busy, Button, Screen, Title, useColors } from "./ui";
+import { Body, Busy, Button, Screen, Title, WebLink } from "./ui";
 
 export type StateKind = "offline" | "unavailable" | "empty" | "comingSoon";
 
@@ -23,20 +23,6 @@ const TITLES: Partial<Record<StateKind, StringKey>> = {
   empty: "noCommunities",
 };
 
-function WebsiteLink() {
-  const colors = useColors();
-  return (
-    <Pressable
-      accessibilityRole="link"
-      accessibilityLabel={t("openWebsite")}
-      onPress={() => void Linking.openURL(apiBaseUrl()).catch(() => Alert.alert(t("somethingWentWrong")))}
-      style={styles.link}
-    >
-      <Text style={[styles.linkText, { color: colors.title }]}>{t("openWebsite")}</Text>
-    </Pressable>
-  );
-}
-
 /** The words and the button, for a screen that already scrolls. `empty` means no communities. */
 export function StateMessage({ kind, onRetry, title, message, busy = false }: Props) {
   const key = TITLES[kind];
@@ -46,7 +32,7 @@ export function StateMessage({ kind, onRetry, title, message, busy = false }: Pr
     <View style={styles.message}>
       {heading ? <Title>{heading}</Title> : null}
       {text ? <Body>{text}</Body> : null}
-      {kind === "empty" ? <WebsiteLink /> : null}
+      {kind === "empty" ? <WebLink label={t("openWebsite")} url={apiBaseUrl()} /> : null}
       <Busy busy={busy} />
       {onRetry ? (
         <Button label={t(kind === "empty" ? "checkAgain" : "tryAgain")} onPress={onRetry} disabled={busy} />
@@ -70,6 +56,4 @@ export function StateScreen({
 
 const styles = StyleSheet.create({
   message: { gap: 16 },
-  link: { minHeight: 44, minWidth: 44, justifyContent: "center" },
-  linkText: { fontSize: 17, fontWeight: "600", textAlign: "center", textDecorationLine: "underline" },
 });

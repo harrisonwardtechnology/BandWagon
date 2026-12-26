@@ -1,0 +1,72 @@
+import { useState } from "react";
+import { Alert, StyleSheet, View } from "react-native";
+
+import { actionMessage } from "../../../account/message";
+import { useLoad } from "../../../account/useLoad";
+import { ApiError } from "../../../api/problem";
+import type { DevicesResponse } from "../../../api/types";
+import { StateMessage } from "../../../components/StateScreen";
+import { Body, Busy, Button, ErrorText, Screen, Title, useColors } from "../../../components/ui";
+import { useSession } from "../../../session/SessionProvider";
+import { authedRequest } from "../../../session/store";
+import { t } from "../../../strings";
+
+type Phone = DevicesResponse["devices"][number];
+
+export default function Phones() {
+  const colors = useColors();
+  const { signOut } = useSession();
+  const { data, problem, loading, load } = useLoad<DevicesResponse>("/api/v1/devices");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const remove = async (phone: Phone) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await authedRequest(`/api/v1/devices/${encodeURIComponent(phone.id)}`, { method: "DELETE" });
+    } catch (failure) {
+      // Already gone is as good as removed, and the list below shows it.
+      if (!(failure instanceof ApiError && failure.problem.code === "not_found")) {
+        setError(actionMessage(failure));
+        setBusy(false);
+        return;
+      }
+    }
+    // Removing this iPhone signs it out here too.
+    if (phone.current) return signOut().catch(() => Alert.alert(t("somethingWentWrong")));
+    await load();
+    setBusy(false);
+  };
+
+  const ask = (phone: Phone) =>
+    Alert.alert(t("removePhoneTitle"), t(phone.current ? "removeThisPhoneText" : "removePhoneText"), [
+      { text: t("cancel"), style: "cancel" },
+      { text: t("removePhone"), style: "destructive", onPress: () => void remove(phone) },
+    ]);
+
+  return (
+    <Screen testID="phones-scroll">
+      {problem ? <StateMessage kind={problem} onRetry={() => void load()} busy={loading} /> : <Busy busy={loading || busy} />}
+      <ErrorText message={error} />
+      {data?.devices.map((phone) => (
+        <View key={phone.id} style={[styles.card, { backgroundColor: colors.field }]}>
+          <Title>{phone.label}</Title>
+          {phone.current ? <Body>{t("thisIphone")}</Body> : null}
+          {phone.signedIn ? null : <Body>{t("signedOutPhone")}</Body>}
+          <Button
+            label={t("removePhone")}
+            accessibilityLabel={t("removeNamedPhone").replace("{name}", () => phone.label)}
+            onPress={() => ask(phone)}
+            disabled={busy}
+            plain
+          />
+        </View>
+      ))}
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: { borderRadius: 12, padding: 16, gap: 8 },
+});

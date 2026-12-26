@@ -4,6 +4,8 @@ import { useEffect, type ReactNode } from "react";
 import {
   AccessibilityInfo,
   ActivityIndicator,
+  Alert,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -85,15 +87,22 @@ export function Field({ label, ...props }: TextInputProps & { label: string }) {
   );
 }
 
-type ButtonProps = { label: string; onPress: () => void; disabled?: boolean; plain?: boolean };
+type ButtonProps = {
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  plain?: boolean;
+  /** For VoiceOver, when the words on the button don't say enough on their own. */
+  accessibilityLabel?: string;
+};
 
 /** `plain` is the quieter text-only kind. */
-export function Button({ label, onPress, disabled = false, plain = false }: ButtonProps) {
+export function Button({ label, onPress, disabled = false, plain = false, accessibilityLabel = label }: ButtonProps) {
   const colors = useColors();
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
@@ -102,6 +111,21 @@ export function Button({ label, onPress, disabled = false, plain = false }: Butt
       <Text style={[styles.buttonText, { color: plain ? colors.title : colors.onAccent }, plain && styles.underlined]}>
         {label}
       </Text>
+    </Pressable>
+  );
+}
+
+/** Opens a web page in the browser. */
+export function WebLink({ label, url }: { label: string; url: string }) {
+  const colors = useColors();
+  return (
+    <Pressable
+      accessibilityRole="link"
+      accessibilityLabel={label}
+      onPress={() => void Linking.openURL(url).catch(() => Alert.alert(t("somethingWentWrong")))}
+      style={styles.link}
+    >
+      <Text style={[styles.buttonText, styles.underlined, { color: colors.title }]}>{label}</Text>
     </Pressable>
   );
 }
@@ -123,4 +147,5 @@ const styles = StyleSheet.create({
   buttonText: { fontSize: 17, fontWeight: "600", textAlign: "center" },
   underlined: { textDecorationLine: "underline" },
   disabled: { opacity: 0.5 },
+  link: { minHeight: 44, minWidth: 44, justifyContent: "center" },
 });
