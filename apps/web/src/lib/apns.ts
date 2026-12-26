@@ -33,6 +33,10 @@ const TIMEOUTS = { connectMs: 3_000, answerMs: 5_000 };
 const PROVIDER_TOKEN_MS = 50 * 60_000;
 /** Signing again at once after a refusal would be one new provider token for each alert. */
 const AFTER_REFUSAL_MS = 60_000;
+/** The network can drop a quiet connection without either end hearing of it, and the next alert would wait on it for nothing. */
+const QUIET_CONNECTION_MS = 5 * 60_000;
+/** One ride can cause several alerts in a row, and each would wait again for an Apple that can't be reached. */
+const AFTER_UNREACHABLE_MS = 30_000;
 const REPORT_EVERY_MS = 60 * 60_000;
 const HOUR_SECONDS = 60 * 60;
 const KEY_ID = /^[A-Z0-9]{10}$/;
@@ -60,8 +64,8 @@ function readConfig(env: ApnsEnv): { config: Config | null; problems: string[] }
   const appId = buildAppleAppSiteAssociation({ teamId: env.APPLE_TEAM_ID, bundleId: env.IOS_BUNDLE_ID })?.webcredentials.apps[0];
 
   const problems: string[] = [];
-  // Compared exactly, like APP_ATTEST_MODE, so a typo leaves it off.
-  if (env.APNS_MODE !== "on") problems.push("APNS_MODE is not on.");
+  // Only a space or line break around it is forgiven. Any other typo leaves it off.
+  if (env.APNS_MODE?.trim() !== "on") problems.push("APNS_MODE is not on.");
   if (!KEY_ID.test(keyId)) problems.push("APNS_KEY_ID is missing or is not 10 capital letters and digits.");
   if (!key) problems.push("APNS_PRIVATE_KEY is missing or is not a P-256 private key in PEM form.");
   if (!appId) problems.push("APPLE_TEAM_ID or IOS_BUNDLE_ID is missing or badly formed.");
@@ -108,26 +112,32 @@ function providerToken(host: string, config: Config, now: number): string | null
 // The connection
 
 type Waiting = { stream: ClientHttp2Stream; giveUp: () => void };
-type Connection = { session: ClientHttp2Session; ready: Promise<boolean>; waiting: Set<Waiting> };
+/** lastHeard is when Apple last answered on it, or when it was opened. */
+type Connection = { session: ClientHttp2Session; ready: Promise<boolean>; waiting: Set<Waiting>; lastHeard: number };
 const connections = new Map<string, Connection>();
+/** When each host last couldn't be reached. Any answer from it clears this. */
+const unreachableAt = new Map<string, number>();
 
 /**
- * The open connection to a host, or a new one. It's ready once Apple has said how many
+ * The open connection to a host, or a new one when there is none or it has been quiet too long. It's ready once Apple has said how many
  * alerts it may carry at once, which is one at first. Node holds back the rest, but only
  * when it knows the limit. `ready` is false when that didn't happen in time.
  */
-function connectionTo(host: string, connect: (host: string) => ClientHttp2Session, connectMs: number): Connection {
+function connectionTo(host: string, connect: (host: string) => ClientHttp2Session, timeouts: { connectMs: number; answerMs: number }, now: number): Connection {
   const open = connections.get(host);
-  if (open && !open.session.closed && !open.session.destroyed) return open;
+  if (open && !open.session.closed && !open.session.destroyed) {
+    if (within(open.lastHeard, now, QUIET_CONNECTION_MS)) return open;
+    retire(host, open, timeouts.answerMs);
+  }
   const session = connect(host);
   const ready = new Promise<boolean>((resolve) => {
-    const timer = setTimeout(() => { resolve(false); session.destroy(); }, connectMs);
+    const timer = setTimeout(() => { resolve(false); session.destroy(); }, timeouts.connectMs);
     const opened = (answer: boolean) => { clearTimeout(timer); resolve(answer); };
     session.once("remoteSettings", () => opened(true));
     session.once("error", () => opened(false));
     session.once("close", () => opened(false));
   });
-  const connection: Connection = { session, ready, waiting: new Set() };
+  const connection: Connection = { session, ready, waiting: new Set(), lastHeard: now };
   const forget = () => { if (connections.get(host) === connection) connections.delete(host); };
   session.on("error", forget);
   session.on("close", forget);
@@ -143,7 +153,7 @@ function connectionTo(host: string, connect: (host: string) => ClientHttp2Sessio
   return connection;
 }
 
-/** After an answer that never came, the connection may be dead. New alerts get a new one, and alerts still waiting on this one get their full time. */
+/** Stops using a connection that may be dead, or whose provider token was refused. New alerts get a new one, and alerts still waiting on this one get their full time. */
 function retire(host: string, connection: Connection, answerMs: number) {
   if (connections.get(host) === connection) connections.delete(host);
   if (connection.session.destroyed) return;
@@ -230,11 +240,17 @@ export async function sendApns(target: ApnsTarget, alert: ApnsAlert, options: Ap
   if (!Object.hasOwn(HOSTS, target.environment) || !isPushToken(target.token)) return { ok: false, reason: "gone" };
   // A token only works in the environment it came from. In the other one Apple calls it bad, like a dead one.
   const host = HOSTS[target.environment];
+  const missedAt = unreachableAt.get(host);
+  if (missedAt !== undefined && within(missedAt, now(), AFTER_UNREACHABLE_MS)) return { ok: false, reason: "unreachable" };
+  const unreachable = (): ApnsOutcome => {
+    unreachableAt.set(host, now());
+    return { ok: false, reason: "unreachable" };
+  };
   try {
     // Before connecting, so that waiting out a refusal doesn't open a connection.
     if (!providerToken(host, config, now())) return { ok: false, reason: "refused" };
-    const connection = connectionTo(host, connect, timeouts.connectMs);
-    if (!(await connection.ready)) return { ok: false, reason: "unreachable" };
+    const connection = connectionTo(host, connect, timeouts, now());
+    if (!(await connection.ready)) return unreachable();
     // Again, because another alert may have been refused while this one waited to connect.
     const jwt = providerToken(host, config, now());
     if (!jwt) return { ok: false, reason: "refused" };
@@ -256,16 +272,22 @@ export async function sendApns(target: ApnsTarget, alert: ApnsAlert, options: Ap
     const organizationId = alert.organizationId !== null && isUuid(alert.organizationId) ? alert.organizationId : null;
     const body = JSON.stringify({ aps: { alert: { title, body: words }, sound: "default" }, t: type, o: organizationId });
     const answer = await ask(connection, headers, body, timeouts.answerMs, () => retire(host, connection, timeouts.answerMs));
-    if (!answer) return { ok: false, reason: "unreachable" };
+    if (!answer) return unreachable();
+    connection.lastHeard = now();
+    unreachableAt.delete(host);
     const outcome = meaningOf(answer, apnsId);
     if (!outcome.ok && outcome.reason === "refused") {
       // Only the token that was refused. Another alert may have made a newer one since.
-      if (answer.status === 403 && providerTokens.get(host)?.jwt === jwt) providerTokens.set(host, { config, jwt: null, refusedAt: now() });
+      if (answer.status === 403 && providerTokens.get(host)?.jwt === jwt) {
+        providerTokens.set(host, { config, jwt: null, refusedAt: now() });
+        // Apple allows one new provider token every 20 minutes on a connection, so the next one goes out on its own.
+        retire(host, connection, timeouts.answerMs);
+      }
       noteRefusal(host, answer, now(), report);
     }
     return outcome;
   } catch {
     // The error could quote a header, so it goes no further.
-    return { ok: false, reason: "unreachable" };
+    return unreachable();
   }
 }
