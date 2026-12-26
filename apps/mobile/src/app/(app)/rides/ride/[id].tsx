@@ -1,5 +1,5 @@
 // One ride on its day: how it's going, the buttons the server allows, the exact
-// addresses behind a tap, and the seats for its driver.
+// addresses behind a tap, and for its driver the seats and who is waiting for one.
 import { router, useLocalSearchParams } from "expo-router";
 import { useRef, useState } from "react";
 import { Alert, Linking, RefreshControl } from "react-native";
@@ -7,6 +7,7 @@ import { Alert, Linking, RefreshControl } from "react-native";
 import { ApiError } from "../../../../api/problem";
 import type { DashboardResponse, RideOverview } from "../../../../api/types";
 import { AddressReveal } from "../../../../components/rides/AddressReveal";
+import { DriverWaitlist } from "../../../../components/rides/DriverWaitlist";
 import { RideCard } from "../../../../components/rides/RideCard";
 import { RideDayButtons, type NextStatus } from "../../../../components/rides/RideDayButtons";
 import { RidesProblem } from "../../../../components/rides/RidesProblem";
@@ -124,6 +125,7 @@ function RideDay({ id }: { id: string }) {
       {ride?.role === "driver" && ride.status === "confirmed" && ride.seatsTotal !== null ? (
         <SeatStepper seatsTotal={ride.seatsTotal} remainingSeats={ride.remainingSeats} busy={busy} onSave={saveSeats} />
       ) : null}
+      {ride?.role === "driver" && ride.waitlist?.length ? <DriverWaitlist waitlist={ride.waitlist} /> : null}
     </Screen>
   );
 }

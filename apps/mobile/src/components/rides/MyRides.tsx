@@ -1,15 +1,20 @@
-// The family's side of the Rides tab: events to ask about, requests and rides.
+// The family's side of the Rides tab: places in line, events to ask about,
+// requests, rides, and the carpools others are driving.
 import { router } from "expo-router";
 
 import type { RideOverview } from "../../api/types";
 import { isWaiting, upcomingEvents } from "../../home/dashboard";
 import { rideInstant } from "../../rides/format";
+import { useWaitlistActions } from "../../rides/useWaitlistActions";
 import { t } from "../../strings";
-import { Body, Button } from "../ui";
+import { Body, Button, ErrorText } from "../ui";
 import { Heading } from "./Card";
+import { CarpoolRow } from "./CarpoolRow";
 import { EventRow } from "./EventRow";
 import { RequestCard } from "./RequestCard";
 import { openRide, RideCard } from "./RideCard";
+import { StandbyOffer } from "./StandbyOffer";
+import { WaitlistCard } from "./WaitlistCard";
 
 type Ride = RideOverview["rides"][number];
 
@@ -35,10 +40,22 @@ export function MyRides({ overview }: { overview: RideOverview }) {
   const matched = overview.requests.filter(
     ({ status, passengerPersonId }) => status === "matched" && helped.has(passengerPersonId),
   );
+  const { carpools, waitlists } = overview;
+  const line = useWaitlistActions(waitlists);
+  // A refusal whose card has since gone is still shown, above everything.
+  const shown = [...carpools.map((one) => one.rideId), ...waitlists.map((one) => one.id)];
   const open = (id: string) => router.push({ pathname: "/rides/request/[id]", params: { id } });
 
   return (
     <>
+      <ErrorText message={line.goneWords(shown)} />
+      {/* First, because an offer of a seat doesn't last. */}
+      {waitlists.length ? <Heading>{t("waitlistsTitle")}</Heading> : null}
+      {waitlists.map((entry) => {
+        const Entry = entry.status === "offered" ? StandbyOffer : WaitlistCard;
+        return <Entry key={entry.id} entry={entry} line={line.at(entry.id, entry.standbyOfferExpiresAt)} />;
+      })}
+
       <Heading>{t("upcomingEvents")}</Heading>
       {events.length ? null : <Body>{t("noEvents")}</Body>}
       {events.map((event) => (
@@ -63,6 +80,18 @@ export function MyRides({ overview }: { overview: RideOverview }) {
       ))}
       {inOrder(rides).map((ride) => (
         <RideCard key={ride.id} ride={ride} onPress={() => openRide(ride.id)} />
+      ))}
+
+      {carpools.length ? <Heading>{t("carpoolsTitle")}</Heading> : null}
+      {carpools.map((carpool) => (
+        <CarpoolRow
+          key={carpool.rideId}
+          carpool={carpool}
+          events={events}
+          people={people}
+          waitlists={waitlists}
+          line={line.at(carpool.rideId)}
+        />
       ))}
     </>
   );

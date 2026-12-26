@@ -26,6 +26,33 @@ const STATUSES: Record<Status, StringKey> = {
   matched: "statusMatched",
 };
 
+type Entry = RideOverview["waitlists"][number];
+
+const WAITLIST_STATUSES: Record<Entry["status"], StringKey> = {
+  waiting: "waitlistWaiting",
+  offered: "waitlistOffered",
+  accepted: "waitlistAccepted",
+  declined: "waitlistDeclined",
+  expired: "waitlistExpired",
+  left: "waitlistLeft",
+  removed: "waitlistRemoved",
+  cancelled: "waitlistCancelled",
+};
+
+const WAITLIST_ENDS: Record<NonNullable<Entry["endReason"]>, StringKey> = {
+  accepted: "endedAccepted",
+  declined: "endedDeclined",
+  offer_expired: "endedOfferExpired",
+  left: "endedLeft",
+  seated_elsewhere: "endedSeatedElsewhere",
+  ride_cancelled: "endedRideCancelled",
+  ride_departed: "endedRideDeparted",
+  waitlists_disabled: "endedWaitlistsOff",
+  left_organization: "endedLeftCommunity",
+  request_closed: "endedRequestClosed",
+  guardian_denied: "endedGuardianDenied",
+};
+
 const DAY = { weekday: "short", month: "short", day: "numeric" } as const;
 const TIME = { hour: "numeric", minute: "2-digit" } as const;
 
@@ -88,3 +115,6 @@ export const directionLabel = (direction: Direction) => t(DIRECTIONS[direction])
 
 /** For a ride or for a request. */
 export const statusLabel = (status: Status) => t(STATUSES[status]);
+/** For a place in line. */
+export const waitlistStatusLabel = (status: Entry["status"]) => t(WAITLIST_STATUSES[status]);
+export const waitlistEndLabel = (reason: NonNullable<Entry["endReason"]>) => t(WAITLIST_ENDS[reason]);

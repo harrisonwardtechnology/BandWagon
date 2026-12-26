@@ -9,7 +9,7 @@ import { AppState, Linking, Pressable, ScrollView, Switch, Text, View } from "re
 import { clearPending } from "../src/auth/code";
 import { endOffer } from "../src/auth/offer";
 import { t } from "../src/strings";
-import { event, openRequest, overview, request, ride } from "../test-support/rides";
+import { carpool, event, openRequest, overview, place, request, ride } from "../test-support/rides";
 import { flat, nodes, type Node } from "../test-support/tree";
 
 const mockStore = new Map<string, string>();
@@ -424,6 +424,40 @@ test.each([
   await ridesTab(dashboard);
   await go(`/rides/offer/${id}`);
   await screen.findByText(shows);
+  sweep();
+});
+
+const ENDED = { position: null, status: "cancelled", endReason: "ride_cancelled" } as const;
+const LINES = overview({
+  people: [person("p", "Test Person"), person("k", "Test Child")],
+  events: DASHBOARD.events,
+  carpools: [
+    carpool("open", { eventTitle: "Band Practice", eventStartsAt: DASHBOARD.events[0].startsAt, remainingSeats: 2 }),
+    carpool("full", { waitlistLength: 2 }),
+    carpool("closed", { waitlistsEnabled: false }),
+  ],
+  waitlists: [
+    place("offer", { status: "offered", standbyOfferExpiresAt: soon() }),
+    place("late", { status: "offered", standbyOfferExpiresAt: "2020-01-01T00:00:00.000Z" }),
+    place("waiting", { awaitingApproval: true }),
+    place("over", ENDED),
+  ],
+});
+
+test("Rides with carpools and places in line, and a refusal", async () => {
+  routes["/api/v1/waitlist-entries/offer/standby"] = refusal;
+  await ridesTab(LINES);
+  sweep();
+  await press(t("takeSeatFor").replace("{name}", "Test Child").replace("{event}", "Away Game"));
+  await screen.findByText("Not You.");
+  sweep();
+});
+
+test("a driver's ride with people waiting", async () => {
+  const waitlist = [{ id: "a", passengerName: "Sam Sample", seatsNeeded: 1, position: 1, status: "waiting" as const, pickupArea: "Test Town" }];
+  await ridesTab(overview({ rides: [ride("d", soon(), "confirmed", { role: "driver", waitlist })] }));
+  await go("/rides/ride/d");
+  await header(t("driverWaitingTitle"));
   sweep();
 });
 

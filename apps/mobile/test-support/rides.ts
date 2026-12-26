@@ -83,3 +83,37 @@ export const openRequest = (id: string, more: Partial<Part<"openRequests">> = {}
   myOffer: null,
   ...more,
 });
+
+export const carpool = (rideId: string, more: Partial<RideOverview["carpools"][number]> = {}): RideOverview["carpools"][number] => ({
+  rideId,
+  eventTitle: "Away Game",
+  eventStartsAt: null,
+  eventAllDay: false,
+  direction: "to_event",
+  departureAt: null,
+  pickupArea: "Test Town",
+  remainingSeats: 0,
+  waitlistLength: 0,
+  waitlistsEnabled: true,
+  ...more,
+});
+
+/** One of the family's own places in line. */
+export const place = (id: string, more: Partial<RideOverview["waitlists"][number]> = {}): RideOverview["waitlists"][number] => ({
+  id,
+  rideId: "c1",
+  eventTitle: "Away Game",
+  passengerPersonId: "kid",
+  passengerName: "Test Child",
+  direction: "to_event",
+  departureAt: null,
+  eventStartsAt: null,
+  eventAllDay: false,
+  position: 2,
+  waitlistLength: 3,
+  status: "waiting",
+  awaitingApproval: false,
+  endReason: null,
+  standbyOfferExpiresAt: null,
+  ...more,
+});
