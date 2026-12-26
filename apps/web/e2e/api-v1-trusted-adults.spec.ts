@@ -180,14 +180,49 @@ test("a guardian invites someone and cancels it, and no answer holds the link", 
   const sent = await invite(guardian, { relationshipLabel: "Grandma", childScope: "selected", childIds: [child.toUpperCase()] });
   expect([sent.status, typeof sent.body.emailSent]).toEqual([200, "boolean"]);
   const [waiting] = sent.body.invitations;
+  expect(sent.body.invitationId).toBe((await invitationsBy(guardian))[0].id);
+  expect(waiting.id).toBe(sent.body.invitationId);
   expect(waiting).toEqual({ id: expect.any(String), contactHint: "g***@example.org", relationshipLabel: "Grandma", sentAt: expect.any(String), expiresAt: expect.any(String) });
-  expect((await list(guardian)).body.invitations).toEqual([waiting]);
+  const listed = await list(guardian);
+  expect(listed.body.invitations).toEqual([waiting]);
+  expect(listed.body).not.toHaveProperty("invitationId");
 
   for (const answer of await Promise.all([cancelInvitation(guardian, waiting.id), cancelInvitation(guardian, waiting.id)])) {
     expect([answer.status, answer.body.invitations.length]).toEqual([200, 0]);
+    expect(answer.body).not.toHaveProperty("invitationId");
   }
   expect((await cancelInvitation(guardian, waiting.id.toUpperCase())).status).toBe(200);
   expect(await auditCount("household_delegate.invitation_canceled", guardian.id)).toBe(1);
+});
+
+test("a repeated invite names its own invitation, whatever was sent or cancelled since", async () => {
+  const guardian = await seedGuardian("Named Parent");
+  const child = await seedChild("Named Child", guardian);
+  // A second guardian who manages the same household, so their invitations are in the same list.
+  const other = await seedPerson("Named Other Parent");
+  await pool.query("update people set household_id=(select household_id from people where id=$2) where id=$1", [other.id, guardian.id]);
+  await pool.query("insert into household_members(household_id,person_id,household_role,can_manage_household) select household_id,id,'manager',true from people where id=$1", [other.id]);
+  await pool.query("insert into guardian_relationships(guardian_person_id,minor_person_id) values($1,$2)", [other.id, child]);
+  const headers = { ...inCommunity(guardian), "idempotency-key": crypto.randomUUID() };
+  const send = async () => answerOf(await api.post("/api/v1/trusted-adults", { headers, data: invitation({ contact: `named-${runId}@example.org` }) }));
+
+  const first = await send();
+  const [made] = await invitationsBy(guardian);
+  expect([first.status, first.body.invitationId]).toEqual([200, made.id]);
+  expect(first.body.invitations.map((row: { id: string }) => row.id)).toEqual([made.id]);
+  const later = await invite(other, { contact: `later-${runId}@example.org` });
+  expect(later.status).toBe(200);
+  expect(later.body.invitationId).not.toBe(made.id);
+
+  const again = await send();
+  expect([again.status, again.body.invitationId]).toEqual([200, made.id]);
+  expect(again.body.invitations.map((row: { id: string }) => row.id).sort()).toEqual([made.id, later.body.invitationId].sort());
+
+  expect((await cancelInvitation(guardian, made.id)).status).toBe(200);
+  const gone = await send();
+  expect([gone.status, gone.body.invitationId]).toEqual([200, made.id]);
+  expect(gone.body.invitations.map((row: { id: string }) => row.id)).toEqual([later.body.invitationId]);
+  expect(await invitationsBy(guardian)).toHaveLength(1);
 });
 
 test("another household's trusted adult and invitation are answered like made-up ones", async () => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { trustedAdultInviteRequest, trustedAdultsResponse } from "../src/lib/api-v1/schemas.ts";
+import { trustedAdultInviteRequest, trustedAdultInviteResponse, trustedAdultsResponse } from "../src/lib/api-v1/schemas.ts";
 import { mapTrustedAdults } from "../src/lib/api-v1/trusted-adults-map.ts";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -54,4 +54,12 @@ test("an invitation takes an email address only", () => {
 test("someone who doesn't manage a household gets the families they help and nothing to manage", () => {
   const answer = mapTrustedAdults(null, families());
   assert.deepEqual([answer.canManage, answer.trustedAdults, answer.invitations, answer.familiesHelped.length], [false, [], [], 1]);
+});
+
+test("only an invite's answer says which invitation was made, by ID or null", () => {
+  const lists = JSON.parse(JSON.stringify(mapTrustedAdults(household(), families())));
+  const answer = { ...lists, emailSent: true };
+  for (const invitationId of [uuid(20), null]) assert.equal(trustedAdultInviteResponse.safeParse({ ...answer, invitationId }).success, true, String(invitationId));
+  for (const wrong of [answer, { ...answer, invitationId: "newest" }]) assert.equal(trustedAdultInviteResponse.safeParse(wrong).success, false);
+  assert.equal(trustedAdultsResponse.safeParse({ ...lists, invitationId: uuid(20) }).success, false);
 });

@@ -360,6 +360,7 @@ export const trustedAdultsResponse = z.object({
 
 export const trustedAdultInviteResponse = trustedAdultsResponse.extend({
   emailSent: z.boolean().describe("False when the email couldn't be sent, so nobody has been told. The website can make a link to share."),
+  invitationId: id.nullable().describe("The ID of the invitation this call made, as in invitations. A repeat with the same Idempotency-Key gives the same ID. When it isn't in invitations, it's no longer waiting. Null when the ID isn't known."),
 }).strict();
 
 /** The only ride answer that holds an exact address. Each view is recorded. */
