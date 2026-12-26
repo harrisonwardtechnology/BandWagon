@@ -3,9 +3,12 @@ import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
 import { buildOpenApiDocument, v1Routes } from "../src/lib/api-v1/openapi.ts";
-import { codeRequest, codeVerifyRequest } from "../src/lib/api-v1/schemas.ts";
+import { matchV1Route, v1Methods } from "../src/lib/api-v1/route-methods.ts";
+import { clientErrorRequest, codeRequest, codeVerifyRequest, passkeyRegisterRequest, passkeyVerifyRequest } from "../src/lib/api-v1/schemas.ts";
 
 const api = new URL("../src/app/api/v1/", import.meta.url);
+/** Answers every path that isn't a route, so it isn't in the document. */
+const CATCH_ALL = "/[...rest]";
 
 async function routeFiles(dir: URL, prefix = ""): Promise<string[]> {
   const out: string[] = [];
@@ -17,7 +20,7 @@ async function routeFiles(dir: URL, prefix = ""): Promise<string[]> {
 }
 
 test("every v1 route file is in the document, and nothing extra", async () => {
-  const files = (await routeFiles(api)).map((p) => `/api/v1${p.replace(/\[(\w+)\]/g, "{$1}")}`).sort();
+  const files = (await routeFiles(api)).filter((folder) => folder !== CATCH_ALL).map((p) => `/api/v1${p.replace(/\[(\w+)\]/g, "{$1}")}`).sort();
   const documented = [...new Set(v1Routes.map((r) => r.path))].sort();
   assert.deepEqual(documented, files);
 });
@@ -25,6 +28,7 @@ test("every v1 route file is in the document, and nothing extra", async () => {
 test("each route's methods, sign-in and community header match its file", async () => {
   const inFiles: string[] = [];
   for (const folder of await routeFiles(api)) {
+    if (folder === CATCH_ALL) continue;
     const source = await readFile(new URL(`.${folder}/route.ts`, api), "utf8");
     for (const [, method, auth, organization] of source.matchAll(/export const (\w+) = v1\(\{ auth: "(\w+)", organization: (\w+)/g)) {
       inFiles.push(`${method} /api/v1${folder.replace(/\[(\w+)\]/g, "{$1}")} ${auth} ${organization}`);
@@ -58,6 +62,20 @@ test("no v1 route file exports a handler that skips the wrapper", async () => {
   }
 });
 
+test("the list of methods the middleware uses matches the document", () => {
+  const documented: Record<string, string[]> = {};
+  for (const { method, path } of v1Routes) (documented[path.replace(/\{(\w+)\}/g, "[$1]")] ??= []).push(method);
+  const sorted = (table: Record<string, readonly string[]>) => Object.fromEntries(Object.entries(table).sort().map(([path, methods]) => [path, [...methods].sort()]));
+  assert.deepEqual(sorted(v1Methods), sorted(documented));
+});
+
+test("a path is matched to its route's template, and an unknown one to nothing", () => {
+  assert.deepEqual(matchV1Route("/api/v1/session"), { template: "/api/v1/session", methods: ["GET", "DELETE"] });
+  assert.equal(matchV1Route("/api/v1/devices/0b0c")?.template, "/api/v1/devices/[id]");
+  assert.equal(matchV1Route("/api/v1/account/deletion/0b0c")?.template, "/api/v1/account/deletion/[id]");
+  for (const path of ["/api/v1", "/api/v1/", "/api/v1/nope", "/api/v1/devices/", "/api/v1/devices/a/b", "/api/v1/openapiXjson", "/api/v1/session/x", "/x/api/v1/session"]) assert.equal(matchV1Route(path), null, path);
+});
+
 test("the document declares bearer sign-in, the community header and the problem shape", () => {
   const doc = buildOpenApiDocument() as any;
   assert.equal(doc.openapi, "3.1.0");
@@ -74,10 +92,51 @@ test("every operation carries the problem shape, and bodies and answers are desc
     const name = `${route.method} ${route.path}`;
     assert.equal(operation.responses.default.content["application/json"].schema.$ref, "#/components/schemas/Problem", name);
     assert.equal(operation.responses["200"].content["application/json"].schema.type, "object", name);
-    assert.deepEqual(operation.security, route.auth === "session" ? [{ bearerAuth: [] }] : [], name);
+    const security = route.optionalSignIn ? [{ bearerAuth: [] }, {}] : route.auth === "session" ? [{ bearerAuth: [] }] : [];
+    assert.deepEqual(operation.security, security, name);
     assert.equal(Boolean(operation.requestBody), Boolean(route.request), name);
   }
   assert.equal(doc.paths["/api/v1/devices/{id}"].delete.parameters[0].in, "path");
+});
+
+test("every operation has an ID of its own that a client generator can use as a name", () => {
+  const doc = buildOpenApiDocument() as any;
+  const operationIds = v1Routes.map((route) => doc.paths[route.path][route.method.toLowerCase()].operationId);
+  for (const operationId of operationIds) assert.match(operationId, /^[a-z][A-Za-z]+$/);
+  assert.equal(new Set(operationIds).size, v1Routes.length);
+});
+
+test("IDs are marked as UUIDs", () => {
+  const doc = buildOpenApiDocument() as any;
+  const code = doc.paths["/api/v1/auth/code/verify"].post.requestBody.content["application/json"].schema;
+  assert.equal(code.properties.challengeId.format, "uuid");
+  assert.equal(doc.paths["/api/v1/auth/code/request"].post.responses["200"].content["application/json"].schema.properties.challengeId.format, "uuid");
+  const inPath = v1Routes.filter((route) => route.path.includes("{id}"));
+  assert.equal(inPath.length, 2);
+  for (const route of inPath) {
+    const parameter = doc.paths[route.path][route.method.toLowerCase()].parameters.find((p: any) => p.in === "path");
+    assert.deepEqual(parameter, { name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } });
+  }
+});
+
+test("every 429 declares retry-after", () => {
+  const doc = buildOpenApiDocument() as any;
+  for (const route of v1Routes) {
+    const answer = doc.paths[route.path][route.method.toLowerCase()].responses["429"];
+    assert.equal(answer.headers["retry-after"].schema.type, "integer", route.path);
+    assert.equal(answer.headers["retry-after"].required, true, route.path);
+    assert.equal(answer.content["application/json"].schema.$ref, "#/components/schemas/Problem", route.path);
+  }
+});
+
+test("the sign-in routes describe the three App Attest headers, and problem reports only the key", () => {
+  const doc = buildOpenApiDocument() as any;
+  for (const route of v1Routes) {
+    const headers = doc.paths[route.path][route.method.toLowerCase()].parameters.map((p: any) => p.name).filter((name: string) => name.includes("Attest"));
+    const expected = route.path.startsWith("/api/v1/auth/") ? ["X-BandWagon-Attest-Key", "X-BandWagon-Attest-Challenge", "X-BandWagon-Attest-Assertion"]
+      : route.path === "/api/v1/client-errors" ? ["X-BandWagon-Attest-Key"] : [];
+    assert.deepEqual(headers, expected, route.path);
+  }
 });
 
 test("the dashboard is an object whose fields aren't pinned yet", () => {
@@ -93,10 +152,12 @@ test("the document shows shapes only, never example values", () => {
 });
 
 test("request schemas reject unknown and oversized input", () => {
-  assert.equal(codeVerifyRequest.safeParse({ challengeId: "x", code: "123456", device: { label: "iPhone", appVersion: "1.0.0" } }).success, true);
-  assert.equal(codeVerifyRequest.safeParse({ challengeId: "x", code: "1".repeat(50), device: {} }).success, false);
-  assert.equal(codeVerifyRequest.safeParse({ challengeId: "x", code: "123456", device: { label: "iPhone", appVersion: "1.0.0" }, admin: true }).success, false);
-  assert.equal(codeVerifyRequest.safeParse({ challengeId: "x", code: "123456", device: { admin: true } }).success, false);
+  const challengeId = "00000000-0000-4000-8000-000000000000";
+  assert.equal(codeVerifyRequest.safeParse({ challengeId: "x", code: "123456" }).success, false);
+  assert.equal(codeVerifyRequest.safeParse({ challengeId, code: "123456", device: { label: "iPhone", appVersion: "1.0.0" } }).success, true);
+  assert.equal(codeVerifyRequest.safeParse({ challengeId, code: "1".repeat(50), device: {} }).success, false);
+  assert.equal(codeVerifyRequest.safeParse({ challengeId, code: "123456", device: { label: "iPhone", appVersion: "1.0.0" }, admin: true }).success, false);
+  assert.equal(codeVerifyRequest.safeParse({ challengeId, code: "123456", device: { admin: true } }).success, false);
 });
 
 test("a sign-in identifier is at most 254 characters with no control characters", () => {
@@ -109,4 +170,24 @@ test("a sign-in identifier is at most 254 characters with no control characters"
   assert.equal(accepts("person@example.org\n"), false);
   assert.equal(accepts(""), false);
   assert.equal(codeRequest.safeParse({ identifier: "person@example.org", admin: true }).success, false);
+});
+
+test("passkey requests take a flow ID and a response, and refuse unknown fields", () => {
+  const sent = { flowId: "a".repeat(43), response: { id: "x", clientExtensionResults: {} } };
+  assert.equal(passkeyVerifyRequest.safeParse({ ...sent, device: { label: "iPhone", appVersion: "1.0.0" } }).success, true);
+  assert.equal(passkeyRegisterRequest.safeParse(sent).success, true);
+  for (const schema of [passkeyVerifyRequest, passkeyRegisterRequest]) {
+    assert.equal(schema.safeParse({ ...sent, admin: true }).success, false);
+    assert.equal(schema.safeParse({ ...sent, flowId: "a".repeat(65) }).success, false);
+    assert.equal(schema.safeParse({ ...sent, response: "x" }).success, false);
+  }
+});
+
+test("a problem report needs a message and an app version, and refuses unknown fields", () => {
+  const sent = { message: "x is undefined", appVersion: "1.0.0" };
+  const accepts = (value: unknown) => clientErrorRequest.safeParse(value).success;
+  assert.equal(accepts(sent), true);
+  assert.equal(accepts({ ...sent, stack: "Error: x", screen: "/rides" }), true);
+  assert.equal(accepts({ ...sent, stack: null, screen: null }), true);
+  for (const wrong of [{ message: "x" }, { appVersion: "1.0.0" }, { ...sent, message: "" }, { ...sent, stack: 7 }, { ...sent, email: "x" }, null]) assert.equal(accepts(wrong), false, JSON.stringify(wrong));
 });

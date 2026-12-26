@@ -33,6 +33,18 @@ The base domain comes from `TENANT_BASE_DOMAIN` (default `bandwagon.club`). Chan
 - The expected origin and RP ID passed to SimpleWebAuthn come from that validated host, so the browser-signed `clientDataJSON` must match exactly.
 - Each stored challenge records the RP ID and origin it was issued for, and is rejected if finished on another host.
 
+## Passkeys in the iPhone App
+
+BandWagon for iPhone signs in and adds passkeys through `/api/v1` (see [BandWagon API Version 1](API-V1.md)). It uses the same checks, table and account rules as the website, with these differences:
+
+- **Relying party:** always the product site's, worked out from `APP_URL` with the same rules as the table above: `bandwagon.club` in production and `staging.bandwagon.club` on staging. If `APP_URL` names a host the website wouldn't accept, the first `PLATFORM_HOSTNAMES` entry is used. Nothing comes from the request.
+- **Origin:** an iPhone app sends no `Origin` header. The phone signs `https://<RP ID>` as the origin, and that's the only one accepted. This follows Apple's rules and hasn't been proven on a real iPhone yet.
+- **Which passkeys work:** one made on `bandwagon.club` or any `<slug>.bandwagon.club` address works in the app, and one added in the app works on all of them. A passkey from a custom domain doesn't work in the app. That person signs in with a code and adds one there.
+- **Flow:** there's no cookie. The flow ID travels in the answer and the next request. App and website flows are kept apart, so one can't be finished in the other.
+- **Session:** signing in makes an app session tied to a new device, never a website session.
+- **Name:** a passkey added in the app is called "iPhone". People can rename it on the Security page.
+- **Limits:** counted by copy of the app or by account, never by network address. No address or address hash is kept with app passkey events.
+
 ## Challenges
 
 - Stored in Redis (`bandwagon:webauthn:<flow>`, 5 minute TTL, read and deleted in one `MULTI`) when `REDIS_URL` is set. If Redis is unset or unavailable, the `webauthn_challenges` table is used (`DELETE ... RETURNING`, expiry checked).
@@ -60,6 +72,8 @@ Support View cannot add, rename, or remove passkeys. Account deletion removes al
 | `GET /api/auth/passkeys` | Security page status and passkey list (signed in). |
 | `POST /api/auth/passkeys` `register_options` / `register_verify` / `rename` | Add or rename a passkey. |
 | `DELETE /api/auth/passkeys?id=` | Remove a passkey. |
+| `POST /api/v1/auth/passkey/options`, `/verify` | Sign in to the iPhone app. Behind the App Integrity Gate. |
+| `POST /api/v1/passkeys/options`, `/verify` | Add a passkey from the iPhone app (signed in). |
 
 ## Rate limits
 
@@ -69,6 +83,8 @@ Stored in `auth_rate_limit_events`, per rolling window:
 - 20 failed passkey sign-ins per IP per 15 minutes;
 - 10 registration starts per account per hour;
 - at most 20 passkeys per person.
+
+The two per IP limits are for the website. In the app, each copy can start 20 passkey sign-ins an hour, counted in Redis. The two account limits are shared by the app and the website.
 
 ## Audit trail
 
@@ -82,6 +98,7 @@ Stored in `auth_rate_limit_events`, per rolling window:
 | `PASSKEYS_ENABLED` | on | Set to `false` to hide the passkey button and settings and refuse new ceremonies. Removing existing passkeys still works. |
 | `REDIS_URL` | unset | Optional challenge store. |
 | `PLATFORM_HOSTNAMES`, `TENANT_BASE_DOMAIN` | bandwagon.club | Decide the RP ID (see above). |
+| `APP_URL` | unset | Names the product site whose RP ID the iPhone app uses. |
 
 ## Database
 

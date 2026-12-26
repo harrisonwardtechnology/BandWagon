@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { buildEnvelope, buildGlitchTipEvent, createThrottle, glitchTipAuthHeader, parseGlitchTipDsn, parseStackFrames, safeRoute } from "../src/lib/glitchtip-policy.ts";
+import { buildEnvelope, buildGlitchTipEvent, cleanReportText, createThrottle, glitchTipAuthHeader, parseGlitchTipDsn, parseStackFrames, safeRoute } from "../src/lib/glitchtip-policy.ts";
 
 test("DSNs parse into the envelope endpoint", () => {
   const dsn = parseGlitchTipDsn("https://abc123@glitchtip.bandwagon.club/7");
@@ -57,6 +57,38 @@ test("the throttle sends each fingerprint once per window and caps the total", (
   assert.equal(allow("c"), false, "cap reached");
   t = 60_000;
   assert.equal(allow("a"), true, "new window");
+});
+
+test("report text is cut and its control characters become spaces", () => {
+  assert.equal(cleanReportText("a\u0000b\u007fc\nd\te", 100), "a b c\nd\te");
+  assert.equal(cleanReportText("x".repeat(50), 10), "x".repeat(10));
+  assert.equal(cleanReportText(undefined, 10), "");
+});
+
+test("the website and the app clean reports the same way", async () => {
+  for (const path of ["client-errors", "v1/client-errors"]) {
+    const route = await readFile(new URL(`../src/app/api/${path}/route.ts`, import.meta.url), "utf8");
+    assert.match(route, /cleanReportText\(/, path);
+    assert.match(route, /8 \* 1024/, path);
+    assert.doesNotMatch(route, /insert into|recordApplicationError/i, path);
+  }
+});
+
+test("app reports are JavaScript, under a source of their own", () => {
+  const event = buildGlitchTipEvent({ eventId: "e3", source: "app", name: "Error", message: "x", route: "/rides?code=1" });
+  assert.equal(event.platform, "javascript");
+  assert.equal(event.tags.source, "app");
+  assert.equal(event.transaction, "/rides");
+});
+
+test("a tag that is exactly a UUID is kept, and one with anything else in it is redacted", () => {
+  const tagsFor = (note: string) => buildGlitchTipEvent({ eventId: "e4", source: "server", name: "Error", message: "x", tags: { note } }).tags.note;
+  // Digit runs long enough to look like a phone number or a code.
+  for (const uuid of ["12345678-1234-4234-8234-123456789012", "a1b2c3d4-0000-4000-8000-000000482913", "00000000-1111-4222-9333-abcdefabcdef", "ABCDEF12-3456-4890-9234-5678901234AB"]) {
+    assert.equal(tagsFor(uuid), uuid);
+  }
+  assert.ok(!tagsFor("12345678-1234-4234-8234-123456789012 469-555-0100").includes("469"));
+  assert.ok(!tagsFor("469-555-0100").includes("469"));
 });
 
 test("safeRoute drops query strings and fragments", () => {

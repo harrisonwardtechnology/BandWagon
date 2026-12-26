@@ -91,6 +91,21 @@ For an emergency, call 911 or the appropriate emergency service. BandWagon does 
 
 Users can use the supported privacy process to access, correct, export or delete their information. Some minimum records may be retained for security, consent, legal, fraud-prevention or referential-integrity reasons and are minimized/de-identified where appropriate.
 
+## Your Phones
+
+Settings, Security lists the phones signed in to BandWagon for iPhone, with each one's name and when it was last used. A phone marked **Signed Out** can't reach your account any more, and stays listed until you remove it. BandWagon for iPhone isn't open yet, so the list says **No Phones Are Signed In** for now.
+
+### Sign Out a Lost Phone
+
+1. Sign in to BandWagon on the website.
+2. Open **Settings**.
+3. Choose **Security**.
+4. Find the phone under **Your Phones**.
+5. Press **Remove**.
+6. Press **OK** to confirm.
+
+The phone is signed out. If the person who has it might also be able to read your email or texts, secure those too, because a sign-in code goes there. A passkey saved on the lost phone is separate. Remove it under **Your Passkeys** on the same page.
+
 ## Getting Help
 
 1. Check the BandWagon status page if the service appears unavailable.

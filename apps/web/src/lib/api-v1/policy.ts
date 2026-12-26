@@ -33,8 +33,9 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 /** Throw this from a v1 route to answer with a specific code. */
 export class V1Problem extends Error {
   code: V1Code;
-  constructor(code: V1Code, message: string) {
-    super(message);
+  /** A cause means something of ours failed, so it's reported. It's never shown. */
+  constructor(code: V1Code, message: string, options?: { cause: unknown }) {
+    super(message, options);
     this.name = "V1Problem";
     this.code = code;
   }
@@ -42,6 +43,13 @@ export class V1Problem extends Error {
 
 /** What to answer when what was sent doesn't have the expected shape. */
 export const badInput = () => new V1Problem("bad_request", "Check what you entered and try again.");
+
+/** Sign-in when something it can't do without, like Redis, isn't working. Pass a cause to have it reported. */
+export const signInUnavailable = (cause?: unknown) =>
+  new V1Problem("unavailable", "Sign-in isn't available right now. Try again in a few minutes.", cause === undefined ? undefined : { cause });
+
+/** The one answer for every passkey that can't sign in, so it never says why. */
+export const passkeyRefused = () => new V1Problem("not_signed_in", "That passkey didn't work.");
 
 /** The token from an Authorization header, or null when it isn't exactly one bearer token. */
 export function parseBearer(header: string | null): string | null {
@@ -137,14 +145,23 @@ function isLimitRefusal(error: unknown): error is Error & { retryAfterSeconds: n
     && "retryAfterSeconds" in error && typeof error.retryAfterSeconds === "number";
 }
 
+/** Named errors in src/lib, like PasskeyError, say which v1 code they are in a v1Code field. */
+function hasV1Code(error: unknown): error is Error & { v1Code: V1Code } {
+  return error instanceof Error && "v1Code" in error && typeof error.v1Code === "string" && Object.hasOwn(STATUS, error.v1Code);
+}
+
 /**
  * What to answer when a route throws. src/lib explains refusals with a plain
  * Error whose message is written for people, so that message is passed on.
  * `unexpected` means the failure should be reported.
  */
 export function problemFromError(error: unknown): { code: V1Code; message: string; unexpected: boolean; retryAfterSeconds?: number } {
-  if (error instanceof V1Problem) return { code: error.code, message: error.message, unexpected: false };
+  if (error instanceof V1Problem) return { code: error.code, message: error.message, unexpected: error.cause !== undefined };
   if (isLimitRefusal(error)) return { code: "too_many_requests", message: error.message, unexpected: false, retryAfterSeconds: error.retryAfterSeconds };
+  if (hasV1Code(error)) {
+    const retryAfterSeconds = "retryAfterSeconds" in error && typeof error.retryAfterSeconds === "number" ? error.retryAfterSeconds : undefined;
+    return { code: error.v1Code, message: error.message, unexpected: error.cause !== undefined, ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }) };
+  }
   if (error instanceof Error && error.message && !isInternalFailure(error)) {
     return { code: "bad_request", message: error.message, unexpected: false };
   }

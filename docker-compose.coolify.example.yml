@@ -18,6 +18,7 @@ services:
       - GLITCHTIP_DSN=${GLITCHTIP_DSN:-}
       - APPLE_TEAM_ID=${APPLE_TEAM_ID:-}
       - APP_ATTEST_MODE=${APP_ATTEST_MODE:-}
+      - APP_SIGNIN_DAILY_CAP=${APP_SIGNIN_DAILY_CAP:-}
       - IOS_BUNDLE_ID=${IOS_BUNDLE_ID:-}
       - GLITCHTIP_ENVIRONMENT=${GLITCHTIP_ENVIRONMENT:-production}
       # Bills and Renewals check (/api/health/upkeep). Blank UPKEEP_TOKEN = route stays a 404.

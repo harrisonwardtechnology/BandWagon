@@ -13,14 +13,44 @@ export const codeRequest = z.object({
     .describe("The email address or mobile number to send a sign-in code to."),
 }).strict();
 
+// The server tidies both values, so neither is turned down for how it looks.
+const device = z.object({
+  label: z.string().nullish().describe("The phone's name. Cut to 60 characters."),
+  appVersion: z.string().nullish().describe("Digits and dots, with an optional build number. Anything else isn't kept."),
+}).strict().optional();
+
 export const codeVerifyRequest = z.object({
-  challengeId: z.string().max(64).describe("The challengeId from POST /api/v1/auth/code/request."),
+  challengeId: id.describe("The challengeId from POST /api/v1/auth/code/request."),
   code: z.string().max(16).describe("The six digit code."),
-  // The server tidies both values, so neither is turned down for how it looks.
-  device: z.object({
-    label: z.string().nullish().describe("The phone's name. Cut to 60 characters."),
-    appVersion: z.string().nullish().describe("Digits and dots, with an optional build number. Anything else isn't kept."),
-  }).strict().optional(),
+  device,
+}).strict();
+
+// The passkey library checks what's inside a response, so its fields aren't pinned here.
+const passkeyFlowId = z.string().max(64).describe("The flowId that came with the options. It works once.");
+const passkeyAnswer = z.record(z.unknown()).describe("What the phone's passkey sheet gave back: the credential as WebAuthn JSON.");
+
+export const passkeyVerifyRequest = z.object({ flowId: passkeyFlowId, response: passkeyAnswer, device }).strict();
+
+export const passkeyRegisterRequest = z.object({ flowId: passkeyFlowId, response: passkeyAnswer }).strict();
+
+const base64 = z.string().min(1).regex(/^[A-Za-z0-9+/]+={0,2}$/);
+
+export const attestRegisterRequest = z.object({
+  keyId: base64.max(64).describe("The key's ID, as the device gave it, in base64."),
+  attestation: base64.describe("Apple's attestation for the key, in base64."),
+  challenge: z.string().min(1).max(200).describe("The challenge from POST /api/v1/attest/challenge that was attested, exactly as it was sent."),
+}).strict();
+
+export const deletionRequest = z.object({
+  confirmation: z.string().max(100).describe("The words DELETE MY ACCOUNT, typed by the person."),
+}).strict();
+
+/** Long text is cut, not refused. The route holds the whole body to 8 KB. */
+export const clientErrorRequest = z.object({
+  message: z.string().min(1).describe("What went wrong. Cut to 1,000 characters."),
+  stack: z.string().nullish().describe("Where in the code. Cut to 6,000 characters."),
+  screen: z.string().nullish().describe("The screen's route, without anything personal in it. Cut to 300 characters."),
+  appVersion: z.string().describe("Digits and dots, with an optional build number."),
 }).strict();
 
 // ---- Answers ----
@@ -29,7 +59,20 @@ export const pingResponse = z.object({ ok: z.literal(true), organizationId: id }
 
 export const okResponse = z.object({ ok: z.literal(true) }).strict();
 
+export const attestChallengeResponse = z.object({
+  challenge: z.string().describe("Lasts 5 minutes and works once."),
+}).strict();
+
 export const codeRequestResponse = z.object({ challengeId: id }).strict();
+
+export const passkeyOptionsResponse = z.object({
+  flowId: z.string().describe("Send it back with the phone's answer. Lasts 5 minutes and works once."),
+  options: z.object({ challenge: z.string() }).passthrough().describe("Hand this to the phone's passkey sheet as it is: WebAuthn options as JSON."),
+}).strict();
+
+export const passkeyRegisterResponse = z.object({
+  passkey: z.object({ id, nickname: z.string(), rpId: z.string().describe("The site the passkey belongs to.") }).strict(),
+}).strict();
 
 const community = z.object({
   id,
@@ -66,7 +109,33 @@ export const devicesResponse = z.object({
     createdAt: moment,
     lastSeenAt: moment,
     current: z.boolean(),
+    signedIn: z.boolean().describe("False when the phone has no working session left."),
   }).strict()),
+}).strict();
+
+export const accountResponse = z.object({
+  requests: z.array(z.object({
+    id,
+    type: z.enum(["export", "delete_account"]),
+    status: z.enum(["requested", "processing", "ready", "scheduled", "blocked", "completed", "cancelled", "failed"]),
+    scheduledFor: moment.nullable(),
+    requestedAt: moment,
+    completedAt: moment.nullable(),
+    cancelledAt: moment.nullable(),
+  }).strict()).describe("The newest 20 export and deletion requests."),
+  deletionBlockers: z.array(z.object({
+    key: z.string(),
+    message: z.string(),
+    count: z.number().int().optional(),
+    items: z.array(z.string()).optional().describe("Names of what's in the way, such as communities or households."),
+  }).strict()).describe("What has to be sorted out before the account can be deleted. Empty when nothing does."),
+}).strict();
+
+/** The website's data export file. Only its two header fields are pinned in this version. */
+export const exportResponse = z.object({ schemaVersion: z.string(), generatedAt: moment }).passthrough();
+
+export const deletionResponse = z.object({
+  request: z.object({ id, status: z.literal("scheduled"), scheduledFor: moment, requestedAt: moment }).strict(),
 }).strict();
 
 /** The website's dashboard without its identity block. Its fields aren't pinned in this version. */

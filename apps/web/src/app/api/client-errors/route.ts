@@ -1,5 +1,6 @@
 import { privateHashConfigured, privateHmac } from "@/lib/private-hash";
 import { glitchTipConfigured, reportToGlitchTip } from "@/lib/glitchtip";
+import { cleanReportText } from "@/lib/glitchtip-policy";
 import { getRedis } from "@/lib/redis";
 
 export const runtime = "nodejs";
@@ -11,10 +12,6 @@ export const dynamic = "force-dynamic";
 
 const MAX_BODY = 8 * 1024;
 const noStore = { "cache-control": "no-store" };
-
-function clean(value: unknown, max: number) {
-  return String(value ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ").slice(0, max);
-}
 
 function ipKey(request: Request) {
   const ip = String(request.headers.get("cf-connecting-ip") || request.headers.get("x-forwarded-for")?.split(",")[0] || "unknown").trim();
@@ -52,18 +49,18 @@ export async function POST(request: Request) {
 
   let body: Record<string, unknown>;
   try { body = JSON.parse(text); } catch { return done; }
-  const message = clean(body.message, 1000);
+  const message = cleanReportText(body.message, 1000);
   if (!message) return done;
   await reportToGlitchTip({
     source: "browser",
-    name: clean(body.name, 120) || "Error",
+    name: cleanReportText(body.name, 120) || "Error",
     message,
-    stack: clean(body.stack, 6000) || null,
-    route: clean(body.path, 300),
+    stack: cleanReportText(body.stack, 6000) || null,
+    route: cleanReportText(body.path, 300),
     level: "error",
     tags: {
-      kind: clean(body.kind, 30) || "error",
-      release_client: clean(body.release, 60) || null,
+      kind: cleanReportText(body.kind, 30) || "error",
+      release_client: cleanReportText(body.release, 60) || null,
     },
   });
   return done;

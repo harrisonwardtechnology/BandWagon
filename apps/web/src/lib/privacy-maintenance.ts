@@ -182,6 +182,7 @@ async function purgeExpiredAuthArtifacts() {
   // Passkey challenges are single use and short lived; rate-limit counters
   // only matter for about an hour.
   await db.query(`delete from webauthn_challenges where expires_at<now()`).catch(() => undefined);
+  await db.query(`delete from app_attest_used_challenges where expires_at<now()`).catch(() => undefined);
   await db.query(`delete from auth_rate_limit_events where created_at<now()-interval '1 day'`).catch(() => undefined);
   return {
     challengesDeleted: challenges.rowCount || 0,

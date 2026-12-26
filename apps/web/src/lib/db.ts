@@ -1,5 +1,5 @@
 import { Pool } from "pg";
-import { env } from "./env";
+import { env } from "./env.ts";
 
 let pool: Pool | undefined;
 

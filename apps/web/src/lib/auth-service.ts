@@ -5,6 +5,8 @@ import { decryptSensitive, encryptSensitive, lookupHash } from "@/lib/data-secur
 import { sendEmailNotification } from "@/lib/email-send";
 import { sendTwilioNotification } from "@/lib/twilio-send";
 import { normalizePhone } from "@/lib/accounts";
+import { recordApplicationError } from "@/lib/error-monitoring";
+import { checkSignInLimit, recordWrongCode } from "@/lib/api-v1/sign-in-limits";
 import { sessionLifetimeDays, TooManyRequestsError } from "@/lib/auth-policy";
 import type { AppClient, ClientKind } from "@/lib/session-client-policy";
 
@@ -13,6 +15,9 @@ const SESSION_DAYS = sessionLifetimeDays(process.env.SESSION_TTL_DAYS);
 const OTP_IDENTIFIER_LIMIT = 5;
 const OTP_IP_LIMIT = 20;
 const OTP_RATE_WINDOW_MINUTES = 15;
+
+/** Where a code was asked for. It only works there, and each place counts its own. */
+export type OtpChannel = "web" | "app";
 
 function dbRequired() {
   const db = getDb();
@@ -118,12 +123,22 @@ export async function requestOtp(input: {
   birthYear?: number | null;
   signupIntent?: boolean;
   requestIp?: string | null;
+  /** The website when left out. */
+  channel?: OtpChannel;
+  /** The app's registered key, when the gate checked one. */
+  attestKeyId?: string | null;
   /** Answer without waiting for the email or text, so a slow delivery can't show that the address has an account. */
   deliverInBackground?: boolean;
 }) {
   const startedAt = Date.now();
   const db = dbRequired();
   const normalized = normalizeIdentifier(input.identifier);
+  const channel = input.channel ?? "web";
+  if (channel === "app") {
+    const report = (error: Error) => recordApplicationError(error, { routePath: "/api/v1/auth/code/request", metadata: { channel } });
+    const limit = await checkSignInLimit("code_request", { attestKeyId: input.attestKeyId ?? null, identifierLookup: normalized.lookup }, { report });
+    if (!limit.allowed) throw new TooManyRequestsError("Too many codes have been asked for. Try again later.", limit.retryAfterSeconds);
+  }
   const signupIntent = input.signupIntent === true;
   const displayName = input.displayName?.trim() || null;
 
@@ -170,14 +185,14 @@ export async function requestOtp(input: {
 
     const identifierRate = await client.query(
       `select count(*)::int as count,extract(epoch from now()-min(created_at))::float8 as oldest_age_seconds from auth_otp_challenges
-        where identifier_lookup=$1 and created_at > now()-($2||' minutes')::interval`,
-      [normalized.lookup,String(OTP_RATE_WINDOW_MINUTES)]
+        where identifier_lookup=$1 and channel=$3 and created_at > now()-($2||' minutes')::interval`,
+      [normalized.lookup,String(OTP_RATE_WINDOW_MINUTES),channel]
     );
     const ipRate = ipHash
       ? await client.query(
           `select count(*)::int as count,extract(epoch from now()-min(created_at))::float8 as oldest_age_seconds from auth_otp_challenges
-            where request_ip_hash=$1 and created_at > now()-($2||' minutes')::interval`,
-          [ipHash,String(OTP_RATE_WINDOW_MINUTES)]
+            where request_ip_hash=$1 and channel=$3 and created_at > now()-($2||' minutes')::interval`,
+          [ipHash,String(OTP_RATE_WINDOW_MINUTES),channel]
         )
       : { rows: [{ count: 0, oldest_age_seconds: 0 }] };
     const reached = [
@@ -193,14 +208,14 @@ export async function requestOtp(input: {
     await client.query(
       `insert into auth_otp_challenges
         (id,purpose,destination_type,identifier_lookup,destination_ciphertext,person_id,user_account_id,
-         code_hash,signup_display_name,signup_household_name,signup_birth_month,signup_birth_year,request_ip_hash,expires_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now()+($14 || ' minutes')::interval)`,
+         code_hash,signup_display_name,signup_household_name,signup_birth_month,signup_birth_year,request_ip_hash,expires_at,channel)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now()+($14 || ' minutes')::interval,$15)`,
       [
         id,purpose,normalized.type,normalized.lookup,encryptSensitive(normalized.destination),
         existing?.person_id || managedClaim?.person_id || null,existing?.user_account_id || null,codeHash,createNewAccount ? displayName : null,
         createNewAccount ? input.householdName?.trim() || null : null,
         createNewAccount ? input.birthMonth || null : null,createNewAccount ? input.birthYear || null : null,
-        ipHash,String(OTP_TTL_MINUTES),
+        ipHash,String(OTP_TTL_MINUTES),channel,
       ]
     );
     await client.query("COMMIT");
@@ -246,9 +261,18 @@ export async function requestOtp(input: {
     if (deliverCode && !accepted) await db.query(`update auth_otp_challenges set consumed_at=now() where id=$1`, [id]);
   };
 
+  /** Nobody is waiting for the answer any more, so a code that wasn't sent is reported. The error never says who it was for, and neither does the reason we were given. */
+  const deliverUnattended = async () => {
+    if (await deliver() || !deliverCode) return;
+    // If closing the challenge fails here, it expires unused like any other.
+    await Promise.allSettled([
+      closeUndelivered(false),
+      recordApplicationError(new Error("A sign-in code couldn't be delivered"), { metadata: { challengeId: id, channel } }),
+    ]);
+  };
+
   let deliveryAccepted = false;
-  // If closing the challenge fails here, it expires unused like any other.
-  if (input.deliverInBackground) void deliver().then(closeUndelivered).catch(() => {});
+  if (input.deliverInBackground) void deliverUnattended();
   else deliveryAccepted = await deliver();
 
   const minimumResponseMs = 500;
@@ -365,8 +389,14 @@ export async function verifyOtp(input: {
   userAgent?: string | null;
   smsConsent?: boolean;
   client?: AppClient;
+  /** The website when left out. */
+  channel?: OtpChannel;
+  /** The app's registered key, when the gate checked one. */
+  attestKeyId?: string | null;
 }) {
   const db = dbRequired();
+  const channel = input.channel ?? "web";
+  const attestKeyId = input.attestKeyId ?? null;
   const verificationIpHash = input.requestIp ? digest(`ip:${input.requestIp}`) : null;
   if (verificationIpHash) {
     const recentFailures = await db.query(
@@ -382,24 +412,38 @@ export async function verifyOtp(input: {
   const client = await db.connect();
   try {
     await client.query("BEGIN");
-    const challengeResult = await client.query(`select * from auth_otp_challenges where id=$1 for update`, [input.challengeId]);
+    const challengeResult = await client.query(`select * from auth_otp_challenges where id=$1 and channel=$2 for update`, [input.challengeId,channel]);
     if (!challengeResult.rowCount) throw new Error("Verification request not found");
     const challenge = challengeResult.rows[0];
     if (challenge.consumed_at) throw new Error("Verification code has already been used");
     if (new Date(challenge.expires_at).getTime() < Date.now()) throw new Error("Verification code has expired");
     if (Number(challenge.attempts) >= Number(challenge.max_attempts)) throw new Error("Too many verification attempts");
+    if (channel === "app") {
+      if (challenge.purpose === "sign_up") throw new Error("Finish creating your account on the website");
+      // Held until this try is counted, so tries sent together can't all pass the check.
+      const limitLocks = [
+        `bandwagon:otp:wrong:address:${challenge.identifier_lookup}`,
+        ...(attestKeyId ? [`bandwagon:otp:wrong:key:${attestKeyId}`] : []),
+      ];
+      for (const limitLock of limitLocks) await client.query("select pg_advisory_xact_lock(hashtext($1))", [limitLock]);
+      const limit = await checkSignInLimit("wrong_code", { attestKeyId, identifierLookup: challenge.identifier_lookup }, { db: client });
+      if (!limit.allowed) throw new TooManyRequestsError("Too many verification attempts", limit.retryAfterSeconds);
+    }
 
     const suppliedHash = digest(`${challenge.id}:${String(input.code).trim()}`);
     const valid = crypto.timingSafeEqual(Buffer.from(suppliedHash), Buffer.from(challenge.code_hash));
     if (!valid) {
-      await client.query(`update auth_otp_challenges set attempts=attempts+1 where id=$1`, [challenge.id]);
+      await client.query(`update auth_otp_challenges set attempts=attempts+1,failed_attempts=failed_attempts+1 where id=$1`, [challenge.id]);
       await client.query(
         `insert into auth_events(user_account_id,person_id,event_type,outcome,metadata)
          values($1,$2,'otp_verify_failed','failed',$3::jsonb)`,
         [challenge.user_account_id || null,challenge.person_id || null,JSON.stringify({ destinationType:challenge.destination_type,requestIpHash:verificationIpHash })]
       );
+      // Counted while the locks are held. If Redis can't count it, what the database counted is still kept.
+      let uncounted: unknown = null;
+      if (channel === "app" && attestKeyId) await recordWrongCode(attestKeyId).catch((error) => { uncounted = error; });
       await client.query("COMMIT");
-      throw new Error("Incorrect verification code");
+      throw uncounted ?? new Error("Incorrect verification code");
     }
 
     let personId = challenge.person_id as string | null;
@@ -530,19 +574,24 @@ export function sessionTokenHash(token: string) {
 
 /**
  * Sign out one session, only when it's one of the allowed client kinds. An app
- * session takes its device with it, in the same statement, so a signed-out
- * phone leaves the device list.
+ * session takes its device with it, so a signed-out phone leaves the device
+ * list. Pass `signedOutBy` to write the app sign-out audit row, when a session
+ * was ended. It's all one statement, so all of it happens or none of it, and the
+ * session row is locked before the device row, as in revokeDevice.
  */
-export async function revokeSessionByToken(token: string, allowed: ClientKind[]) {
+export async function revokeSessionByToken(token: string, allowed: ClientKind[], signedOutBy: string | null = null) {
   const db = dbRequired();
   await db.query(
     `with ended as (
        update auth_sessions set revoked_at=now()
         where token_hash=$1 and revoked_at is null and client_kind=any($2)
-        returning device_id
+        returning id,device_id
+     ), removed as (
+       update app_devices set revoked_at=now()
+        where id in (select device_id from ended) and revoked_at is null
      )
-     update app_devices set revoked_at=now()
-      where id in (select device_id from ended) and revoked_at is null`,
-    [sessionTokenHash(token),allowed]
+     insert into audit_events (actor_person_id,action,target_type,target_id)
+     select $3::uuid,'app_signed_out','auth_session',id::text from ended where $3::uuid is not null`,
+    [sessionTokenHash(token),allowed,signedOutBy]
   );
 }

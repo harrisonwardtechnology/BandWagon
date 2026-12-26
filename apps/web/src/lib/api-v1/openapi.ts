@@ -2,31 +2,50 @@
 // shapes only. Keep imports relative so unit tests can load this file.
 import type { ZodTypeAny } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
+import type { V1Method } from "./route-methods.ts";
 import {
-  codeRequest, codeRequestResponse, codeVerifyRequest, codeVerifyResponse, dashboardResponse, devicesResponse,
-  okResponse, openApiResponse, pingResponse, problem, sessionResponse,
+  accountResponse, attestChallengeResponse, attestRegisterRequest, clientErrorRequest, codeRequest, codeRequestResponse, codeVerifyRequest, codeVerifyResponse,
+  dashboardResponse, deletionRequest, deletionResponse, devicesResponse, exportResponse, okResponse, openApiResponse, passkeyOptionsResponse, passkeyRegisterRequest,
+  passkeyRegisterResponse, passkeyVerifyRequest, pingResponse, problem, sessionResponse,
 } from "./schemas.ts";
 
 type V1Route = {
-  method: "GET" | "POST" | "DELETE";
+  method: V1Method;
   path: string;
+  /** What a generated client calls it. Renaming one breaks the app's build. */
+  operationId: string;
   summary: string;
   auth: "none" | "session";
   organization: boolean;
+  /** The app signs this request while the gate enforces App Attest. */
+  signed?: true;
+  /** Works without a sign-in, but takes one, or the ID of the app's key, when there is one. */
+  optionalSignIn?: true;
   request?: ZodTypeAny;
   response: ZodTypeAny;
 };
 
 export const v1Routes: V1Route[] = [
-  { method: "POST", path: "/api/v1/auth/code/request", summary: "Send a sign-in code", auth: "none", organization: false, request: codeRequest, response: codeRequestResponse },
-  { method: "POST", path: "/api/v1/auth/code/verify", summary: "Trade a sign-in code for an app session", auth: "none", organization: false, request: codeVerifyRequest, response: codeVerifyResponse },
-  { method: "GET", path: "/api/v1/session", summary: "Who is signed in and their communities", auth: "session", organization: false, response: sessionResponse },
-  { method: "DELETE", path: "/api/v1/session", summary: "Sign this phone out", auth: "session", organization: false, response: okResponse },
-  { method: "GET", path: "/api/v1/devices", summary: "List the phones signed in to the account", auth: "session", organization: false, response: devicesResponse },
-  { method: "DELETE", path: "/api/v1/devices/{id}", summary: "Remove a phone and sign it out", auth: "session", organization: false, response: okResponse },
-  { method: "GET", path: "/api/v1/dashboard", summary: "A family's rides in one community", auth: "session", organization: true, response: dashboardResponse },
-  { method: "GET", path: "/api/v1/ping", summary: "Check a sign-in and a community", auth: "session", organization: true, response: pingResponse },
-  { method: "GET", path: "/api/v1/openapi.json", summary: "This document", auth: "none", organization: false, response: openApiResponse },
+  { method: "POST", path: "/api/v1/attest/challenge", operationId: "createAttestChallenge", summary: "Get a challenge for this copy of the app to sign", auth: "none", organization: false, response: attestChallengeResponse },
+  { method: "POST", path: "/api/v1/attest/register", operationId: "registerAttestKey", summary: "Register this copy of the app's key", auth: "none", organization: false, request: attestRegisterRequest, response: okResponse },
+  { method: "POST", path: "/api/v1/auth/code/request", operationId: "requestSignInCode", summary: "Send a sign-in code", auth: "none", organization: false, signed: true, request: codeRequest, response: codeRequestResponse },
+  { method: "POST", path: "/api/v1/auth/code/verify", operationId: "verifySignInCode", summary: "Trade a sign-in code for an app session", auth: "none", organization: false, signed: true, request: codeVerifyRequest, response: codeVerifyResponse },
+  { method: "POST", path: "/api/v1/auth/passkey/options", operationId: "startPasskeySignIn", summary: "Start signing in with a passkey", auth: "none", organization: false, signed: true, response: passkeyOptionsResponse },
+  { method: "POST", path: "/api/v1/auth/passkey/verify", operationId: "finishPasskeySignIn", summary: "Trade a passkey's answer for an app session", auth: "none", organization: false, signed: true, request: passkeyVerifyRequest, response: codeVerifyResponse },
+  { method: "POST", path: "/api/v1/passkeys/options", operationId: "startAddingPasskey", summary: "Start adding a passkey to the account", auth: "session", organization: false, response: passkeyOptionsResponse },
+  { method: "POST", path: "/api/v1/passkeys/verify", operationId: "finishAddingPasskey", summary: "Finish adding a passkey", auth: "session", organization: false, request: passkeyRegisterRequest, response: passkeyRegisterResponse },
+  { method: "GET", path: "/api/v1/session", operationId: "getSession", summary: "Who is signed in and their communities", auth: "session", organization: false, response: sessionResponse },
+  { method: "DELETE", path: "/api/v1/session", operationId: "signOut", summary: "Sign this phone out", auth: "session", organization: false, response: okResponse },
+  { method: "GET", path: "/api/v1/devices", operationId: "listDevices", summary: "List the phones signed in to the account", auth: "session", organization: false, response: devicesResponse },
+  { method: "DELETE", path: "/api/v1/devices/{id}", operationId: "removeDevice", summary: "Remove a phone and sign it out", auth: "session", organization: false, response: okResponse },
+  { method: "GET", path: "/api/v1/account", operationId: "getAccount", summary: "Export and deletion requests, and what blocks deletion", auth: "session", organization: false, response: accountResponse },
+  { method: "GET", path: "/api/v1/account/export", operationId: "exportAccountData", summary: "Download the account's data", auth: "session", organization: false, response: exportResponse },
+  { method: "POST", path: "/api/v1/account/deletion", operationId: "scheduleAccountDeletion", summary: "Schedule the account for deletion", auth: "session", organization: false, request: deletionRequest, response: deletionResponse },
+  { method: "DELETE", path: "/api/v1/account/deletion/{id}", operationId: "cancelAccountDeletion", summary: "Cancel a scheduled deletion", auth: "session", organization: false, response: okResponse },
+  { method: "GET", path: "/api/v1/dashboard", operationId: "getDashboard", summary: "A family's rides in one community", auth: "session", organization: true, response: dashboardResponse },
+  { method: "GET", path: "/api/v1/ping", operationId: "ping", summary: "Check a sign-in and a community", auth: "session", organization: true, response: pingResponse },
+  { method: "POST", path: "/api/v1/client-errors", operationId: "reportProblem", summary: "Report a problem in the app", auth: "none", organization: false, optionalSignIn: true, request: clientErrorRequest, response: okResponse },
+  { method: "GET", path: "/api/v1/openapi.json", operationId: "getOpenApiDocument", summary: "This document", auth: "none", organization: false, response: openApiResponse },
 ];
 
 function jsonSchema(schema: ZodTypeAny) {
@@ -36,10 +55,19 @@ function jsonSchema(schema: ZodTypeAny) {
 
 const jsonContent = (schema: unknown) => ({ "application/json": { schema } });
 
+const ATTEST_HEADERS = [
+  ["X-BandWagon-Attest-Key", "The ID of the key this copy of the app registered, in base64."],
+  ["X-BandWagon-Attest-Challenge", "A fresh challenge from POST /api/v1/attest/challenge, exactly as it was sent."],
+  ["X-BandWagon-Attest-Assertion", "The key's signature for this request, in base64."],
+].map(([name, description]) => ({ name, in: "header", required: false, description: `${description} Needed when the server checks the app.`, schema: { type: "string" } }));
+
+const [KEY_HEADER] = ATTEST_HEADERS;
+
 function parameters(route: V1Route) {
-  const inPath = [...route.path.matchAll(/\{(\w+)\}/g)].map(([, name]) => ({ name, in: "path", required: true, schema: { type: "string" } }));
-  if (!route.organization) return inPath;
-  return [...inPath, {
+  const inPath = [...route.path.matchAll(/\{(\w+)\}/g)].map(([, name]) => ({ name, in: "path", required: true, schema: { type: "string", format: "uuid" } }));
+  const known = [...inPath, ...(route.signed ? ATTEST_HEADERS : []), ...(route.optionalSignIn ? [KEY_HEADER] : [])];
+  if (!route.organization) return known;
+  return [...known, {
     name: "X-BandWagon-Organization",
     in: "header",
     required: true,
@@ -48,15 +76,28 @@ function parameters(route: V1Route) {
   }];
 }
 
+const problemContent = jsonContent({ $ref: "#/components/schemas/Problem" });
+
+function security(route: V1Route) {
+  if (route.optionalSignIn) return [{ bearerAuth: [] }, {}];
+  return route.auth === "session" ? [{ bearerAuth: [] }] : [];
+}
+
 function operation(route: V1Route) {
   return {
+    operationId: route.operationId,
     summary: route.summary,
-    security: route.auth === "session" ? [{ bearerAuth: [] }] : [],
+    security: security(route),
     parameters: parameters(route),
     ...(route.request ? { requestBody: { required: true, content: jsonContent(jsonSchema(route.request)) } } : {}),
     responses: {
       "200": { description: "It worked.", content: jsonContent(jsonSchema(route.response)) },
-      default: { description: "A problem. The code says what kind.", content: jsonContent({ $ref: "#/components/schemas/Problem" }) },
+      "429": {
+        description: "Too many requests.",
+        headers: { "retry-after": { description: "How many seconds to wait.", required: true, schema: { type: "integer" } } },
+        content: problemContent,
+      },
+      default: { description: "A problem. The code says what kind.", content: problemContent },
     },
   };
 }

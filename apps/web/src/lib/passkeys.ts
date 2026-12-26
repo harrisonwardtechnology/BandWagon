@@ -10,10 +10,12 @@ import {
 } from "@simplewebauthn/server";
 import { getDb } from "@/lib/db";
 import { getRedis } from "@/lib/redis";
+import { passkeyRefused } from "@/lib/api-v1/policy";
 import type { SessionIdentity } from "@/lib/auth";
 import { completeSignIn, findSignInEligibleAccount, requestIpHash } from "@/lib/auth-service";
 import { sendEmailNotification } from "@/lib/email-send";
 import { resolveOrganizationByHostname } from "@/lib/saas-tenants";
+import type { AppClient } from "@/lib/session-client-policy";
 import {
   legacyPlatformHostnames,
   legacyTenantBaseDomains,
@@ -23,6 +25,9 @@ import {
 import {
   PASSKEY_CHALLENGE_TTL_SECONDS,
   PASSKEY_MAX_PER_PERSON,
+  PasskeyError,
+  appAuthenticationFlowKey,
+  appRegistrationFlowKey,
   authenticationFlowKey,
   challengeMatchesRequest,
   cleanPasskeyNickname,
@@ -33,8 +38,10 @@ import {
   registrationFlowKey,
   requestOriginAllowed,
   resolvePasskeyRelyingParty,
+  resolvePlatformRelyingParty,
   signInIsRecent,
   type ChallengeStore,
+  type PasskeyHostConfig,
   type PasskeyRelyingParty,
   type StoredChallenge,
 } from "@/lib/passkey-policy";
@@ -47,15 +54,11 @@ const AUTH_OPTIONS_PER_IP = 30; // sign-in ceremonies started per IP per 15 minu
 const AUTH_FAILURES_PER_IP = 20; // failed passkey sign-ins per IP per 15 minutes
 const REGISTRATIONS_PER_ACCOUNT = 10; // registration ceremonies per account per hour
 
-export class PasskeyError extends Error {
-  code: string;
-  status: number;
-  constructor(message: string, code = "passkey_error", status = 400) {
-    super(message);
-    this.code = code;
-    this.status = status;
-  }
-}
+/** What a passkey added in the app is called until someone renames it on the website. */
+const APP_PASSKEY_NICKNAME = "iPhone";
+const CREDENTIAL_ID_PATTERN = /^[A-Za-z0-9_-]{1,1400}$/;
+
+export { PasskeyError };
 
 function dbRequired() {
   const db = getDb();
@@ -81,6 +84,23 @@ function requestHost(request: Request) {
   return request.headers.get("x-forwarded-host") || request.headers.get("host") || "";
 }
 
+function passkeyHostConfig(): PasskeyHostConfig {
+  return {
+    platformHosts: platformHostnames(),
+    tenantBase: tenantBaseDomain(),
+    legacyPlatformHosts: legacyPlatformHostnames(),
+    legacyTenantBases: legacyTenantBaseDomains(),
+    production: process.env.NODE_ENV === "production",
+  };
+}
+
+/** The relying party for the iPhone app, from this server's settings. The request has no say in it. */
+export function platformRelyingParty(): PasskeyRelyingParty {
+  const rp = resolvePlatformRelyingParty(process.env.APP_URL, passkeyHostConfig());
+  if (!rp) throw new PasskeyError("Passkeys are temporarily unavailable", "unavailable", 503);
+  return rp;
+}
+
 /**
  * The relying party for this request, or null for unknown hosts. The host is
  * accepted only if it is a configured platform host or an active, verified
@@ -90,13 +110,7 @@ export async function relyingPartyForRequest(request: Request): Promise<PasskeyR
   const host = requestHost(request);
   const parsed = parseHostHeader(host);
   if (!parsed) return null;
-  const config = {
-    platformHosts: platformHostnames(),
-    tenantBase: tenantBaseDomain(),
-    legacyPlatformHosts: legacyPlatformHostnames(),
-    legacyTenantBases: legacyTenantBaseDomains(),
-    production: process.env.NODE_ENV === "production",
-  };
+  const config = passkeyHostConfig();
   const direct = resolvePasskeyRelyingParty(host, config, false);
   if (direct) return direct;
   const organization = await resolveOrganizationByHostname(parsed.hostname).catch(() => null);
@@ -174,13 +188,27 @@ async function rateLimitCount(bucket: string, windowMinutes: number) {
   return Number(result.rows[0]?.count || 0);
 }
 
+/** Seconds until enough of the bucket's events have left the window for one more. */
+async function rateLimitWait(bucket: string, limit: number, windowMinutes: number) {
+  const result = await dbRequired().query(
+    `select extract(epoch from created_at+($2||' minutes')::interval-now())::float8 as seconds from auth_rate_limit_events
+      where bucket=$1 and created_at>now()-($2||' minutes')::interval order by created_at desc offset $3 limit 1`,
+    [bucket, String(windowMinutes), limit - 1]
+  );
+  return Math.max(1, Math.ceil(Number(result.rows[0]?.seconds || 0)));
+}
+
+function newFlowId() {
+  return crypto.randomBytes(32).toString("base64url");
+}
+
 async function recordRateEvent(bucket: string) {
   await dbRequired().query(`insert into auth_rate_limit_events (bucket) values ($1)`, [bucket]);
 }
 
 async function takeRateLimit(bucket: string, limit: number, windowMinutes: number) {
   if ((await rateLimitCount(bucket, windowMinutes)) >= limit) {
-    throw new PasskeyError("Too many passkey attempts. Try again shortly.", "rate_limited", 429);
+    throw new PasskeyError("Too many passkey attempts. Try again shortly.", "rate_limited", 429, await rateLimitWait(bucket, limit, windowMinutes));
   }
   await recordRateEvent(bucket);
 }
@@ -270,6 +298,20 @@ export async function startPasskeyRegistration(request: Request, identity: Sessi
   assertEnabled();
   assertOwnAccount(identity);
   const rp = await requireRelyingParty(request);
+  return registrationOptions(identity, rp, registrationFlowKey(identity.sessionId));
+}
+
+/** Starts adding a passkey from the app. The flow is tied to this phone's sign-in and to a flow ID, since the app has no cookie. */
+export async function startPasskeyRegistrationForApp(identity: SessionIdentity) {
+  assertEnabled();
+  assertOwnAccount(identity);
+  const flowId = newFlowId();
+  const options = await registrationOptions(identity, platformRelyingParty(), appRegistrationFlowKey(identity.sessionId, flowId));
+  return { options, flowId };
+}
+
+/** The checks, options and stored challenge that every way of adding a passkey shares. */
+async function registrationOptions(identity: SessionIdentity, rp: PasskeyRelyingParty, flowKey: string) {
   await assertRecentSignIn(identity);
   await takeRateLimit(`passkey-reg:${identity.userAccountId}`, REGISTRATIONS_PER_ACCOUNT, 60);
   const db = dbRequired();
@@ -301,7 +343,7 @@ export async function startPasskeyRegistration(request: Request, identity: Sessi
     authenticatorSelection: { residentKey: "required", userVerification: "required" },
   });
   await challengeStore().put(
-    registrationFlowKey(identity.sessionId),
+    flowKey,
     { challenge: options.challenge, rpId: rp.rpId, origin: rp.origin, userAccountId: identity.userAccountId },
     PASSKEY_CHALLENGE_TTL_SECONDS
   );
@@ -316,16 +358,44 @@ export async function finishPasskeyRegistration(
   assertEnabled();
   assertOwnAccount(identity);
   const rp = await requireRelyingParty(request);
-  const stored = await challengeStore().consume(registrationFlowKey(identity.sessionId));
-  if (!challengeMatchesRequest(stored, rp, identity.userAccountId)) {
-    throw new PasskeyError("That request expired. Try adding the passkey again.", "challenge_invalid");
-  }
+  return saveRegistration(identity, {
+    rp,
+    flowKey: registrationFlowKey(identity.sessionId),
+    response: input.response,
+    nickname: cleanPasskeyNickname(input.nickname, defaultPasskeyNickname(request.headers.get("user-agent"))),
+    ipHash: requestIpHash(requestIp(request)),
+  });
+}
+
+export async function finishPasskeyRegistrationForApp(identity: SessionIdentity, input: { flowId: unknown; response: unknown }) {
+  assertEnabled();
+  assertOwnAccount(identity);
+  const rp = platformRelyingParty();
+  if (!isValidFlowId(input.flowId)) throw registrationExpired();
+  return saveRegistration(identity, {
+    rp,
+    flowKey: appRegistrationFlowKey(identity.sessionId, input.flowId),
+    response: input.response,
+    nickname: APP_PASSKEY_NICKNAME,
+    ipHash: null,
+  });
+}
+
+const registrationExpired = () => new PasskeyError("That request expired. Try adding the passkey again.", "challenge_invalid");
+
+/** Uses up the challenge, checks the new passkey and saves it. Every way of adding a passkey ends here. */
+async function saveRegistration(
+  identity: SessionIdentity,
+  { rp, flowKey, response, nickname, ipHash }: { rp: PasskeyRelyingParty; flowKey: string; response: unknown; nickname: string; ipHash: string | null }
+) {
+  const stored = await challengeStore().consume(flowKey);
+  if (!challengeMatchesRequest(stored, rp, identity.userAccountId)) throw registrationExpired();
   await assertRecentSignIn(identity);
 
   let verification;
   try {
     verification = await verifyRegistrationResponse({
-      response: input.response as RegistrationResponseJSON,
+      response: response as RegistrationResponseJSON,
       expectedChallenge: stored!.challenge,
       expectedOrigin: rp.origin,
       expectedRPID: rp.rpId,
@@ -337,7 +407,6 @@ export async function finishPasskeyRegistration(
   if (!verification.verified) throw new PasskeyError("We could not verify that passkey. Try again.", "verification_failed");
 
   const info = verification.registrationInfo;
-  const nickname = cleanPasskeyNickname(input.nickname, defaultPasskeyNickname(request.headers.get("user-agent")));
   const db = dbRequired();
   const client = await db.connect();
   let credentialRowId: string;
@@ -372,7 +441,7 @@ export async function finishPasskeyRegistration(
     );
     await client.query(
       `insert into auth_events (user_account_id,person_id,event_type,outcome,metadata) values ($1,$2,'passkey_added','success',$3::jsonb)`,
-      [identity.userAccountId, identity.personId, JSON.stringify({ credentialRowId, rpId: rp.rpId, requestIpHash: requestIpHash(requestIp(request)) })]
+      [identity.userAccountId, identity.personId, JSON.stringify({ credentialRowId, rpId: rp.rpId, requestIpHash: ipHash })]
     );
     await client.query("COMMIT");
   } catch (error) {
@@ -492,6 +561,16 @@ export async function startPasskeySignIn(request: Request) {
   const rp = await requireRelyingParty(request);
   const ipHash = requestIpHash(requestIp(request));
   if (ipHash) await takeRateLimit(`passkey-auth-ip:${ipHash}`, AUTH_OPTIONS_PER_IP, 15);
+  return signInOptions(rp, authenticationFlowKey);
+}
+
+/** Starts a passkey sign-in from the app. The route limits it by copy of the app, never by network address. */
+export async function startPasskeySignInForApp() {
+  assertEnabled();
+  return signInOptions(platformRelyingParty(), appAuthenticationFlowKey);
+}
+
+async function signInOptions(rp: PasskeyRelyingParty, flowKey: (flowId: string) => string) {
   const options = await generateAuthenticationOptions({
     rpID: rp.rpId,
     userVerification: "required",
@@ -499,9 +578,9 @@ export async function startPasskeySignIn(request: Request) {
     // Discoverable credentials: the browser offers the passkeys it holds for this rpId.
     allowCredentials: [],
   });
-  const flowId = crypto.randomBytes(32).toString("base64url");
+  const flowId = newFlowId();
   await challengeStore().put(
-    authenticationFlowKey(flowId),
+    flowKey(flowId),
     { challenge: options.challenge, rpId: rp.rpId, origin: rp.origin, userAccountId: null },
     PASSKEY_CHALLENGE_TTL_SECONDS
   );
@@ -519,7 +598,46 @@ export async function finishPasskeySignIn(
     throw new PasskeyError("Too many passkey attempts. Try again shortly.", "rate_limited", 429);
   }
   const rp = await requireRelyingParty(request);
+  return signInWithPasskey({ rp, flowKey: authenticationFlowKey, flowId: input.flowId, response: input.response, ip, userAgent: input.userAgent });
+}
 
+/**
+ * Finishes a passkey sign-in from the app with a new app session on a new
+ * device. Every refusal is the same V1Problem. No network address is kept.
+ */
+export async function finishPasskeySignInForApp(input: { flowId: unknown; response: unknown; client: AppClient; userAgent?: string | null }) {
+  assertEnabled();
+  // A credential ID with stray characters would only make the database complain.
+  const response = input.response as { id?: unknown } | null | undefined;
+  const readable = typeof response?.id === "string" && CREDENTIAL_ID_PATTERN.test(response.id);
+  try {
+    return await signInWithPasskey({
+      rp: platformRelyingParty(),
+      flowKey: appAuthenticationFlowKey,
+      flowId: input.flowId,
+      response: readable ? response : null,
+      ip: null,
+      userAgent: input.userAgent,
+      client: input.client,
+    });
+  } catch (error) {
+    throw error instanceof PasskeyError && error.code === "sign_in_failed" ? passkeyRefused() : error;
+  }
+}
+
+/** Uses up the challenge, checks the passkey and the account, and signs in. Every passkey sign-in ends here. */
+async function signInWithPasskey(input: {
+  rp: PasskeyRelyingParty;
+  flowKey: (flowId: string) => string;
+  flowId: unknown;
+  response: unknown;
+  ip: string | null;
+  userAgent?: string | null;
+  /** The app and its phone. Without it the session is a website session. */
+  client?: AppClient;
+}) {
+  const { rp, ip } = input;
+  const ipHash = requestIpHash(ip);
   let personId: string | null = null;
   const fail = async (reason: string): Promise<never> => {
     if (ipHash) await recordRateEvent(`passkey-auth-fail:${ipHash}`).catch(() => undefined);
@@ -528,7 +646,7 @@ export async function finishPasskeySignIn(
   };
 
   if (!isValidFlowId(input.flowId)) return fail("missing_flow");
-  const stored = await challengeStore().consume(authenticationFlowKey(input.flowId));
+  const stored = await challengeStore().consume(input.flowKey(input.flowId));
   if (!challengeMatchesRequest(stored, rp)) return fail("challenge_invalid");
 
   const response = input.response as AuthenticationResponseJSON;
@@ -599,6 +717,7 @@ export async function finishPasskeySignIn(
       metadata: { credentialRowId: credential.id, rpId: rp.rpId, requestIpHash: ipHash },
       requestIp: ip,
       userAgent: input.userAgent,
+      client: input.client,
     });
     await client.query(
       `insert into audit_events (actor_person_id,action,target_type,target_id,metadata)

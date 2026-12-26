@@ -1,5 +1,6 @@
 import type { SessionIdentity } from "@/lib/auth";
 import { parseUuid } from "@/lib/api-v1/policy";
+import { sessionIdleDays } from "@/lib/auth-policy";
 import { getDb } from "@/lib/db";
 
 /** A phone signed in to the person's account. */
@@ -12,6 +13,8 @@ export type V1Device = {
   lastSeenAt: string;
   /** True for the phone that's asking. */
   current: boolean;
+  /** False when the phone has no working session left. It stays listed until it's removed. */
+  signedIn: boolean;
 };
 
 function dbRequired() {
@@ -26,13 +29,15 @@ export async function listDevices(identity: SessionIdentity): Promise<V1Device[]
   const result = await dbRequired().query(
     `select d.id,d.label,d.platform,d.app_version,d.created_at,
             coalesce(max(s.last_seen_at),d.last_seen_at,d.created_at) as last_seen_at,
-            coalesce(bool_or(s.id=$2),false) as current
+            coalesce(bool_or(s.id::text=$2),false) as current,
+            coalesce(bool_or(s.revoked_at is null and s.expires_at>now() and s.last_seen_at>now()-($3||' days')::interval),false) as signed_in
        from app_devices d
        left join auth_sessions s on s.device_id=d.id and s.user_account_id=d.user_account_id
       where d.user_account_id=$1 and d.revoked_at is null
       group by d.id
       order by d.created_at desc,d.id`,
-    [identity.userAccountId,identity.sessionId]
+    // A Support Mode session ID isn't a UUID, so IDs are compared as text.
+    [identity.userAccountId,identity.sessionId,String(sessionIdleDays(process.env.SESSION_IDLE_DAYS))]
   );
   return result.rows.map((row) => ({
     id: row.id,
@@ -42,6 +47,7 @@ export async function listDevices(identity: SessionIdentity): Promise<V1Device[]
     createdAt: row.created_at.toISOString(),
     lastSeenAt: row.last_seen_at.toISOString(),
     current: row.current,
+    signedIn: row.signed_in,
   }));
 }
 
@@ -55,6 +61,8 @@ export async function revokeDevice(identity: SessionIdentity, deviceId: string):
   const client = await dbRequired().connect();
   try {
     await client.query("BEGIN");
+    // Sessions first, then the device: the order app sign-out takes them in, so the two can't deadlock.
+    await client.query(`select 1 from auth_sessions where device_id=$1 and user_account_id=$2 order by id for update`, [id,identity.userAccountId]);
     const removed = await client.query(
       `update app_devices set revoked_at=now() where id=$1 and user_account_id=$2 and revoked_at is null`,
       [id,identity.userAccountId]
