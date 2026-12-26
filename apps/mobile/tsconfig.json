@@ -10,15 +10,12 @@
         "./assets/*"
       ]
     },
-    "types": [
-      "jest",
-      "node"
-    ],
+    "types": [],
     "resolveJsonModule": true
   },
   "include": [
-    "**/*.ts",
-    "**/*.tsx",
+    "src/**/*.ts",
+    "src/**/*.tsx",
     ".expo/types/**/*.ts",
     "expo-env.d.ts"
   ]
