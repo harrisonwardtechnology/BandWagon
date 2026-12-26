@@ -1,6 +1,6 @@
 import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
 import { router } from "expo-router";
-import { Alert, Linking } from "react-native";
+import { Alert, AppState, Linking } from "react-native";
 
 import { t } from "../src/strings";
 import { flat, nodes, type Node } from "../test-support/tree";
@@ -16,6 +16,7 @@ jest.mock("expo-secure-store", () => ({
 jest.mock("../src/session/freshInstall", () => ({ clearIfFreshInstall: async () => {} }));
 jest.mock("../src/config", () => ({ apiBaseUrl: () => "https://bandwagon.club" }));
 jest.mock("react-native-passkeys", () => ({}));
+jest.mock("expo-local-authentication", () => ({ authenticateAsync: jest.fn() }));
 // Sign In only offers its buttons on an iPhone that can pass the app check.
 jest.mock("@expo/app-integrity", () => ({ isSupported: true }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
@@ -101,6 +102,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   secureStore.deleteItemAsync.mockReset().mockImplementation(async (key: string) => void mockStore.delete(key));
   secureStore.setItemAsync.mockReset().mockImplementation(async (key: string, value: string) => void mockStore.set(key, value));
+  jest.restoreAllMocks();
   sent = [];
   communities = [NORTH, SOUTH];
   answers.north = NORTH_DASHBOARD;
@@ -388,6 +390,84 @@ test("pulling down asks for the dashboard again", async () => {
   expect(await screen.findByText("New Rehearsal")).toBeTruthy();
   expect(screen.getByTestId("home-scroll").props.refreshControl.props.refreshing).toBe(false);
   expect(asked()).toEqual(["north", "north"]);
+});
+
+/** Hears what the app is told about being in front, and tells it. */
+function appState() {
+  const listeners = new Set<(state: string) => void>();
+  jest.spyOn(AppState, "addEventListener").mockImplementation(((_type: string, listener: (state: string) => void) => {
+    listeners.add(listener);
+    return { remove: () => listeners.delete(listener) };
+  }) as never);
+  const change = (state: string) => act(async () => [...listeners].forEach((listener) => listener(state)));
+  const away = async () => {
+    for (const state of ["inactive", "background", "inactive", "active"]) await change(state);
+  };
+  return { change, away };
+}
+
+test("coming back to the app asks for the dashboard once more, with Home left up", async () => {
+  const { change, away } = appState();
+  await loaded();
+  answers.north = dashboard({ events: [event("New Rehearsal", from(1))] });
+  await away();
+  expect(await screen.findByText("New Rehearsal")).toBeTruthy();
+  expect(asked()).toEqual(["north", "north"]);
+  // A system sheet or a glance at the app switcher isn't coming back.
+  await change("inactive");
+  await change("active");
+  expect(asked()).toHaveLength(2);
+  await away();
+  expect(asked()).toHaveLength(3);
+});
+
+test("the answer from before coming back is dropped when it arrives late", async () => {
+  const { away } = appState();
+  let late!: (reply: Reply) => void;
+  dashboards = () => new Promise<Reply>((done) => (late = done));
+  await start();
+  const first = late;
+  dashboards = () => ok({ dashboard: dashboard({ events: [event("New Rehearsal", from(1))] }) });
+  await away();
+  expect(await screen.findByText("New Rehearsal")).toBeTruthy();
+  await act(async () => first(good("north")));
+  expect(screen.getByText("New Rehearsal")).toBeTruthy();
+  expect(screen.queryByText("Band Practice")).toBeNull();
+});
+
+test("a phone removed on the website is signed out on coming back", async () => {
+  const { away } = appState();
+  const app = await loaded();
+  dashboards = () => ({ status: 401, body: { error: { code: "not_signed_in", message: "Sign in to keep going." } } });
+  await away();
+  await screen.findByRole("button", { name: t("passkeyButton") });
+  expect(app.getPathname()).toBe("/sign-in");
+  expect(mockStore.has("bandwagon.sessionToken")).toBe(false);
+  // Signed out, coming back asks for nothing.
+  const before = sent.length;
+  await away();
+  expect(sent).toHaveLength(before);
+});
+
+test("coming back to a lock asks for nothing until it's unlocked, then once", async () => {
+  const { change } = appState();
+  const { authenticateAsync } = jest.requireMock("expo-local-authentication") as { authenticateAsync: jest.Mock };
+  mockStore.set("bandwagon.faceIdLock", "on");
+  authenticateAsync.mockResolvedValue({ success: true });
+  await loaded();
+  let now = Date.now();
+  const clock = jest.spyOn(Date, "now").mockImplementation(() => now);
+  authenticateAsync.mockResolvedValue({ success: false });
+  await change("background");
+  now += 60_000;
+  await change("active");
+  expect(screen.getByRole("header", { name: t("locked") })).toBeTruthy();
+  expect(asked()).toHaveLength(1);
+  authenticateAsync.mockResolvedValue({ success: true });
+  await press(t("tryAgain"));
+  await waitFor(() => expect(screen.queryByRole("header", { name: t("locked") })).toBeNull());
+  await waitFor(() => expect(asked()).toHaveLength(2));
+  clock.mockRestore();
 });
 
 test("nothing from the dashboard is saved on the phone", async () => {

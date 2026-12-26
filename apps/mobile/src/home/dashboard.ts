@@ -1,8 +1,10 @@
 // What Home shows, and how it is fetched. It lives in memory only.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AppState } from "react-native";
 
 import { ApiError } from "../api/problem";
 import type { Dashboard, DashboardResponse } from "../api/types";
+import { useSession } from "../session/SessionProvider";
 import { authedRequest } from "../session/store";
 
 type Event = Dashboard["events"][number];
@@ -58,6 +60,22 @@ type Answer = { communityId: string } & (
   | { summary?: undefined; problem: "offline" | "unavailable" }
 );
 
+/** Goes up each time the app comes back from the background. */
+function useReturns(): number {
+  const [returns, setReturns] = useState(0);
+  useEffect(() => {
+    let away = false;
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "background") away = true;
+      if (state !== "active" || !away) return;
+      away = false;
+      setReturns((count) => count + 1);
+    });
+    return () => subscription.remove();
+  }, []);
+  return returns;
+}
+
 /** The dashboard for one community. An answer for any other community is never returned. */
 export function useDashboard(communityId: string | null) {
   const [answer, setAnswer] = useState<Answer | null>(null);
@@ -87,6 +105,16 @@ export function useDashboard(communityId: string | null) {
     setRefreshing(false);
     void load();
   }, [load]);
+
+  // Asked again once for each return. One that ends at the lock waits for the unlock.
+  const { status } = useSession();
+  const returns = useReturns();
+  const answered = useRef(0);
+  useEffect(() => {
+    if (status !== "signedIn" || returns === answered.current) return;
+    answered.current = returns;
+    void load();
+  }, [status, returns, load]);
 
   const refresh = () => {
     setRefreshing(true);
