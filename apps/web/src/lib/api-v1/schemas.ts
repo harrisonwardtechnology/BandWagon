@@ -213,6 +213,7 @@ export const waitlistEndReason = z.enum([
 ]);
 const seats = z.number().int();
 const mayDo = z.array(z.enum(DELEGATE_SCOPES));
+const eventAllDay = z.boolean().describe("True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start.");
 
 /** A family's rides in one community. ride-overview-map.ts fills it in. A field that isn't here is never sent. */
 export const rideOverviewSchema = z.object({
@@ -258,6 +259,7 @@ export const rideOverviewSchema = z.object({
     id,
     eventTitle,
     eventStartsAt: moment.nullable(),
+    eventAllDay,
     scheduledPickupAt: moment.nullable().describe("When the pickup is. For a ride home it's after the event starts. Null when nobody set a time."),
     status: rideStatus,
     role: z.enum(["driver", "rider"]),
@@ -290,6 +292,7 @@ export const rideOverviewSchema = z.object({
     rideId: id,
     eventTitle,
     eventStartsAt: moment.nullable(),
+    eventAllDay,
     direction,
     departureAt: moment.nullable(),
     pickupArea: area,
@@ -303,6 +306,7 @@ export const rideOverviewSchema = z.object({
     publicRef: z.string(),
     eventTitle,
     eventStartsAt: moment.nullable(),
+    eventAllDay,
     direction,
     seatsNeeded: seats,
     requestedPickupAt: moment.nullable(),

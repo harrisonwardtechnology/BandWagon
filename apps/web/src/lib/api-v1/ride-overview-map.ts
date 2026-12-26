@@ -42,6 +42,8 @@ export type RideOverviewFacts = {
   memberIds: ReadonlySet<string>;
   /** The events this person may see, with when each starts. */
   visibleEvents: ReadonlyMap<string, Date | null>;
+  /** The rides and open requests here whose event is all day. */
+  allDayIds: ReadonlySet<string>;
   /** The riders whose requests this person may approve. */
   approvablePassengerIds: ReadonlySet<string>;
   rides: ReadonlyMap<string, RideFacts>;
@@ -53,6 +55,12 @@ export type RideOverviewFacts = {
 
 /** A time as the app reads it. PostgreSQL gives a Date for a column and text inside JSON. */
 const moment = (value: Date | string | null | undefined) => (value == null ? null : new Date(value).toISOString());
+
+/** An event's start as sent, and whether it's all day. Without a start, nothing is said about the event. */
+function eventStart(value: Date | string | null | undefined, id: string, facts: RideOverviewFacts) {
+  const eventStartsAt = moment(value);
+  return { eventStartsAt, eventAllDay: eventStartsAt !== null && facts.allDayIds.has(id) };
+}
 
 /** Where a ride may go next when this person is the one asking. transitionRide decides the same way. */
 export function nextStatusesFor(status: string, actor: { isDriver: boolean; managesPrimary: boolean }): RideStatus[] {
@@ -105,7 +113,7 @@ function mapRide(row: Row, facts: RideOverviewFacts): RideOverview["rides"][numb
   return {
     id: row.id,
     eventTitle: row.event_title,
-    eventStartsAt: moment(row.event_starts_at),
+    ...eventStart(row.event_starts_at, row.id, facts),
     scheduledPickupAt: moment(row.scheduled_pickup_at),
     status: row.status,
     role: isDriver ? "driver" : "rider",
@@ -172,14 +180,14 @@ function mapHelpedRequests(child: HelpedChild): RideOverview["requests"] {
 }
 
 /** The rides of the children a person helps, each once. A ride that's also in the dashboard is mapped from there. */
-function mapHelpedRides(children: readonly HelpedChild[], alreadyMapped: ReadonlySet<string>): RideOverview["rides"] {
+function mapHelpedRides(facts: RideOverviewFacts, alreadyMapped: ReadonlySet<string>): RideOverview["rides"] {
   const rides = new Map<string, RideOverview["rides"][number]>();
-  for (const child of children) for (const row of child.rides) {
+  for (const child of facts.children) for (const row of child.rides) {
     if (alreadyMapped.has(row.id)) continue;
     const ride: RideOverview["rides"][number] = rides.get(row.id) ?? {
       id: row.id,
       eventTitle: row.event_title,
-      eventStartsAt: moment(row.event_starts_at),
+      ...eventStart(row.event_starts_at, row.id, facts),
       scheduledPickupAt: moment(row.scheduled_pickup_at),
       status: row.status,
       role: "rider",
@@ -226,7 +234,7 @@ export function mapRideOverview(dashboard: DashboardRows, facts: RideOverviewFac
       allDay: row.all_day,
     })),
     requests: [...dashboard.requests.map((row) => mapRequest(row, facts)), ...facts.children.flatMap(mapHelpedRequests)],
-    rides: [...dashboard.rides.map((row) => mapRide(row, facts)), ...mapHelpedRides(facts.children, new Set(dashboard.rides.map((row) => row.id)))],
+    rides: [...dashboard.rides.map((row) => mapRide(row, facts)), ...mapHelpedRides(facts, new Set(dashboard.rides.map((row) => row.id)))],
     waitlists: dashboard.waitlists.map((row) => ({
       id: row.id,
       rideId: row.ride_id,
@@ -246,7 +254,7 @@ export function mapRideOverview(dashboard: DashboardRows, facts: RideOverviewFac
     carpools: dashboard.carpools.filter(mayShow).map((row) => ({
       rideId: row.id,
       eventTitle: row.event_title,
-      eventStartsAt: moment(facts.visibleEvents.get(row.event_id)),
+      ...eventStart(facts.visibleEvents.get(row.event_id), row.id, facts),
       direction: row.direction,
       departureAt: moment(row.departure_at),
       pickupArea: row.pickup_area,
@@ -259,7 +267,7 @@ export function mapRideOverview(dashboard: DashboardRows, facts: RideOverviewFac
       id: row.id,
       publicRef: row.public_ref,
       eventTitle: row.event_title,
-      eventStartsAt: moment(row.event_starts_at),
+      ...eventStart(row.event_starts_at, row.id, facts),
       direction: row.direction,
       seatsNeeded: row.seats_needed,
       requestedPickupAt: moment(row.requested_pickup_at),

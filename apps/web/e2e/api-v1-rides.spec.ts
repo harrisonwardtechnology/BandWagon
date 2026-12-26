@@ -1206,3 +1206,19 @@ test("a stranger, and the other community's header, get the same answer for a re
   // Under the right header the same person is the driver.
   expect((await move(both, mine, "driver_en_route")).status).toBe(200);
 });
+
+test("a ride, a carpool and an open request say whether their event is all day", async () => {
+  // An all-day event is stored as midnight UTC, so the app must not read it as a time.
+  const allDay = await seedEvent(org, `Tournament ${runId}`);
+  await pool.query("update events set all_day=true,starts_at=date_trunc('day',now(),'UTC')+interval '2 days' where id=$1", [allDay]);
+  const wheel = await seedDriver("Drives All Day");
+  for (const [eventId, expected] of [[allDay, true], [event, false]] as const) {
+    const who = expected ? "All Day" : "Timed";
+    const made = await seedRide(org, eventId, await seedRequestFor({ requesterId: neighbor.id, passengerId: await seedChild(`${who} Rider`, neighbor.id, org), eventId }), wheel.account);
+    const asked = await seedRequestFor({ requesterId: neighbor.id, passengerId: await seedChild(`${who} Asker`, neighbor.id, org), eventId });
+    const driving = await overview(wheel);
+    expect(driving.rides.find((r: { id: string }) => r.id === made)).toMatchObject({ eventAllDay: expected });
+    expect(driving.openRequests.find((r: { id: string }) => r.id === asked)).toMatchObject({ eventAllDay: expected });
+    expect((await overview(parent)).carpools.find((c: { rideId: string }) => c.rideId === made)).toMatchObject({ eventAllDay: expected });
+  }
+});

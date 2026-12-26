@@ -81,6 +81,7 @@ function facts(overrides: Partial<RideOverviewFacts> = {}): RideOverviewFacts {
     driver: { ready: true, seatCapacity: 4 },
     myOffers: new Map([[uuid(92), { id: uuid(42), seatsOffered: 3 }]]),
     children: [],
+    allDayIds: new Set<string>(),
     ...overrides,
   };
 }
@@ -97,7 +98,7 @@ test("only the fields on the list are left, and they match the schema", () => {
     offers: [{ id: uuid(40), driverName: "Dana Driver", status: "offered", seatsOffered: 3, proposedPickupAt: AT }],
   }]);
   assert.deepEqual(sent.dashboard.rides[0], {
-    id: RIDE, eventTitle: "Practice", eventStartsAt: AT, scheduledPickupAt: LATER, status: "confirmed", role: "rider", driverName: "Dana Driver", passengerNames: ["Casey Child"], remainingSeats: 2,
+    id: RIDE, eventTitle: "Practice", eventStartsAt: AT, eventAllDay: false, scheduledPickupAt: LATER, status: "confirmed", role: "rider", driverName: "Dana Driver", passengerNames: ["Casey Child"], remainingSeats: 2,
     pickupVerificationRequired: true, pickupLocationId: uuid(50), dropoffLocationId: uuid(51), nextStatuses: ["cancelled"],
   });
   assert.deepEqual(sent.dashboard.rides[1].waitlist, [{ id: uuid(60), passengerName: "Riley Rider", seatsNeeded: 1, position: 1, status: "waiting", pickupArea: "Lewisville, TX" }]);
@@ -107,8 +108,8 @@ test("only the fields on the list are left, and they match the schema", () => {
     position: 2, waitlistLength: 3, status: "waiting", awaitingApproval: false, endReason: null, standbyOfferExpiresAt: null,
   }]);
   assert.deepEqual(sent.dashboard.carpools, [
-    { rideId: uuid(80), eventTitle: "Practice", eventStartsAt: AT, direction: "to_event", departureAt: AT, pickupArea: "Argyle, TX", remainingSeats: 1, waitlistLength: 0, waitlistsEnabled: true },
-    { rideId: uuid(82), eventTitle: null, eventStartsAt: null, direction: "other", departureAt: null, pickupArea: null, remainingSeats: 0, waitlistLength: 4, waitlistsEnabled: false },
+    { rideId: uuid(80), eventTitle: "Practice", eventStartsAt: AT, eventAllDay: false, direction: "to_event", departureAt: AT, pickupArea: "Argyle, TX", remainingSeats: 1, waitlistLength: 0, waitlistsEnabled: true },
+    { rideId: uuid(82), eventTitle: null, eventStartsAt: null, eventAllDay: false, direction: "other", departureAt: null, pickupArea: null, remainingSeats: 0, waitlistLength: 4, waitlistsEnabled: false },
   ]);
 });
 
@@ -267,7 +268,7 @@ test("a trusted adult's child, requests and rides hold only what the household p
     offers: [{ id: uuid(41), driverName: "Dee Driver", status: "offered", seatsOffered: null, proposedPickupAt: null }],
   }]);
   assert.deepEqual(overview.rides.slice(2), [{
-    id: HELPED_RIDE, eventTitle: "Recital", eventStartsAt: AT, scheduledPickupAt: LATER, status: "confirmed", role: "rider", driverName: "Dee Driver", passengerNames: ["Harper"], remainingSeats: null,
+    id: HELPED_RIDE, eventTitle: "Recital", eventStartsAt: AT, eventAllDay: false, scheduledPickupAt: LATER, status: "confirmed", role: "rider", driverName: "Dee Driver", passengerNames: ["Harper"], remainingSeats: null,
     pickupVerificationRequired: null, pickupLocationId: null, dropoffLocationId: null, nextStatuses: ["cancelled"],
   }]);
 });
@@ -306,4 +307,33 @@ test("a ride with two children the adult helps, or one that's already theirs, is
   const shared = withChildren(sibling, helped({ rides: [helpedRide()] })).rides.slice(2);
   assert.deepEqual(shared.map((ride: { passengerNames: string[]; nextStatuses: string[] }) => [ride.passengerNames, ride.nextStatuses]), [[["Hollis", "Harper"], ["cancelled"]]]);
   assert.equal(withChildren(helped({ rides: [helpedRide({ id: DRIVEN })] })).rides.length, 2);
+});
+
+test("every place that sends an event's start says whether the event is all day", () => {
+  const sent = (allDay: string[]) => {
+    const overview = withChildren(helped({ rides: [helpedRide()] }));
+    const marked = mapRideOverview(rows(), facts({ children: [helped({ rides: [helpedRide()] })], allDayIds: new Set(allDay) }));
+    assert.equal(marked.rides.length, overview.rides.length);
+    return {
+      rides: marked.rides.map((ride) => [ride.id, ride.eventAllDay]),
+      carpools: marked.carpools.map((carpool) => [carpool.rideId, carpool.eventAllDay]),
+      openRequests: marked.openRequests.map((request) => [request.id, request.eventAllDay]),
+    };
+  };
+  // DRIVEN, carpool 82 and request 92 aren't for an event, so they stay false even if marked.
+  assert.deepEqual(sent([RIDE, DRIVEN, HELPED_RIDE, uuid(80), uuid(82), uuid(90), uuid(92)]), {
+    rides: [[RIDE, true], [DRIVEN, false], [HELPED_RIDE, true]],
+    carpools: [[uuid(80), true], [uuid(82), false]],
+    openRequests: [[uuid(90), true], [uuid(92), false]],
+  });
+  assert.deepEqual(sent([]), {
+    rides: [[RIDE, false], [DRIVEN, false], [HELPED_RIDE, false]],
+    carpools: [[uuid(80), false], [uuid(82), false]],
+    openRequests: [[uuid(90), false], [uuid(92), false]],
+  });
+});
+
+test("an event whose start isn't sent says nothing about being all day", () => {
+  const overview = mapRideOverview(rows(), facts({ children: [helped({ rides: [helpedRide({ event_title: null, event_starts_at: null })] })], allDayIds: new Set([HELPED_RIDE]) }));
+  assert.deepEqual([overview.rides[2].eventStartsAt, overview.rides[2].eventAllDay], [null, false]);
 });

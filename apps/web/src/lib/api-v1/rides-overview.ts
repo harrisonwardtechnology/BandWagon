@@ -40,6 +40,21 @@ async function eventsForMembers(eventIds: string[], organizationId: string) {
   return new Map<string, Date | null>(result.rows.map((row) => [row.id, row.starts_at]));
 }
 
+/**
+ * Which of these rides and requests are for an all-day event. Not every library row
+ * says, and a ride's ID never matches a request's, so one set holds both.
+ */
+async function allDayAmong(organizationId: string, rideIds: string[], requestIds: string[]) {
+  const result = await dbRequired().query(
+    `select item.id from (
+       select id,event_id from rides where organization_id=$1 and id=any($2::uuid[])
+       union all select id,event_id from ride_requests where organization_id=$1 and id=any($3::uuid[])
+     ) item join events e on e.id=item.event_id where e.organization_id=$1 and e.all_day`,
+    [organizationId, rideIds, requestIds],
+  );
+  return new Set<string>(result.rows.map((row) => row.id));
+}
+
 /** What canActForChild says about each of these riders. It decides every ride action too. */
 async function decisionsFor(identity: SessionIdentity, organizationId: string, passengerIds: string[], action: ChildAction) {
   const unique = [...new Set(passengerIds)];
@@ -175,15 +190,22 @@ export async function rideOverview(identity: SessionIdentity, organizationId: st
     ...[...dashboard.carpools, ...dashboard.openRequests].map((row: Row) => row.event_id).filter(Boolean),
   ];
   const waiting = dashboard.requests.filter((request: Row) => request.status === "pending_approval").map((request: Row) => request.passenger_person_id);
-  const [memberIds, visibleEvents, approvablePassengerIds, rides, driver, myOffers] = await Promise.all([
+  const rideIds: string[] = [
+    ...dashboard.rides.map((ride: Row) => ride.id),
+    ...dashboard.carpools.map((carpool: Row) => carpool.id),
+    ...children.flatMap((child) => child.rides.map((ride) => ride.id)),
+  ];
+  const openRequestIds: string[] = dashboard.openRequests.map((request: Row) => request.id);
+  const [memberIds, visibleEvents, allDayIds, approvablePassengerIds, rides, driver, myOffers] = await Promise.all([
     membersAmong(familyIds, organizationId),
     eventsForMembers(eventIds, organizationId),
+    allDayAmong(organizationId, rideIds, openRequestIds),
     ridersAllowed(identity, organizationId, waiting, "approve_rides"),
     factsForRides(identity, organizationId, dashboard.rides, familyIds, children),
     driverReadiness(identity.personId, organizationId, dashboard.driverProfiles.find((profile: Row) => profile.organization_id === organizationId)),
-    openOffersBy(identity.personId, dashboard.openRequests.map((request: Row) => request.id)),
+    openOffersBy(identity.personId, openRequestIds),
   ]);
-  return mapRideOverview(dashboard, { personId: identity.personId, memberIds, visibleEvents, approvablePassengerIds, rides, driver, myOffers, children });
+  return mapRideOverview(dashboard, { personId: identity.personId, memberIds, visibleEvents, allDayIds, approvablePassengerIds, rides, driver, myOffers, children });
 }
 
 /** For the ride routes that answer with the overview. */
