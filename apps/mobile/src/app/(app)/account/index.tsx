@@ -23,6 +23,7 @@ function LockSwitch() {
       const result = await setLockEnabled(!on);
       if (result === "done") setOn(!on);
       if (result === "noFaceId") setError(t("faceIdNotSetUp"));
+      if (result === "refused") setError(t(on ? "lockStillOn" : "lockStillOff"));
     } catch (failure) {
       setError(failureWords(failure));
     } finally {

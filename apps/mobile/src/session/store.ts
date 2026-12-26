@@ -66,6 +66,15 @@ export function sessionPass(): () => boolean {
   return () => taken === passesEnded;
 }
 
+let usable = false;
+
+/** Whether the app is signed in and not locked, as SessionProvider last said. */
+export const sessionUsable = () => usable;
+
+export function setSessionUsable(now: boolean) {
+  usable = now;
+}
+
 let requestCommunity: string | null = null;
 
 /** The community that signed-in requests are about. */
@@ -83,11 +92,20 @@ export function onSignedOut(listener: () => void): () => void {
 
 const tellSignedOut = () => signedOutListeners.forEach((listener) => listener());
 
+type AuthedOptions = Omit<RequestOptions, "token">;
+
 /**
  * request() with the token and the community header. If the server answers
  * not_signed_in, the token is cleared and the app signs out. Nothing is retried.
+ * While the app is locked or signed out, nothing is sent.
  */
-export async function authedRequest<T>(path: string, options: Omit<RequestOptions, "token"> = {}): Promise<T> {
+export async function authedRequest<T>(path: string, options: AuthedOptions = {}): Promise<T> {
+  if (!usable) throw new ApiError({ code: "not_signed_in", message: t("lockedMeanwhile") });
+  return sessionRequest<T>(path, options);
+}
+
+/** authedRequest() without the check, for SessionProvider's own load and sign-out. Nothing else may use it. */
+export async function sessionRequest<T>(path: string, options: AuthedOptions = {}): Promise<T> {
   const token = await readToken();
   if (!token) {
     tellSignedOut();

@@ -3,6 +3,7 @@ import { router } from "expo-router";
 import { Alert, AppState } from "react-native";
 
 import { withSystemSheet } from "../src/session/sheets";
+import { shareMyData } from "../src/account/export";
 import { authedRequest } from "../src/session/store";
 import { t } from "../src/strings";
 
@@ -162,6 +163,30 @@ test("turning the lock on takes a successful Face ID first", async () => {
   expect(mockStore.has(SETTING)).toBe(false);
 });
 
+test("turning the lock off takes a successful Face ID too, and a refusal says it's still on", async () => {
+  mockStore.set(SETTING, "on");
+  await signedIn();
+  faceId.authenticateAsync.mockResolvedValue(NO);
+  await flip();
+  expect(await screen.findByText(t("lockStillOn"))).toBeTruthy();
+  expect(checked()).toBe(true);
+  expect(mockStore.get(SETTING)).toBe("on");
+
+  faceId.authenticateAsync.mockResolvedValue(YES);
+  await flip();
+  expect(checked()).toBe(false);
+  expect(mockStore.has(SETTING)).toBe(false);
+  expect(screen.queryByText(t("lockStillOn"))).toBeNull();
+});
+
+test("a refused Face ID while turning the lock on says it's still off", async () => {
+  await signedIn();
+  faceId.authenticateAsync.mockResolvedValue(NO);
+  await flip();
+  expect(await screen.findByText(t("lockStillOff"))).toBeTruthy();
+  expect(checked()).toBe(false);
+});
+
 test.each(["hasHardwareAsync", "isEnrolledAsync"] as const)("with no Face ID (%s) the switch explains", async (check) => {
   faceId[check].mockResolvedValue(false);
   await signedIn();
@@ -224,6 +249,99 @@ test("not after 10 seconds", async () => {
   await away(10_000);
   expect(locked()).toBeNull();
   expect(cover()).toBeNull();
+});
+
+test("iOS stopping the app before it hears about the background still locks", async () => {
+  mockStore.set(SETTING, "on");
+  await signedIn();
+  faceId.authenticateAsync.mockResolvedValue(NO);
+  jest.spyOn(Date, "now").mockImplementation(() => now);
+  await change("inactive");
+  // The app was stopped here, so "background" is only heard on the way back.
+  now += 61_000;
+  await change("background");
+  await change("inactive");
+  await change("active");
+  expect(locked()).toBeTruthy();
+});
+
+test("and so does a long time away in which it never heard about the background", async () => {
+  mockStore.set(SETTING, "on");
+  await signedIn();
+  faceId.authenticateAsync.mockResolvedValue(NO);
+  jest.spyOn(Date, "now").mockImplementation(() => now);
+  await change("inactive");
+  now += 61_000;
+  await change("active");
+  expect(locked()).toBeTruthy();
+});
+
+test("coming back from a system sheet, a few times over, doesn't lock", async () => {
+  mockStore.set(SETTING, "on");
+  await signedIn();
+  jest.spyOn(Date, "now").mockImplementation(() => now);
+  // Longer than a minute in all, but each one is timed on its own.
+  for (let i = 0; i < 3; i++) {
+    await change("inactive");
+    now += 30_000;
+    await change("active");
+    now += 30_000;
+  }
+  expect(locked()).toBeNull();
+});
+
+test("a Face ID prompt left up for over a minute unlocks once, and doesn't lock again", async () => {
+  mockStore.set(SETTING, "on");
+  await signedIn();
+  let answer!: (result: object) => void;
+  faceId.authenticateAsync.mockImplementation(() => new Promise((done) => (answer = done)));
+  await away(60_000);
+  expect(locked()).toBeTruthy();
+  await change("inactive");
+  now += 61_000;
+  await act(async () => answer(YES));
+  await change("active");
+  expect(locked()).toBeNull();
+});
+
+test("nothing can be asked of the server while locked, and sign-out still can", async () => {
+  mockStore.set(SETTING, "on");
+  await signedIn();
+  faceId.authenticateAsync.mockResolvedValue(NO);
+  await away(60_000);
+  expect(locked()).toBeTruthy();
+  sent = [];
+  // As if something behind the lock were pressed.
+  await act(async () => {
+    await expect(authedRequest("/api/v1/devices/old", { method: "DELETE" })).rejects.toMatchObject({
+      problem: { code: "not_signed_in" },
+    });
+    await shareMyData();
+  });
+  expect(sent).toEqual([]);
+  expectNothingShared();
+  // Being refused isn't being signed out.
+  expect(locked()).toBeTruthy();
+  expect(mockStore.get(TOKEN)).toBe("token-1");
+
+  // Account, behind the lock, has a Sign Out too. The lock's is drawn last.
+  await fireEvent.press(screen.getAllByRole("button", { name: t("signOut") }).at(-1)!);
+  await screen.findByRole("button", { name: t("passkeyButton") });
+  expect(sent).toEqual(["DELETE /api/v1/session"]);
+});
+
+test("nor before the first unlock, and afterwards it can", async () => {
+  mockStore.set(SETTING, "on");
+  faceId.authenticateAsync.mockResolvedValue(NO);
+  await renderRouter("./src/app");
+  await screen.findByRole("header", { name: t("locked") });
+  await act(async () => void (await expect(authedRequest("/api/v1/devices")).rejects.toThrow()));
+  expect(sent).toEqual([]);
+  faceId.authenticateAsync.mockResolvedValue(YES);
+  await press(t("tryAgain"));
+  await screen.findByTestId("state-empty-scroll");
+  await act(async () => void (await authedRequest("/api/v1/devices")));
+  expect(sent).toEqual(["GET /api/v1/session", "GET /api/v1/devices"]);
 });
 
 test("with the lock off, a long time away doesn't lock", async () => {

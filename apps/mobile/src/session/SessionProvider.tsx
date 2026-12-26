@@ -17,7 +17,9 @@ import {
   readToken,
   saveLastCommunity,
   saveToken,
+  sessionRequest,
   setRequestCommunity,
+  setSessionUsable,
 } from "./store";
 
 type State = {
@@ -61,9 +63,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const latest = useRef(0);
   const status = useRef(state.status);
   status.current = state.status;
+  // When the app stopped being in front, and when it's known to have gone to the background.
+  const inactiveAt = useRef<number | null>(null);
+  const leftAt = useRef<number | null>(null);
 
   const showSignedOut = useCallback(() => {
     latest.current += 1;
+    setSessionUsable(false);
     endSessionPass();
     setRequestCommunity(null);
     setState(SIGNED_OUT);
@@ -71,14 +77,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const load = useCallback(async () => {
     const mine = ++latest.current;
+    setSessionUsable(false);
     setState(LOADING);
     try {
-      const session = await authedRequest<SessionResponse>("/api/v1/session");
+      const session = await sessionRequest<SessionResponse>("/api/v1/session");
       const last = await readLastCommunity().catch(() => null);
       if (mine !== latest.current) return;
       const { person, communities } = session;
       const communityId = (communities.find((c) => c.id === last) ?? communities[0])?.id ?? null;
       setRequestCommunity(communityId);
+      setSessionUsable(true);
       setState({ status: "signedIn", account: person, communities, communityId, problem: null });
     } catch (error) {
       if (mine !== latest.current) return;
@@ -124,17 +132,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return stopListening;
   }, [load, showSignedOut]);
 
-  // Locks when the person comes back after being away. "inactive" alone, such as
-  // a system sheet or a glance at the app switcher, isn't being away.
+  // Locks when the person comes back after being away. A short "inactive" alone, such
+  // as a system sheet or a glance at the app switcher, isn't being away. Its time still
+  // counts: iOS can stop the app before "background" is heard, so that comes late or never.
   useEffect(() => {
-    let leftAt: number | null = null;
     const subscription = AppState.addEventListener("change", (next) => {
-      if (next === "background") leftAt ??= Date.now();
-      if (next !== "active" || leftAt === null) return;
-      const away = Date.now() - leftAt;
-      leftAt = null;
+      if (next === "inactive") inactiveAt.current ??= Date.now();
+      if (next === "background") leftAt.current ??= inactiveAt.current ?? Date.now();
+      if (next !== "active") return;
+      const since = leftAt.current ?? inactiveAt.current;
+      leftAt.current = inactiveAt.current = null;
+      if (since === null) return;
+      const away = Date.now() - since;
       // A clock set back while away counts as long enough.
       if (!lockIsOn() || (away >= 0 && away < LOCK_AFTER_MS)) return;
+      setSessionUsable(false);
       endSessionPass();
       // A session still loading is dropped, and loaded again after unlocking.
       if (status.current === "loading") latest.current += 1;
@@ -161,7 +173,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const mine = ++latest.current;
     const token = await readToken().catch(() => null);
     // The phone signs out whether or not the server hears about it.
-    await authedRequest("/api/v1/session", { method: "DELETE" }).catch(() => {});
+    await sessionRequest("/api/v1/session", { method: "DELETE" }).catch(() => {});
 
     let cleared = true;
     let failure: unknown = null;
@@ -191,9 +203,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const mine = latest.current;
     const unlocked = await askToUnlock().catch(() => false);
     if (unlocked && mine === latest.current) {
+      // However long the Face ID prompt was up, it was just answered.
+      leftAt.current = inactiveAt.current = null;
       // Locked while signed in: what was on screen is still there underneath.
-      if (state.account) setState((before) => (before.status === "locked" ? { ...before, status: "signedIn" } : before));
-      else await load();
+      if (state.account) {
+        setSessionUsable(true);
+        setState((before) => (before.status === "locked" ? { ...before, status: "signedIn" } : before));
+      } else await load();
     }
     return unlocked;
   };

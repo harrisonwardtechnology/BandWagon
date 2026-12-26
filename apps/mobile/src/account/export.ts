@@ -4,7 +4,7 @@ import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { AppState } from "react-native";
 
-import { authedRequest, sessionPass } from "../session/store";
+import { authedRequest, sessionPass, sessionUsable } from "../session/store";
 import { withSystemSheet } from "../session/sheets";
 
 const exportFile = () => new File(Paths.cache, "bandwagon-data.json");
@@ -31,8 +31,9 @@ function appInFront(): Promise<void> {
   });
 }
 
-/** Does nothing more, quietly, if the app locks or signs out on the way. */
+/** Does nothing while the app is locked, and nothing more, quietly, if it locks or signs out on the way. */
 export async function shareMyData(): Promise<void> {
+  if (!sessionUsable()) return;
   const stillOpen = sessionPass();
   const mayGoOn = async () => {
     await appInFront();

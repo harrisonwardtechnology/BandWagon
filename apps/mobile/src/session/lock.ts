@@ -33,12 +33,14 @@ export async function unlock(): Promise<boolean> {
 
 export type LockChange = "done" | "noFaceId" | "refused";
 
-/** Turning the lock on takes a successful Face ID first. Rejects if the setting can't be saved. */
+/** Turning the lock on or off takes a successful Face ID first. Rejects if the setting can't be saved. */
 export async function setLockEnabled(enable: boolean): Promise<LockChange> {
   if (enable) {
     const ready = (await LocalAuthentication.hasHardwareAsync()) && (await LocalAuthentication.isEnrolledAsync());
     if (!ready) return "noFaceId";
-    if (!(await unlock())) return "refused";
+  }
+  if (!(await unlock())) return "refused";
+  if (enable) {
     await SecureStore.setItemAsync(KEYS.faceIdLock, "on", { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
   } else {
     await SecureStore.deleteItemAsync(KEYS.faceIdLock);
