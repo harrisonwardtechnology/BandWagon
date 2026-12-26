@@ -30,7 +30,7 @@ test("each route's methods, sign-in and community header match its file", async 
   for (const folder of await routeFiles(api)) {
     if (folder === CATCH_ALL) continue;
     const source = await readFile(new URL(`.${folder}/route.ts`, api), "utf8");
-    for (const [, method, auth, organization] of source.matchAll(/export const (\w+) = v1\(\{ auth: "(\w+)", organization: (\w+)/g)) {
+    for (const [, method, auth, organization] of source.matchAll(/export const (\w+) = (?:v1|rideRoute)\(\{ auth: "(\w+)", organization: (\w+)/g)) {
       inFiles.push(`${method} /api/v1${folder.replace(/\[(\w+)\]/g, "{$1}")} ${auth} ${organization}`);
     }
   }
@@ -40,7 +40,10 @@ test("each route's methods, sign-in and community header match its file", async 
 const ROUTE_SETTINGS = new Set(["runtime", "dynamic"]);
 const HTTP_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
 
-/** The first line of every export that isn't a route setting or a method wrapped in v1(). */
+/** v1() and rideRoute(), which is v1() with the ride write limit and the ride error words. */
+const WRAPPERS = new Set(["v1", "rideRoute"]);
+
+/** The first line of every export that isn't a route setting or a method wrapped in one of those. */
 function unwrappedExports(source: string): string[] {
   const file = ts.createSourceFile("route.ts", source, ts.ScriptTarget.Latest, true);
   return file.statements.filter((statement) => {
@@ -50,7 +53,7 @@ function unwrappedExports(source: string): string[] {
     if (!ts.isVariableStatement(statement)) return true;
     return !statement.declarationList.declarations.every(({ name, initializer }) => {
       if (ROUTE_SETTINGS.has(name.getText())) return true;
-      return HTTP_METHODS.has(name.getText()) && initializer !== undefined && ts.isCallExpression(initializer) && initializer.expression.getText() === "v1";
+      return HTTP_METHODS.has(name.getText()) && initializer !== undefined && ts.isCallExpression(initializer) && WRAPPERS.has(initializer.expression.getText());
     });
   }).map((statement) => statement.getText().split("\n")[0]);
 }
@@ -139,10 +142,23 @@ test("the sign-in routes describe the three App Attest headers, and problem repo
   }
 });
 
-test("the dashboard is an object whose fields aren't pinned yet", () => {
+test("ride routes go through v1() too", async () => {
+  const source = await readFile(new URL("../src/lib/api-v1/ride-route.ts", import.meta.url), "utf8");
+  assert.match(source, /export function rideRoute\([^\n]*\{\n  return v1\(options, /);
+});
+
+test("the dashboard is a closed list of fields, all the way down", () => {
   const doc = buildOpenApiDocument() as any;
   const schema = doc.paths["/api/v1/dashboard"].get.responses["200"].content["application/json"].schema;
-  assert.deepEqual(schema.properties, { dashboard: { type: "object", additionalProperties: {} } });
+  assert.deepEqual(Object.keys(schema.properties.dashboard.properties), ["people", "events", "requests", "rides", "waitlists", "carpools", "openRequests", "driver"]);
+  let objects = 0;
+  const visit = (node: any) => {
+    if (!node || typeof node !== "object") return;
+    if (node.type === "object") { objects++; assert.equal(node.additionalProperties, false, JSON.stringify(Object.keys(node.properties ?? {}))); }
+    Object.values(node).forEach(visit);
+  };
+  visit(schema);
+  assert.equal(objects, 12);
 });
 
 test("the document shows shapes only, never example values", () => {

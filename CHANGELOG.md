@@ -2,6 +2,11 @@
 
 ## v1.0.0-rc1 - Unreleased
 
+### BandWagon for iPhone: Ride Routes
+
+- **A Pinned Ride Overview.** `GET /api/v1/dashboard` now answers with a short, named list of fields and never a database row. People are limited to the selected community. Events for a group and private events are left out, along with their open requests and carpools. Families sharing a carpool don't see each other's names or places, and an open request doesn't name the rider. The app gets the buttons a person may use on each ride from the server's own rules. The field names changed, so the iPhone app needs its matching update before Home works again. The website is unchanged.
+- **Plain Ride Errors.** Ride routes answer known problems in plain words from one table. An ID that doesn't exist and one that belongs to another family or community get the same answer. Anything else is reported and answers "Something went wrong. Try again." Ride writes are limited to 60 a minute for each account. `docs/API-V1.md`.
+
 ### BandWagon for iPhone: App Shell
 
 - **Fixes From the Final Review.** A passkey that can't use Face ID now says to turn it on in Settings or sign in with a code. A failure shown only as "Something went wrong" sends one cleaned report, so a problem on a real iPhone can be looked into. The Face ID lock also locks when iOS stops the app before it hears about the background, nothing can be asked of the server while it's up, and turning it off takes Face ID. Home refreshes when the app comes back, so a phone removed on the website signs out. Your Phones shows when each was last used, and About names the server in a test build. The type check fails when app code uses something only Node has. The [Phase 2 Test Run](docs/mobile/PHASE-2-TEST-RUN.md) covers more and says what each bag proves. Not yet tried on a real iPhone.

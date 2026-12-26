@@ -2,6 +2,8 @@
 // into the published document and the sign-in routes check bodies with the
 // request ones. Keep imports relative so unit tests can load this file.
 import { z } from "zod";
+import { RIDE_STATUSES } from "../ride-policy.ts";
+import { WAITLIST_STATUSES } from "../ride-waitlist-policy.ts";
 
 const id = z.string().uuid();
 const moment = z.string().datetime();
@@ -138,8 +140,92 @@ export const deletionResponse = z.object({
   request: z.object({ id, status: z.literal("scheduled"), scheduledFor: moment, requestedAt: moment }).strict(),
 }).strict();
 
-/** The website's dashboard without its identity block. Its fields aren't pinned in this version. */
-export const dashboardResponse = z.object({ dashboard: z.record(z.unknown()) }).strict();
+const direction = z.enum(["to_event", "from_event", "round_trip", "other"]);
+const rideStatus = z.enum(RIDE_STATUSES);
+const waitlistStatus = z.enum(WAITLIST_STATUSES);
+const area = z.string().nullable().describe("A general area, never an address.");
+const eventTitle = z.string().nullable();
+const seats = z.number().int();
+
+/** A family's rides in one community. ride-overview-map.ts fills it in. A field that isn't here is never sent. */
+export const rideOverviewSchema = z.object({
+  people: z.array(z.object({ id, displayName: z.string(), isSelf: z.boolean() }).strict())
+    .describe("The people in this community the person may ask for a ride for."),
+  events: z.array(z.object({
+    id,
+    title: z.string(),
+    locationName: z.string().nullable(),
+    startsAt: moment.nullable(),
+    endsAt: moment.nullable(),
+    allDay: z.boolean(),
+  }).strict()),
+  requests: z.array(z.object({
+    id,
+    publicRef: z.string(),
+    eventId: id.nullable(),
+    eventTitle,
+    passengerPersonId: id,
+    passengerName: z.string(),
+    direction,
+    seatsNeeded: seats,
+    status: z.enum(["draft", "pending_approval", "open", "matched", "cancelled", "completed"]),
+    requestedPickupAt: moment.nullable(),
+    pickupArea: area,
+    dropoffArea: area,
+    needsApproval: z.boolean().describe("True when the request waits for approval and the person asking may give it."),
+    offers: z.array(z.object({
+      id,
+      driverName: z.string(),
+      status: z.enum(["offered", "accepted", "declined", "withdrawn", "expired"]),
+      seatsOffered: seats,
+      proposedPickupAt: moment.nullable(),
+    }).strict()),
+  }).strict()).describe("The family's own ride requests."),
+  rides: z.array(z.object({
+    id,
+    eventTitle,
+    eventStartsAt: moment.nullable(),
+    status: rideStatus,
+    role: z.enum(["driver", "rider"]),
+    driverName: z.string(),
+    passengerNames: z.array(z.string()).describe("Only the riders the website names to this person. Another family's rider in a shared carpool isn't one."),
+    remainingSeats: seats,
+    pickupVerificationRequired: z.boolean(),
+    pickupLocationId: id.nullable(),
+    dropoffLocationId: id.nullable(),
+    nextStatuses: z.array(rideStatus).describe("The statuses this person may set next. Show a button for these and no others."),
+    waitlist: z.array(z.object({ id, passengerName: z.string(), seatsNeeded: seats, position: seats, status: waitlistStatus, pickupArea: area }).strict())
+      .optional().describe("Who is waiting for a seat. Only on rides the person drives."),
+  }).strict()),
+  waitlists: z.array(z.object({
+    id,
+    rideId: id,
+    eventTitle,
+    passengerName: z.string(),
+    position: seats.nullable().describe("The place in line. Null when it's no longer waiting."),
+    status: waitlistStatus,
+    standbyOfferExpiresAt: moment.nullable(),
+  }).strict()).describe("The family's own places in line."),
+  carpools: z.array(z.object({ rideId: id, eventTitle, eventStartsAt: moment.nullable(), remainingSeats: seats, waitlistLength: seats }).strict())
+    .describe("Upcoming carpools in the community. Who drives isn't said before a match."),
+  openRequests: z.array(z.object({
+    id,
+    publicRef: z.string(),
+    eventTitle,
+    eventStartsAt: moment.nullable(),
+    direction,
+    seatsNeeded: seats,
+    requestedPickupAt: moment.nullable(),
+    passengerName: z.string().nullable().describe("Null today: a rider isn't named to a driver before a match."),
+    pickupArea: area,
+  }).strict()).describe("Other families' requests that need a driver."),
+  driver: z.object({
+    ready: z.boolean().describe("Whether the person may offer rides in this community."),
+    setupUrl: z.string().url().optional().describe("Where to finish driver setup on the website. Only there when not ready."),
+  }).strict(),
+}).strict();
+
+export const dashboardResponse = z.object({ dashboard: rideOverviewSchema }).strict();
 
 export const openApiResponse = z.record(z.unknown());
 

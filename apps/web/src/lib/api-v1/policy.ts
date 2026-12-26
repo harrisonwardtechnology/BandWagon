@@ -150,6 +150,11 @@ function hasV1Code(error: unknown): error is Error & { v1Code: V1Code } {
   return error instanceof Error && "v1Code" in error && typeof error.v1Code === "string" && Object.hasOwn(STATUS, error.v1Code);
 }
 
+/** Whether an error says for itself which v1 code it is, so its message was written for the person. */
+export function namesItsCode(error: unknown): error is Error {
+  return error instanceof V1Problem || isLimitRefusal(error) || hasV1Code(error);
+}
+
 /**
  * What to answer when a route throws. src/lib explains refusals with a plain
  * Error whose message is written for people, so that message is passed on.

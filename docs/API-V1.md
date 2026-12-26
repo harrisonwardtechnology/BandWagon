@@ -12,7 +12,6 @@ It isn't ready for other things yet:
 - The iPhone app can't sign anyone in on the production site yet. See [The App Integrity Gate](#the-app-integrity-gate).
 - It doesn't create accounts for new people. They sign up on the website, and a sign-up code gets the same answer here as any code that doesn't work. A managed student's first sign-in does work, because their guardian already set it up.
 - It only reads a family's rides. You can't ask for, offer or change a ride through it.
-- The fields inside the dashboard answer aren't fixed yet, so don't count on them staying the same.
 
 ## How Sign-In Works
 
@@ -191,6 +190,34 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 | POST | `/api/v1/client-errors` | No | No | Reports a problem in the app |
 | GET | `/api/v1/openapi.json` | No | No | The OpenAPI document |
 
+## The Ride Overview
+
+`GET /api/v1/dashboard` answers with a family's rides in the community the header names. It starts from the website's own dashboard, then picks each field by name in `src/lib/api-v1/ride-overview-map.ts`. A field that isn't in the schema is never sent, so no database row, note, address or coordinate reaches a phone.
+
+| List | What It Holds |
+| --- | --- |
+| `people` | The person and the children they manage, limited to active members of this community. `isSelf` marks the person asking. |
+| `events` | Upcoming events for the whole community |
+| `requests` | The family's own ride requests, with the offers on each. `needsApproval` is true when a request waits for approval and this person may give it. |
+| `rides` | Rides the family is in or the person drives |
+| `waitlists` | The family's own places in line |
+| `carpools` | Upcoming carpools in the community, without who drives them |
+| `openRequests` | Other families' requests that need a driver |
+| `driver` | Whether the person may offer rides here. When not, `setupUrl` is where to finish setup on the website. |
+
+- **Events.** An event marked for a group or kept private isn't shown to anyone here, and neither are the open requests and carpools for it. Nothing on the website records which group an event is for yet. A family still sees its own requests and rides for such an event.
+- **Names.** `passengerNames` on a ride holds the family's own riders. The driver, and anyone else the website's Safety page names the rider to, also gets the ride's first rider while the ride is active. Families sharing a carpool don't see each other. `passengerName` on an open request is null, because the website doesn't name a rider to a driver before a match.
+- **Places.** Answers hold a general area at most. `pickupLocationId` and `dropoffLocationId` are IDs only, and are null when the place is another family's.
+- **Buttons.** `nextStatuses` lists what this person may do next with a ride, from the same rules the server applies. The app shows those and no others. When `pickupVerificationRequired` is true, `picked_up` still needs the pickup check first.
+- **Driving.** `driver.ready` asks the same database function that refuses an offer from someone who isn't cleared to drive.
+
+## Ride Errors
+
+Ride routes are made with `rideRoute(...)` in `src/lib/api-v1/ride-route.ts`, which is the usual wrapper with two additions:
+
+- **One Table of Words.** The ride library's errors are looked up in `src/lib/api-v1/ride-errors.ts` and answered in the table's words, never the library's. An ID that doesn't exist, belongs to another family or belongs to another community gets one `not_found` answer. A message that isn't in the table is reported and answers `server_problem`. A test fails when the library gains a message without a row.
+- **A Limit on Writes.** An account can make 60 ride writes a minute, on top of the general limit. After that the answer is `too_many_requests` with `retry-after`.
+
 ## Phones on an Account
 
 `GET /api/v1/devices` lists the account's phones, newest first, with each one's name, platform, app version, when it was added and when it was last seen. `current` marks the phone that's asking. `signedIn` is false when the phone has no working session left: every one is revoked, expired or unused for too long. Such a phone stays listed until it's removed.
@@ -262,8 +289,7 @@ App sign-in is closed in production today, so none of this is live. All of these
 - Derive the v1 TypeScript types from the schemas.
 - Purge removed phones with old sessions.
 - Build the OpenAPI document once instead of for each request.
-- Move to a typed, people-facing error before ride writes arrive.
-- Scope `people` in the dashboard to the selected community.
+- Show group events to the group's members, once the website records which group an event is for.
 
 ## Deploying
 
