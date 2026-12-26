@@ -1146,6 +1146,26 @@ test("registering a key again keeps its counter, and never brings back a revoked
   });
 });
 
+test("a registration refused for a used challenge or a revoked key logs one reason code", async () => {
+  const realWarn = console.warn;
+  const logged: unknown[][] = [];
+  await withEnv({ APP_ATTEST_MODE: "enforce" }, () => withAttestFixtures(async () => {
+    console.warn = (...line: unknown[]) => { logged.push(line); };
+    try {
+      const valid = attestInput("valid");
+      expect(await registerKey(valid, attestTrust)).toBe(true);
+      expect(logged).toEqual([]);
+      expect(await registerKey(valid, attestTrust)).toBe(false);
+      await forgetFixtureChallenges();
+      await pool.query("update app_attest_keys set revoked_at=now() where key_id=$1", [valid.keyId]);
+      expect(await registerKey(valid, attestTrust)).toBe(false);
+    } finally {
+      console.warn = realWarn;
+    }
+  }));
+  expect(logged).toEqual(["bad_challenge", "revoked_key"].map((reason) => ["App Attest refused a registration", { reason }]));
+});
+
 /** Checks a request signed by the "valid" fixture key, against the real database and Redis. */
 function checkSigned(name: string) {
   const headers = {
@@ -1414,6 +1434,27 @@ test("over the daily cap, the app's code request is a 429 and the website still 
     expect(await challengesFor(identifier)).toBe(0);
     expect((await requestOtp({ identifier })).ok).toBe(true);
   });
+});
+
+test("the first app code past half of the daily cap is reported once, with nothing personal", async () => {
+  test.skip(!process.env.REDIS_URL, "needs Redis");
+  const message = "App sign-in codes passed half of the daily cap";
+  const forget = () => pool.query("delete from application_errors where message=$1 returning occurrence_count::int as times,route_path,metadata", [message]);
+  const redis = getRedis()!;
+  if (redis.status === "wait") await redis.connect();
+  const day = Math.floor(Date.now() / 86_400_000) * 86_400;
+  const alerted = `v1:rl:app-codes:day:half:${day}`;
+  await redis.del(alerted);
+  await forget();
+  const sentToday = Number(await redis.get(`v1:rl:app-codes:day:all:${day}`));
+  try {
+    await withEnv({ ...gateOff, APP_SIGNIN_DAILY_CAP: String(sentToday + 3) }, async () => {
+      for (let i = 0; i < 3; i++) expect((await send(appCodeRequest, JSON.stringify({ identifier: `half-${i}-${runId}@example.org` }))).status).toBe(200);
+    });
+    expect((await forget()).rows).toEqual([{ times: 1, route_path: "/api/v1/auth/code/request", metadata: { channel: "app" } }]);
+  } finally {
+    await redis.del(alerted);
+  }
 });
 
 test("with Redis down, the app's code request answers unavailable and the failure is reported", async () => {
@@ -2117,19 +2158,57 @@ test("with Redis hung, app sign-in answers unavailable soon and holds no databas
   });
   await withBroken(getRedis() as never, "get", hung, () => soon(() => expect(verify(code)).rejects.toMatchObject({ code: "unavailable" })));
   expect(await challengesFor(identifier)).toBe(0);
-  expect((await challengeRow(challengeId)).consumed_at).toBeNull();
+  // The wrong code still counts against the address.
+  expect(await challengeRow(challengeId)).toEqual({ consumed_at: null, attempts: 1, failed_attempts: 1 });
   const db = getDb()!;
   expect(db.totalCount - db.idleCount).toBe(0);
   expect((await forgetReport(redisHung)).rows).toHaveLength(1);
+});
+
+test("wrong codes count against the address when Redis can't count them", async () => {
+  test.skip(!process.env.REDIS_URL, "needs Redis");
+  const address = `uncounted-${runId}@example.org`;
+  const codes = await Promise.all([1, 2, 3].map(() => seedCode(accountA, { address })));
+  const verify = (i: number, code: string) => verifyOtp({ challengeId: codes[i % 3].challengeId, code, channel: "app", attestKeyId: `uncounted-${runId}` });
+  await withBroken(getRedis() as never, "incr", () => Promise.reject(new Error("connect ECONNREFUSED")), async () => {
+    for (let i = 0; i < 10; i++) await expect(verify(i, codes[i % 3].wrongCode)).rejects.toMatchObject({ code: "unavailable" });
+    const counted = await pool.query("select sum(failed_attempts)::int as failed,sum(attempts)::int as attempts from auth_otp_challenges where identifier_lookup=$1", [address]);
+    expect(counted.rows).toEqual([{ failed: 10, attempts: 10 }]);
+    // So the cap for the address holds through the outage.
+    await expect(verify(1, codes[1].code)).rejects.toMatchObject({ code: "too_many_requests" });
+  });
 });
 
 test("a challenge can't be used while Redis is hung", async () => {
   test.skip(!process.env.REDIS_URL, "needs Redis");
   await withBroken(getRedis() as never, "set", hung, async () => {
     const startedAt = performance.now();
-    await expect(markChallengeUsed(issueChallenge())).rejects.toThrow(redisHung);
+    await expect(markChallengeUsed(issueChallenge())).rejects.toMatchObject({ code: "unavailable" });
     expect(performance.now() - startedAt).toBeLessThan(1000);
   });
+});
+
+test("with the gate enforcing and Redis hung, signed requests answer unavailable and are reported once", async () => {
+  test.skip(!process.env.REDIS_URL, "needs Redis");
+  await withEnv({ APP_ATTEST_MODE: "enforce" }, () => withAttestFixtures(async () => {
+    const { keyId } = attestInput("valid");
+    // This also uses a challenge, so Redis has answered since any earlier outage.
+    expect(await registerKey(attestInput("valid"), attestTrust)).toBe(true);
+    await forgetReport(redisHung);
+    await withBroken(getRedis() as never, "set", hung, async () => {
+      for (let i = 0; i < 5; i++) {
+        const res = await send(appCodeRequest, Buffer.from(signed.first.body, "base64").toString(), {
+          "x-bandwagon-attest-key": keyId,
+          "x-bandwagon-attest-challenge": signed.first.challenge,
+          "x-bandwagon-attest-assertion": signed.first.assertion,
+        });
+        expect(res.status).toBe(503);
+        expect(await res.json()).toEqual({ error: { code: "unavailable", message: "Sign-in isn't available right now. Try again in a few minutes." } });
+      }
+    });
+    expect((await attestKeyRow(keyId)).sign_count).toBe("0");
+    expect((await forgetReport(redisHung)).rows).toEqual([{ route_path: "/api/v1/auth/code/request", times: 1, metadata: {} }]);
+  }));
 });
 
 const undelivered = "A sign-in code couldn't be delivered";
@@ -2224,8 +2303,8 @@ test("a problem report is scrubbed, sent on and stored nowhere", async () => {
   const before = await errors();
   await withGlitchTip((events) => withEnv(gateOff, async () => {
     const res = await postReport(appReport({
-      message: `Can't reach jane@example.com at +1 (469) 555-0123, code 482913 ${runId}`,
-      stack: "Error: jane@example.com\n    at load (/app/main.jsbundle:10:5)",
+      message: `Can't reach jane@example.com at +1 (469) 555-0123, code 482913 ${runId} ${JSON.stringify({ token: appTokenB })}`,
+      stack: `Error: jane@example.com ${appTokenA}\n    at load (/app/main.jsbundle:10:5)`,
       screen: "/rides?token=secret123",
     }), bearer(appTokenA));
     expect(res.status).toBe(200);
@@ -2234,7 +2313,7 @@ test("a problem report is scrubbed, sent on and stored nowhere", async () => {
     expect(events[0].tags).toMatchObject({ source: "app", app_version: "1.0.0 (14)", route: "/rides" });
     expect(events[0].exception.values[0].stacktrace.frames).toHaveLength(1);
     const text = JSON.stringify(events[0]);
-    for (const leak of ["jane@", "555-0123", "482913", "secret123", accountA, appTokenA]) expect(text).not.toContain(leak);
+    for (const leak of ["jane@", "555-0123", "482913", "secret123", accountA, appTokenA, appTokenB]) expect(text).not.toContain(leak);
   }));
   expect(await errors()).toBe(before);
 });

@@ -89,6 +89,43 @@ test("the whole service stops at the daily cap, counting copies of the app it ca
   assert.deepEqual(await ask("key-c"), allowed);
 });
 
+test("the first code past half of the daily cap each day sends one report", async (t) => {
+  for (const { cap, past } of [{ cap: 6, past: 4 }, { cap: 5, past: 3 }, { cap: 1, past: 1 }]) {
+    setEnv(t, { ...enforce, APP_SIGNIN_DAILY_CAP: String(cap) });
+    const { counters, endWindow } = memoryCounters();
+    let reports: Error[] = [];
+    const ask = (i: number) => checkSignInLimit("code_request", ids(`secret-key-${i}`, `person-${i}@example.org`), { counters, report: async (error) => { reports.push(error); } });
+    for (let day = 0; day < 2; day++) {
+      for (let i = 1; i <= cap + 2; i++) {
+        assert.equal((await ask(i)).allowed, i <= cap);
+        assert.equal(reports.length, i < past ? 0 : 1, `code ${i} of ${cap}`);
+      }
+      assert.equal(reports[0].message, "App sign-in codes passed half of the daily cap");
+      reports = [];
+      endWindow(HOUR);
+      endWindow(DAY);
+    }
+  }
+});
+
+test("codes sent together past half of the daily cap are one report", async (t) => {
+  setEnv(t, { ...enforce, APP_SIGNIN_DAILY_CAP: "40" });
+  const { counters } = memoryCounters();
+  let reports = 0;
+  await Promise.all(Array.from({ length: 40 }, (_, i) => checkSignInLimit("code_request", ids(`key-${i}`), { counters, report: async () => { reports += 1; } })));
+  assert.equal(reports, 1);
+});
+
+test("a report about the daily total that fails never stops a code", async (t) => {
+  setEnv(t, { ...enforce, APP_SIGNIN_DAILY_CAP: "2" });
+  const failing = async () => { throw new Error("reporting is down"); };
+  const { counters } = memoryCounters();
+  for (let i = 0; i < 2; i++) assert.deepEqual(await checkSignInLimit("code_request", ids(null), { counters, report: failing }), allowed);
+  // The same when Redis fails between the total and the report.
+  const halfDown = { ...memoryCounters().counters, peek: failing };
+  for (let i = 0; i < 2; i++) assert.deepEqual(await checkSignInLimit("code_request", ids(null), { counters: halfDown, report: failing }), allowed);
+});
+
 test("a copy of the app that's over its own limit doesn't use up everyone's day", async (t) => {
   setEnv(t, { ...enforce, APP_SIGNIN_DAILY_CAP: "11" });
   const { counters } = memoryCounters();

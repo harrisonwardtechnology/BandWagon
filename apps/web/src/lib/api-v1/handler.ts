@@ -20,7 +20,7 @@ export type V1Context = {
 };
 
 export type V1Options = {
-  /** "none" is for sign-in routes only. It skips the bearer token and the account's limit, and nothing else. */
+  /** "none" is for routes used before anyone is signed in: sign-in, App Attest, problem reports, the OpenAPI document and unknown paths. It skips the bearer token and the account's limit, and nothing else. */
   auth: "none" | "session";
   organization: boolean;
   /** All v1 routes share one count per account. This sets how high it may be for this route to answer. */

@@ -23,11 +23,15 @@ export type AttestReason =
   | "wrong_environment"
   | "bad_signature"
   | "counter_replayed"
-  // These two are about a request's key and challenge, which store.ts looks up.
+  // The rest come from store.ts, which looks up keys, challenges and settings.
   /** Never registered, revoked, or a development key where those aren't accepted. */
   | "unknown_key"
   /** Not one of ours, expired or used before. */
-  | "bad_challenge";
+  | "bad_challenge"
+  /** Registering a key that was revoked. */
+  | "revoked_key"
+  /** The server has no well formed APPLE_TEAM_ID and IOS_BUNDLE_ID, so it can't register any key. */
+  | "no_app_id";
 
 export class AttestError extends Error {
   reason: AttestReason;

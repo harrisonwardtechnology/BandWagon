@@ -135,7 +135,8 @@ export async function requestOtp(input: {
   const normalized = normalizeIdentifier(input.identifier);
   const channel = input.channel ?? "web";
   if (channel === "app") {
-    const limit = await checkSignInLimit("code_request", { attestKeyId: input.attestKeyId ?? null, identifierLookup: normalized.lookup });
+    const report = (error: Error) => recordApplicationError(error, { routePath: "/api/v1/auth/code/request", metadata: { channel } });
+    const limit = await checkSignInLimit("code_request", { attestKeyId: input.attestKeyId ?? null, identifierLookup: normalized.lookup }, { report });
     if (!limit.allowed) throw new TooManyRequestsError("Too many codes have been asked for. Try again later.", limit.retryAfterSeconds);
   }
   const signupIntent = input.signupIntent === true;
@@ -432,15 +433,17 @@ export async function verifyOtp(input: {
     const suppliedHash = digest(`${challenge.id}:${String(input.code).trim()}`);
     const valid = crypto.timingSafeEqual(Buffer.from(suppliedHash), Buffer.from(challenge.code_hash));
     if (!valid) {
-      if (channel === "app" && attestKeyId) await recordWrongCode(attestKeyId);
       await client.query(`update auth_otp_challenges set attempts=attempts+1,failed_attempts=failed_attempts+1 where id=$1`, [challenge.id]);
       await client.query(
         `insert into auth_events(user_account_id,person_id,event_type,outcome,metadata)
          values($1,$2,'otp_verify_failed','failed',$3::jsonb)`,
         [challenge.user_account_id || null,challenge.person_id || null,JSON.stringify({ destinationType:challenge.destination_type,requestIpHash:verificationIpHash })]
       );
+      // Counted while the locks are held. If Redis can't count it, what the database counted is still kept.
+      let uncounted: unknown = null;
+      if (channel === "app" && attestKeyId) await recordWrongCode(attestKeyId).catch((error) => { uncounted = error; });
       await client.query("COMMIT");
-      throw new Error("Incorrect verification code");
+      throw uncounted ?? new Error("Incorrect verification code");
     }
 
     let personId = challenge.person_id as string | null;

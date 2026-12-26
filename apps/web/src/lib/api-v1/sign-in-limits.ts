@@ -1,6 +1,8 @@
 /**
- * The limits on signing in through the app. They count by copy of
- * the app, by address and for the whole service, never by network address.
+ * The limits on signing in through the app. They count by registered
+ * key, by address and for the whole service, never by network address. App
+ * Attest doesn't tie a key to a phone, so one phone can register many. Against
+ * that, only the counts by address and for the whole service hold.
  * Wrong codes for an address are counted in the database. The rest is in Redis.
  * Keep imports relative so unit tests can load this file.
  */
@@ -8,7 +10,7 @@ import { integrityMode } from "../app-integrity.ts";
 import { appSignInDailyCap } from "../auth-policy.ts";
 import { getDb } from "../db.ts";
 import { getRedis } from "../redis.ts";
-import { V1Problem } from "./policy.ts";
+import { signInUnavailable, V1Problem } from "./policy.ts";
 import { peekToken, takeToken, type LimitAnswer } from "./rate-limit.ts";
 
 const HOUR = 60 * 60;
@@ -47,17 +49,15 @@ const redisCounters: SignInCounters = { configured: () => Boolean(getRedis()), t
 
 type Queryable = { query(sql: string, values: unknown[]): Promise<{ rows: { wrong_codes: number; retry_after: number | null }[] }> };
 
-/** The cause is what gets reported. */
-const limitsUnavailable = (cause: unknown) => new V1Problem("unavailable", "Sign-in isn't available right now. Try again in a few minutes.", { cause });
-
 /** Sign-in without its limits is only for servers with the gate off. An enforcing server has to have Redis. */
 export function requireSignInCounters(counters: SignInCounters = redisCounters): void {
-  if (!counters.configured() && integrityMode(process.env) === "enforce") throw limitsUnavailable(new Error("REDIS_URL is required when APP_ATTEST_MODE is enforce"));
+  if (!counters.configured() && integrityMode(process.env) === "enforce") throw signInUnavailable(new Error("REDIS_URL is required when APP_ATTEST_MODE is enforce"));
 }
 
 /** Fails closed: when a count can't be read or written, nobody gets past it. */
-const counted = <T>(answer: Promise<T>) => answer.catch((error) => { throw limitsUnavailable(error); });
+const counted = <T>(answer: Promise<T>) => answer.catch((error) => { throw signInUnavailable(error); });
 
+const DAY_TOTAL = "app-codes:day:all";
 const keyWrongCodes = (attestKeyId: string) => `app-wrong-codes:day:${attestKeyId}`;
 
 async function addressLimit(identifierLookup: string, db: Queryable): Promise<LimitAnswer> {
@@ -74,6 +74,17 @@ async function addressLimit(identifierLookup: string, db: Queryable): Promise<Li
   return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil(retryAfter ?? DAY)) };
 }
 
+/** Reports the first code past half of the daily cap each day, so someone hears before the day runs out. Never stops a code. */
+async function reportHalfDay(cap: number, counters: SignInCounters, report: (error: Error) => Promise<void>): Promise<void> {
+  try {
+    // Asks whether one more than what's been counted would still fit in the first half.
+    if ((await counters.peek(DAY_TOTAL, Math.floor(cap / 2) + 1, DAY)).allowed) return;
+    if ((await counters.take("app-codes:day:half", 1, DAY)).allowed) await report(new Error("App sign-in codes passed half of the daily cap"));
+  } catch {
+    // The code was counted, so it can still be sent.
+  }
+}
+
 function dbRequired(): Queryable {
   const db = getDb();
   if (!db) throw new Error("Database is not configured");
@@ -84,12 +95,13 @@ function dbRequired(): Queryable {
  * Whether the app may ask for a code or try one. Asking counts here. Trying
  * doesn't: recordWrongCode and failed_attempts count a code once it's wrong, so
  * verifyOtp locks the address and the key from this check until then. How many
- * codes one address can ask for is requestOtp's own limit.
+ * codes one address can ask for is requestOtp's own limit. report hears when
+ * the daily total passes half of its cap.
  */
 export async function checkSignInLimit(
   kind: "code_request" | "wrong_code",
   ids: { attestKeyId: string | null; identifierLookup: string },
-  { counters = redisCounters, db }: { counters?: SignInCounters; db?: Queryable } = {},
+  { counters = redisCounters, db, report }: { counters?: SignInCounters; db?: Queryable; report?: (error: Error) => Promise<void> } = {},
 ): Promise<LimitAnswer> {
   requireSignInCounters(counters);
   const key = ids.attestKeyId;
@@ -108,7 +120,10 @@ export async function checkSignInLimit(
     const day = await counted(counters.take(`app-codes:day:${key}`, KEY_CODES_PER_DAY, DAY));
     if (!day.allowed) return day;
   }
-  return counted(counters.take("app-codes:day:all", appSignInDailyCap(process.env.APP_SIGNIN_DAILY_CAP), DAY));
+  const cap = appSignInDailyCap(process.env.APP_SIGNIN_DAILY_CAP);
+  const total = await counted(counters.take(DAY_TOTAL, cap, DAY));
+  if (total.allowed && report) await reportHalfDay(cap, counters, report);
+  return total;
 }
 
 /** Counts a wrong code against the copy of the app that sent it. */

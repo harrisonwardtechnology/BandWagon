@@ -44,6 +44,10 @@ export class V1Problem extends Error {
 /** What to answer when what was sent doesn't have the expected shape. */
 export const badInput = () => new V1Problem("bad_request", "Check what you entered and try again.");
 
+/** Sign-in when something it can't do without, like Redis, isn't working. Pass a cause to have it reported. */
+export const signInUnavailable = (cause?: unknown) =>
+  new V1Problem("unavailable", "Sign-in isn't available right now. Try again in a few minutes.", cause === undefined ? undefined : { cause });
+
 /** The one answer for every passkey that can't sign in, so it never says why. */
 export const passkeyRefused = () => new V1Problem("not_signed_in", "That passkey didn't work.");
 

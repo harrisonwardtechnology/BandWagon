@@ -54,29 +54,41 @@ export function peekToken(key: string, limit: number, windowSeconds: number): Pr
 const FAILURES_TO_OPEN = 3;
 const OPEN_MS = 30_000;
 
+/** Notices a Redis outage, which is three failures in a row, so it's reported once and not for every request. */
+export function createOutageWatch() {
+  let failures = 0;
+  return {
+    answered() { failures = 0; },
+    /** Counts a failure. True only when that starts an outage, and not again until Redis has answered. */
+    failed() { return ++failures === FAILURES_TO_OPEN; },
+    ongoing: () => failures >= FAILURES_TO_OPEN,
+  };
+}
+
+/** One for the whole server process, shared by the account limit and the used challenges, so an outage is one report. */
+export const redisOutage = createOutageWatch();
+
 /**
  * takeToken for the limit on every signed-in request. A Redis outage never stops
  * anyone from getting their rides, so a failed count lets the request through.
  * After three failures in a row Redis is left alone for 30 seconds, and then one
  * request tries it again while the rest still pass. An outage is reported once,
  * when that starts, and not again until Redis has answered. Each server process
- * keeps its own state. Unit tests pass their own take and now.
+ * keeps its own state. Unit tests pass their own take, now and outage.
  */
-export function createAccountLimit({ take = takeToken, now = Date.now }: { take?: typeof takeToken; now?: () => number } = {}) {
-  let failures = 0;
+export function createAccountLimit({ take = takeToken, now = Date.now, outage = redisOutage }: { take?: typeof takeToken; now?: () => number; outage?: ReturnType<typeof createOutageWatch> } = {}) {
   let openUntil = 0;
   return async (key: string, limit: number, windowSeconds: number, report: (error: unknown) => Promise<void>): Promise<LimitAnswer> => {
-    if (failures >= FAILURES_TO_OPEN) {
+    if (outage.ongoing()) {
       if (now() < openUntil) return letThrough();
       openUntil = now() + OPEN_MS;
     }
     try {
       const taken = await take(key, limit, windowSeconds);
-      failures = 0;
+      outage.answered();
       return taken;
     } catch (error) {
-      failures += 1;
-      if (failures === FAILURES_TO_OPEN) {
+      if (outage.failed()) {
         openUntil = now() + OPEN_MS;
         await report(error);
       }

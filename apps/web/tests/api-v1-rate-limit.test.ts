@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { problemFromError } from "../src/lib/api-v1/policy.ts";
-import { createAccountLimit, type LimitAnswer } from "../src/lib/api-v1/rate-limit.ts";
+import { createAccountLimit, createOutageWatch, type LimitAnswer } from "../src/lib/api-v1/rate-limit.ts";
 import { withRedisTimeout } from "../src/lib/redis.ts";
 
 const never = () => new Promise<never>(() => {});
@@ -48,7 +48,7 @@ test("a server that was busy doesn't mistake a waiting answer for a hung Redis",
 /** An account limit over a fake Redis and clock. */
 function limitWith() {
   const state = { now: 1_000_000, calls: 0, reports: [] as unknown[], take: async (): Promise<LimitAnswer> => allowed };
-  const limit = createAccountLimit({ take: () => { state.calls += 1; return state.take(); }, now: () => state.now });
+  const limit = createAccountLimit({ take: () => { state.calls += 1; return state.take(); }, now: () => state.now, outage: createOutageWatch() });
   const ask = () => limit("account", 120, 60, async (error) => { state.reports.push(error); });
   return { state, ask };
 }

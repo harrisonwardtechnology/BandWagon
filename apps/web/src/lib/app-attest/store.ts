@@ -7,6 +7,8 @@ import crypto from "node:crypto";
 import type Redis from "ioredis";
 // app-integrity.ts imports this file too, so use what comes from it inside functions only.
 import { integrityMode, isTestDeployment, type IntegrityEnv, type IntegrityResult } from "../app-integrity.ts";
+import { signInUnavailable } from "../api-v1/policy.ts";
+import { redisOutage } from "../api-v1/rate-limit.ts";
 import { buildAppleAppSiteAssociation } from "../apple-app-site-association.ts";
 import { getDb } from "../db.ts";
 import { privateHmac } from "../private-hash.ts";
@@ -66,14 +68,24 @@ async function rememberInRedis(redis: Redis, payload: string, keepUntil: number)
 /**
  * Uses a challenge up. True once, then false. Call it only after what the
  * challenge protects has verified. When Redis is configured but down or hung this
- * throws, because looking anywhere else could let a challenge be used twice.
+ * throws "unavailable", because looking anywhere else could let a challenge be
+ * used twice. Only the failure that starts an outage has a cause, so only that
+ * one is reported.
  */
 export async function markChallengeUsed(challenge: string): Promise<boolean> {
   const read = readChallenge(challenge);
   if (!read) return false;
   const keepUntil = read.expiresAt + USED_MARGIN_MS;
   const redis = getRedis();
-  if (redis) return withRedisTimeout(rememberInRedis(redis, read.payload, keepUntil));
+  if (redis) {
+    try {
+      const marked = await withRedisTimeout(rememberInRedis(redis, read.payload, keepUntil));
+      redisOutage.answered();
+      return marked;
+    } catch (error) {
+      throw signInUnavailable(redisOutage.failed() ? error : undefined);
+    }
+  }
   const marked = await dbRequired().query(
     `insert into app_attest_used_challenges (challenge,expires_at) values ($1,$2) on conflict (challenge) do nothing`,
     [read.payload,new Date(keepUntil)]
@@ -88,30 +100,36 @@ export function appAttestTrust(env: IntegrityEnv): AttestationTrust | null {
   return { roots: [APPLE_APP_ATTEST_ROOT_PEM], appId: association.webcredentials.apps[0], allowDevelopment: isTestDeployment(env) };
 }
 
-/** Leaves the reason in the server's log and nothing about who was refused. The app is never told. */
+/** Leaves the reason in the server's log and nothing about who was refused. The app is never told. Keys can be registered with the gate off too, so that's logged as well. */
 function logRefusal(what: "a request" | "a registration", reason: AttestReason) {
-  if (integrityMode(process.env) === "enforce") console.warn(`App Attest refused ${what}`, { reason });
+  if (integrityMode(process.env) !== "closed") console.warn(`App Attest refused ${what}`, { reason });
 }
 
-/** Stores an app install's key once its attestation verifies. False, with nothing stored, when it's refused. */
-export async function registerKey(input: AttestationInput, trust: AttestationTrust | null): Promise<boolean> {
-  if (!trust || !checkChallenge(input.challenge)) return false;
-  let verified;
-  try {
-    verified = await verifyAttestation(input, trust);
-  } catch (error) {
-    if (!(error instanceof AttestError)) throw error;
-    logRefusal("a registration", error.reason);
-    return false;
-  }
-  if (!(await markChallengeUsed(input.challenge))) return false;
+/** Checks and stores a key. Throws AttestError when the registration is refused. */
+async function storeKey(input: AttestationInput, trust: AttestationTrust | null): Promise<void> {
+  if (!trust) throw new AttestError("no_app_id");
+  if (!checkChallenge(input.challenge)) throw new AttestError("bad_challenge");
+  const verified = await verifyAttestation(input, trust);
+  if (!(await markChallengeUsed(input.challenge))) throw new AttestError("bad_challenge");
   // Registering a key again keeps its counter, so old assertions stay used, and never brings back a revoked key.
   const stored = await dbRequired().query(
     `insert into app_attest_keys (key_id,public_key,environment) values ($1,$2,$3)
      on conflict (key_id) do update set public_key=excluded.public_key where app_attest_keys.revoked_at is null`,
     [input.keyId,Buffer.from(verified.publicKey),verified.environment]
   );
-  return stored.rowCount === 1;
+  if (stored.rowCount !== 1) throw new AttestError("revoked_key");
+}
+
+/** Stores an app install's key once its attestation verifies. False, with nothing stored, when it's refused. */
+export async function registerKey(input: AttestationInput, trust: AttestationTrust | null): Promise<boolean> {
+  try {
+    await storeKey(input, trust);
+    return true;
+  } catch (error) {
+    if (!(error instanceof AttestError)) throw error;
+    logRefusal("a registration", error.reason);
+    return false;
+  }
 }
 
 export type AttestKey = { publicKey: Uint8Array; signCount: number; environment: AttestEnvironment; revoked: boolean };
