@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { test, expect, request, type APIRequestContext } from "@playwright/test";
 import { deliverToIphones, iphonesFor } from "../src/lib/apns-delivery";
-import { deviceResponse, devicesResponse, testAlertResponse } from "../src/lib/api-v1/schemas";
+import { alertSettingsResponse, deviceResponse, devicesResponse, testAlertResponse } from "../src/lib/api-v1/schemas";
 import { sendTestAlert } from "../src/lib/api-v1/test-alert";
 import { clearPushTokensOf } from "../src/lib/api-v1/push-token";
 import { setManagedStudentAccountAccess, updateManagedStudentSettings } from "../src/lib/onboarding";
@@ -527,4 +527,121 @@ test("the 4th test alert in an hour is refused, counted for each account", async
     expect(Number(res.headers()["retry-after"])).toBeGreaterThan(0);
   }
   expect((await askForTest(await seedPhoneWithAlerts("Calm Tester"))).status()).toBe(503);
+});
+
+const SETTINGS = "/api/v1/alert-settings";
+const DEFAULT_SWITCHES = { push: true, email: true, text: true, textCriticalOnly: true, reminderPush: true, reminderEmail: false, reminderText: false };
+const inCommunity = (phone: { token: string }, organizationId = org) => ({ ...bearer(phone.token), "x-bandwagon-organization": organizationId });
+
+async function readSettings(phone: { token: string }, organizationId = org) {
+  const res = await api.get(SETTINGS, { headers: inCommunity(phone, organizationId) });
+  expect(res.status()).toBe(200);
+  expect(res.headers()["cache-control"]).toBe("no-store, private");
+  const body = await res.json();
+  expect(alertSettingsResponse.parse(body)).toEqual(body);
+  return body;
+}
+
+const changeSettings = (phone: { token: string }, data: unknown, organizationId = org) =>
+  api.put(SETTINGS, { headers: inCommunity(phone, organizationId), data: data as object });
+
+const savedRows = async (personId: string) =>
+  (await pool.query("select organization_id,push_enabled,email_enabled,sms_enabled from notification_preferences where person_id=$1 order by created_at", [personId])).rows;
+
+test("a member reads the defaults, and whether this phone and the server can get alerts", async () => {
+  const phone = await seedPhone("Settings Reader");
+  expect(await readSettings(phone)).toEqual({ settings: DEFAULT_SWITCHES, thisPhone: { alertsOn: false }, serverReady: false, recent: [] });
+  expect(await savedRows(await personIdFor(phone.account))).toEqual([]);
+});
+
+test("this phone's alerts are its own, and not another phone's on the account", async () => {
+  const off = await seedPhone("This Phone");
+  const on = await seedAppSession(off.account, "Other iPhone");
+  expect((await register(on, newPushToken())).status()).toBe(200);
+  expect((await readSettings(off)).thisPhone).toEqual({ alertsOn: false });
+  expect((await readSettings(on)).thisPhone).toEqual({ alertsOn: true });
+  expect((await (await changeSettings(on, { email: false })).json()).thisPhone).toEqual({ alertsOn: true });
+});
+
+test("a change moves the switches that were sent and leaves the rest, in that community only", async () => {
+  const second = await seedOrganization(`${runId}-second`);
+  const phone = await seedPhone("Settings Changer");
+  const personId = await personIdFor(phone.account);
+  await pool.query("insert into memberships(organization_id,person_id,role,status,membership_source) values($1,$2,'member','active','e2e')", [second, personId]);
+
+  const res = await changeSettings(phone, { text: false });
+  expect(res.status()).toBe(200);
+  const body = await res.json();
+  expect(alertSettingsResponse.parse(body)).toEqual(body);
+  expect(body.settings).toEqual({ ...DEFAULT_SWITCHES, text: false });
+  expect((await (await changeSettings(phone, { reminderEmail: true, textCriticalOnly: false })).json()).settings)
+    .toEqual({ ...DEFAULT_SWITCHES, text: false, reminderEmail: true, textCriticalOnly: false });
+  expect((await readSettings(phone)).settings).toEqual({ ...DEFAULT_SWITCHES, text: false, reminderEmail: true, textCriticalOnly: false });
+  expect((await readSettings(phone, second)).settings).toEqual(DEFAULT_SWITCHES);
+  expect(await savedRows(personId)).toEqual([{ organization_id: org, push_enabled: true, email_enabled: true, sms_enabled: false }]);
+
+  // The website's own settings page reads the same row.
+  const web = webCookie((await seedWebSession(phone.account)).token);
+  const onWebsite = await (await api.get(`/api/notification-preferences?organizationId=${org}`, { headers: web })).json();
+  expect(onWebsite.preferences).toMatchObject({ sms_enabled: false, reminder_email_enabled: true, sms_for_critical_only: false });
+});
+
+test("a change the request can't hold is refused and saves nothing", async () => {
+  const phone = await seedPhone("Bad Change");
+  for (const data of [{}, { push: false, organizationId: org }, { pushEnabled: false }, { push: "false" }, { push: null }]) {
+    const res = await changeSettings(phone, data);
+    expect(res.status(), JSON.stringify(data)).toBe(400);
+    expect(await res.json()).toEqual({ error: { code: "bad_request", message: "Check what you entered and try again." } });
+  }
+  expect(await savedRows(await personIdFor(phone.account))).toEqual([]);
+});
+
+test("another community is refused, and so is no community or no app sign-in", async () => {
+  const other = await seedOrganization(`${runId}-other`);
+  const phone = await seedPhone("Wrong Community");
+  for (const res of [await api.get(SETTINGS, { headers: inCommunity(phone, other) }), await changeSettings(phone, { push: false }, other)]) {
+    expect(res.status()).toBe(403);
+    expect((await res.json()).error.code).toBe("not_allowed");
+  }
+  expect((await api.get(SETTINGS, { headers: bearer(phone.token) })).status()).toBe(400);
+  const web = (await seedWebSession(phone.account)).token;
+  for (const headers of [{}, bearer(web), webCookie(web)] as Record<string, string>[]) {
+    expect((await api.get(SETTINGS, { headers: { ...headers, "x-bandwagon-organization": org } })).status()).toBe(401);
+  }
+  expect(await savedRows(await personIdFor(phone.account))).toEqual([]);
+});
+
+test("recent alerts are the person's own, from any community, newest first and twenty at most", async () => {
+  const phone = await seedPhone("Recent Reader");
+  const stranger = await seedPhone("Recent Stranger");
+  const personId = await personIdFor(phone.account);
+  const add = (person: string, organizationId: string | null, type: string, minutesAgo: number) => pool.query(
+    `insert into notification_deliveries(person_id,organization_id,notification_type,channel,destination_ref,provider_message_id,status,estimated_cost_cents,metadata,created_at)
+     values($1,$2,$3,'sms','+19725550100','SM-private',$4,0.79,'{"note":"private"}',now()-($5||' minutes')::interval)`,
+    [person, organizationId, type, "sent", String(minutesAgo)]
+  );
+  for (let i = 1; i <= 21; i++) await add(personId, i === 1 ? null : org, `type_${i}`, i);
+  await add(await personIdFor(stranger.account), org, "somebody_elses", 0);
+
+  const { recent } = await readSettings(phone);
+  expect(recent.map((row: { type: string }) => row.type)).toEqual(Array.from({ length: 20 }, (_, i) => `type_${i + 1}`));
+  expect(Object.keys(recent[0]).sort()).toEqual(["at", "channel", "status", "type"]);
+  expect(recent[0]).toMatchObject({ channel: "sms", status: "sent" });
+  expect((await readSettings(stranger)).recent.map((row: { type: string }) => row.type)).toEqual(["somebody_elses"]);
+});
+
+test("changes are counted for each account, 30 a minute", async () => {
+  test.skip(!process.env.REDIS_URL, "needs Redis");
+  test.setTimeout(120_000);
+  const secondsLeft = 60 - (Date.now() / 1000) % 60;
+  if (secondsLeft < 30) await new Promise((resolve) => setTimeout(resolve, (secondsLeft + 0.5) * 1000));
+  const busy = await seedPhone("Busy Settings");
+  const sibling = await seedAppSession(busy.account, "Sibling iPhone");
+  for (let i = 0; i < 30; i++) expect((await changeSettings(i % 2 ? sibling : busy, { push: true })).status()).toBe(200);
+  const refused = await changeSettings(sibling, { push: false });
+  expect(refused.status()).toBe(429);
+  expect((await refused.json()).error.code).toBe("too_many_requests");
+  expect(Number(refused.headers()["retry-after"])).toBeGreaterThan(0);
+  expect((await readSettings(busy)).settings.push).toBe(true);
+  expect((await changeSettings(await seedPhone("Calm Settings"), { push: false })).status()).toBe(200);
 });

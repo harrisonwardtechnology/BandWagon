@@ -4,7 +4,7 @@ import type { ZodTypeAny } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import type { V1Method } from "./route-methods.ts";
 import {
-  accountResponse, attestChallengeResponse, attestRegisterRequest, clientErrorRequest, codeRequest, codeRequestResponse, codeVerifyRequest, codeVerifyResponse,
+  accountResponse, alertSettingsRequest, alertSettingsResponse, attestChallengeResponse, attestRegisterRequest, clientErrorRequest, codeRequest, codeRequestResponse, codeVerifyRequest, codeVerifyResponse,
   dashboardResponse, deletionRequest, deletionResponse, deviceResponse, devicesResponse, exportResponse, locationViewRequest, locationViewResponse, okResponse, openApiResponse, passkeyOptionsResponse, passkeyRegisterRequest,
   passkeyRegisterResponse, passkeyVerifyRequest, pingResponse, problem, pushTokenRequest, rideApprovalRequest, rideOfferRequest, rideRequestRequest, rideSeatsRequest, rideStatusRequest, standbyAnswerRequest, testAlertResponse, trustedAdultInviteRequest, trustedAdultInviteResponse, trustedAdultsResponse, trustedAdultStatusRequest, waitlistJoinRequest, sessionResponse,
 } from "./schemas.ts";
@@ -51,6 +51,8 @@ export const v1Routes: V1Route[] = [
   { method: "DELETE", path: "/api/v1/devices/{id}", operationId: "removeDevice", summary: "Remove a phone and sign it out", auth: "session", organization: false, response: okResponse },
   { method: "PUT", path: "/api/v1/devices/current/push-token", operationId: "setPushToken", summary: "Turn alerts on for this phone", auth: "session", organization: false, request: pushTokenRequest, response: deviceResponse },
   { method: "DELETE", path: "/api/v1/devices/current/push-token", operationId: "clearPushToken", summary: "Turn alerts off for this phone and forget its push token", auth: "session", organization: false, response: deviceResponse },
+  { method: "GET", path: "/api/v1/alert-settings", operationId: "getAlertSettings", summary: "The person's alert switches, this phone's alerts and recent alerts", auth: "session", organization: true, response: alertSettingsResponse },
+  { method: "PUT", path: "/api/v1/alert-settings", operationId: "setAlertSettings", summary: "Change the person's alert switches", auth: "session", organization: true, request: alertSettingsRequest, response: alertSettingsResponse },
   { method: "POST", path: "/api/v1/alert-settings/test", operationId: "sendTestAlert", summary: "Send a test alert to this phone", auth: "session", organization: false, response: testAlertResponse },
   { method: "GET", path: "/api/v1/account", operationId: "getAccount", summary: "Export and deletion requests, and what blocks deletion", auth: "session", organization: false, response: accountResponse },
   { method: "GET", path: "/api/v1/account/export", operationId: "exportAccountData", summary: "Download the account's data", auth: "session", organization: false, response: exportResponse },

@@ -71,6 +71,8 @@ Routing respects `notification_preferences`:
 
 Defaults deliberately favor push and limit SMS/RCS.
 
+The iPhone app reads and changes the same switches. See [Alert Settings](API-V1.md#alert-settings).
+
 ## Delivery logging
 
 Every channel writes to `notification_deliveries` with:

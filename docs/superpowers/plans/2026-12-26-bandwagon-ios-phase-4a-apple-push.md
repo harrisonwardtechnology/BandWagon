@@ -124,3 +124,14 @@ A phone with a stored token gets "Your driver is on the way." from the real rout
 - Creating the Apple push key and setting it in Coolify (Harrison's step, in the Phase 4 test run guide).
 - Alerts in Spanish, a badge count, an inbox of past alerts with their details, time-sensitive or critical alert permissions, Live Activities.
 - Changing which alerts exist or who gets them.
+
+## Changed During the Build
+
+The plan above is kept as written. Where it differs from these, these are what was built.
+
+- **The Apple Service Follows Each Phone.** The host comes from the environment each phone registered with. There is no `APNS_ENVIRONMENT` setting, so only `APNS_MODE`, `APNS_KEY_ID` and `APNS_PRIVATE_KEY` are new.
+- **Shorter Timeouts.** Apple gets 3 seconds to connect and 5 to answer, not 5 and 10.
+- **A Wrong Topic Is Not a Dead Phone.** Topic errors such as `DeviceTokenNotForTopic` are `refused`, never `gone`.
+- **The Sender Takes No Words From Its Caller.** It picks the title and body itself.
+- **Each Send Has Its Own `apns-id`.** The correlation ID stays in our delivery log.
+- **Offer and Accept Alerts Are Queued.** They go through the job queue like the other ride actions.

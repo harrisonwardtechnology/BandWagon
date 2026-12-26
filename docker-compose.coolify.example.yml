@@ -17,6 +17,10 @@ services:
       # GlitchTip error tracking. Leave blank to turn it off. Set the DSN in Coolify, never in git.
       - GLITCHTIP_DSN=${GLITCHTIP_DSN:-}
       - APPLE_TEAM_ID=${APPLE_TEAM_ID:-}
+      # Alerts to iPhones, sent straight to Apple. Blank = off. Set them in Coolify, never in git.
+      - APNS_MODE=${APNS_MODE:-}
+      - APNS_KEY_ID=${APNS_KEY_ID:-}
+      - APNS_PRIVATE_KEY=${APNS_PRIVATE_KEY:-}
       - APP_ATTEST_MODE=${APP_ATTEST_MODE:-}
       - APP_SIGNIN_DAILY_CAP=${APP_SIGNIN_DAILY_CAP:-}
       - IOS_BUNDLE_ID=${IOS_BUNDLE_ID:-}

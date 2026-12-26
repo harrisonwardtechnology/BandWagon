@@ -37,6 +37,18 @@ test("compose files pass the variables through without real values", async () =>
   }
 });
 
+test("compose files pass the Apple push settings through without values, and no environment setting", async () => {
+  for (const file of ["docker-compose.coolify.example.yml", "docker-compose.coolify.ha.yml", "docker-compose.coolify.staging.yml"]) {
+    const compose = await readFile(new URL(`../../../${file}`, import.meta.url), "utf8");
+    for (const name of ["APNS_MODE", "APNS_KEY_ID", "APNS_PRIVATE_KEY"]) {
+      const lines = compose.split("\n").filter((line) => line.includes(name) && !line.trim().startsWith("#"));
+      assert.equal(lines.length, 1, `${file} passes ${name} once`);
+      assert.match(lines[0].trim(), new RegExp(`^(- ${name}=|${name}: )\\$\\{${name}:-\\}$`), `${file} ${name}`);
+    }
+    assert.doesNotMatch(compose, /APNS_ENVIRONMENT/, file);
+  }
+});
+
 test("the primary host never redirects the file, with or without a query string", async () => {
   const { legacyRedirectTarget } = await import("../src/lib/platform-hosts.ts");
   for (const search of ["", "?x=1"]) {
