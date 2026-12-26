@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import { readFile } from "node:fs/promises";
 import http2 from "node:http2";
 import net, { type AddressInfo } from "node:net";
 import test, { type TestContext } from "node:test";
@@ -144,7 +145,7 @@ test("an alert is one request with exactly these headers and this body", async (
     "apns-push-type": "alert",
     "apns-priority": "10",
     "apns-expiration": String(apple.start / 1000 + 3600),
-    "apns-id": alert.correlationId,
+    "apns-id": headers["apns-id"],
   });
   assert.equal(body, JSON.stringify({ aps: { alert: { title: "Driver Update", body: "Your driver has arrived." }, sound: "default" }, t: alert.type, o: alert.organizationId }));
 });
@@ -156,11 +157,52 @@ test("a routine alert waits a day for the phone, the others an hour", async (t) 
   assert.deepEqual(apple.seen.map(({ headers }) => Number(headers["apns-expiration"]) - apple.start / 1000), [24 * 3600, 3600, 3600]);
 });
 
-test("a correlation ID that isn't a UUID is left out, and an alert can have no community", async (t) => {
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+test("every send has an ID of its own, and the correlation ID never leaves", async (t) => {
   const apple = await fakeApple(t);
-  await apple.send({ correlationId: "ride-reminder:1", organizationId: null });
-  assert.equal("apns-id" in apple.seen[0].headers, false);
+  await Promise.all([apple.send(), apple.send(), apple.send({ correlationId: "ride-reminder:1" })]);
+  const ids = apple.seen.map(({ headers }) => String(headers["apns-id"]));
+  for (const id of ids) assert.match(id, UUID);
+  assert.equal(new Set(ids).size, 3);
+  assert.doesNotMatch(JSON.stringify(apple.seen), new RegExp(`${alert.correlationId}|ride-reminder`));
+});
+
+test("the ID is the one Apple repeats, or the one that was sent when it doesn't", async (t) => {
+  const apple = await fakeApple(t);
+  assert.deepEqual(await apple.send(), { ok: true, apnsId: "apple-made-this" });
+  apple.state.reply = (stream) => { stream.respond({ ":status": 200 }); stream.end(); };
+  assert.deepEqual(await apple.send(), { ok: true, apnsId: apple.seen[1].headers["apns-id"] });
+});
+
+test("an alert can have no community", async (t) => {
+  const apple = await fakeApple(t);
+  await apple.send({ organizationId: null });
   assert.equal(JSON.parse(apple.seen[0].body).o, null);
+});
+
+test("a new connection waits to hear how many alerts it may carry at once", async (t) => {
+  // Apple allows one until it has seen a good provider token.
+  const apple = await fakeApple(t, {}, { maxConcurrentStreams: 1 });
+  const outcomes = await Promise.all([1, 2, 3].map(() => apple.send()));
+  assert.deepEqual(outcomes.map((outcome) => outcome.ok), [true, true, true]);
+  assert.equal(apple.hosts.length, 1);
+});
+
+test("a connection that opens and then says nothing is unreachable", async (t) => {
+  const apple = await fakeApple(t);
+  const silent = net.createServer((socket) => { socket.on("error", () => {}); t.after(() => socket.destroy()); });
+  await new Promise<void>((resolve) => silent.listen(0, "127.0.0.1", resolve));
+  t.after(() => silent.close());
+  const connect = () => http2.connect(`http://127.0.0.1:${(silent.address() as AddressInfo).port}`);
+  const startedAt = performance.now();
+  assert.deepEqual(await apple.send({}, { connect, timeouts: { connectMs: 60, answerMs: 1000 } }), { ok: false, reason: "unreachable" });
+  assert.ok(performance.now() - startedAt < 900, "it only got the time a connection gets");
+});
+
+test("Apple gets 3 seconds to connect and 5 to answer, so a request is done before the app gives up at 10", async () => {
+  const source = await readFile(new URL("../src/lib/apns.ts", import.meta.url), "utf8");
+  assert.match(source, /const TIMEOUTS = \{ connectMs: 3_000, answerMs: 5_000 \};/);
 });
 
 test("the provider token is an ES256 JWT that our key signed", async (t) => {
@@ -431,8 +473,10 @@ test("nothing a caller writes reaches Apple", async (t) => {
 test("an answer that breaks off after its status still counts", async (t) => {
   const apple = await fakeApple(t);
   const quick = { timeouts: { connectMs: 1000, answerMs: 60 } };
-  const expected: [number, object][] = [
-    [200, { ok: true, apnsId: null }],
+  const sentId = () => apple.seen.at(-1)!.headers["apns-id"];
+  const expected: [number, object | null][] = [
+    // Apple took it, and the ID is the one that was sent.
+    [200, null],
     [410, { ok: false, reason: "gone", status: 410 }],
     // Without a reason there's no telling that the token is bad, so it's kept.
     [400, { ok: false, reason: "refused", status: 400 }],
@@ -440,9 +484,9 @@ test("an answer that breaks off after its status still counts", async (t) => {
   ];
   for (const [status, outcome] of expected) {
     apple.state.reply = (stream) => { stream.respond({ ":status": status }); setTimeout(() => stream.close(http2.constants.NGHTTP2_INTERNAL_ERROR), 10); };
-    assert.deepEqual(await apple.send(), outcome, `${status}, then a reset`);
+    assert.deepEqual(await apple.send(), outcome ?? { ok: true, apnsId: sentId() }, `${status}, then a reset`);
     apple.state.reply = (stream) => { stream.respond({ ":status": status }); };
-    assert.deepEqual(await apple.send({}, quick), outcome, `${status}, then silence`);
+    assert.deepEqual(await apple.send({}, quick), outcome ?? { ok: true, apnsId: sentId() }, `${status}, then silence`);
   }
 });
 

@@ -421,13 +421,17 @@ test("an alert goes to a managed student only while their sign-in and a consent 
 
 /** Apple push settings with a key made here. Nothing is sent with them: every test that uses them brings its own sender. */
 async function withAppleOn(run: () => Promise<void>) {
-  const saved = { ...process.env };
   const key = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
-  Object.assign(process.env, { APNS_MODE: "on", APNS_KEY_ID: "KEY1234567", APNS_PRIVATE_KEY: key, APPLE_TEAM_ID: "ABCDE12345", IOS_BUNDLE_ID: "club.bandwagon.app" });
+  const settings = { APNS_MODE: "on", APNS_KEY_ID: "KEY1234567", APNS_PRIVATE_KEY: key, APPLE_TEAM_ID: "ABCDE12345", IOS_BUNDLE_ID: "club.bandwagon.app" };
+  const saved = Object.keys(settings).map((name) => [name, process.env[name]] as const);
+  Object.assign(process.env, settings);
   try {
     await run();
   } finally {
-    process.env = saved;
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
   }
 }
 
@@ -481,7 +485,7 @@ test("a test alert goes to the phone that's asking and to no other", async () =>
   const { id: sessionId } = (await pool.query("select id from auth_sessions where device_id=$1", [phone.deviceId])).rows[0];
   const sentTo: string[] = [];
   await withAppleOn(async () => {
-    const answer = await sendTestAlert({ sessionId, personId }, { send: async ({ deviceId }) => { sentTo.push(deviceId); return { ok: true, apnsId: null }; } });
+    const answer = await sendTestAlert({ sessionId, personId }, { send: async ({ deviceId }) => { sentTo.push(deviceId); return { ok: true, apnsId: "apple-made-this" }; } });
     expect(testAlertResponse.parse(answer)).toEqual({ sent: true });
   });
   expect(sentTo).toEqual([phone.deviceId]);

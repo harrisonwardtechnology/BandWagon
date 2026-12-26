@@ -69,7 +69,8 @@ export async function triggerSafetyAlert(identity:SessionIdentity,input:{
     for(const personId of configured) if(typeof personId==="string"&&personId!==identity.personId) recipientMap.set(personId,"org_safety");
   }
 
-  for(const [personId,role] of recipientMap) {
+  // Together, so nobody waits for somebody else's alert to go through.
+  const alerting=await Promise.allSettled([...recipientMap].map(async ([personId,role]) => {
     const correlationId=`safety-${alert.id}-${personId}`;
     await db.query(
       `insert into safety_alert_recipients (safety_alert_id,person_id,recipient_role,notification_correlation_id)
@@ -82,7 +83,9 @@ export async function triggerSafetyAlert(identity:SessionIdentity,input:{
       personId,organizationId:ride.organization_id,url:"/app/safety",correlationId,forceUrgency:"critical",
     }).catch(()=>null);
     if(result) await db.query(`update safety_alert_recipients set notified_at=now() where safety_alert_id=$1 and person_id=$2`,[alert.id,personId]);
-  }
+  }));
+  const failed=alerting.find((one) => one.status==="rejected");
+  if(failed) throw failed.reason;
 
   await db.query(
     `insert into audit_events (organization_id,actor_person_id,action,target_type,target_id,metadata)

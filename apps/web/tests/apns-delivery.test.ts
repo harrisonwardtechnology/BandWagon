@@ -63,6 +63,14 @@ const request = {
   personId: PERSON, organizationId: COMMUNITY, correlationId: CORRELATION,
 };
 const accepted: Outcome = { ok: true, apnsId: "apple-made-this" };
+/** A turn of the event loop, for everything that isn't held up to get as far as it can. */
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+/** An answer from Apple that comes when the test says so. */
+function slowApple() {
+  let answer = (_: Outcome) => {};
+  const slow = new Promise<Outcome>((resolve) => { answer = resolve; });
+  return { apple: () => slow, answer: (outcome: Outcome) => answer(outcome) };
+}
 const busy: Outcome = { ok: false, reason: "busy", status: 429 };
 const gone: Outcome = { ok: false, reason: "gone", status: 410 };
 
@@ -101,6 +109,12 @@ test("each phone gets one row in the delivery log, with no token and no words", 
   ]);
   assert.doesNotMatch(JSON.stringify(logged()), /(\d)\1{63}|Juniper|Sample/);
   assert.deepEqual(world.reports, []);
+});
+
+test("each phone's row has the ID its own send had, and they share the correlation ID", async () => {
+  start({ phones: [phone(1), phone(2)], apple: ({ target }) => ({ ok: true, apnsId: `sent-to-${target.deviceId.slice(-1)}` }) });
+  await deliver();
+  assert.deepEqual(logged().map((params) => [params[4], params[8]]), [["sent-to-1", CORRELATION], ["sent-to-2", CORRELATION]]);
 });
 
 test("a gone answer forgets that phone's token, only the one that was sent to, and no other phone's", async () => {
@@ -198,6 +212,36 @@ test("push turned off, a type that's never pushed and a community-wide alert sen
   await routeNotification({ ...request, notificationType: "otp" });
   await routeNotification({ ...request, personId: null });
   assert.deepEqual(world.sent, []);
+});
+
+test("an immediate text doesn't wait for Apple, and the counts and the email still do", async () => {
+  for (const [notificationType, outcome] of [["driver_arriving", accepted], ["last_minute_cancellation", busy]] as const) {
+    const { apple, answer } = slowApple();
+    start({ apple });
+    const routing = routeNotification({ ...request, notificationType });
+    await settle();
+    assert.deepEqual([world.sent.length, world.texts.length, world.emails.length], [1, 1, 0], notificationType);
+    answer(outcome);
+    const { push, messaging } = await routing;
+    const counts = { attempted: 1, accepted: Number(outcome.ok), failed: Number(!outcome.ok) };
+    assert.deepEqual(push, { ...counts, iphones: counts });
+    assert.equal(messaging.accepted, true);
+    assert.equal(world.texts.length, 1);
+    assert.equal(world.emails.length, notificationType === "last_minute_cancellation" ? 1 : 0);
+  }
+});
+
+test("a fallback text waits to hear whether an iPhone got the alert", async () => {
+  for (const outcome of [accepted, busy]) {
+    const { apple, answer } = slowApple();
+    start({ apple });
+    const routing = routeNotification(request);
+    await settle();
+    assert.deepEqual([world.sent.length, world.texts.length], [1, 0]);
+    answer(outcome);
+    await routing;
+    assert.equal(world.texts.length, outcome.ok ? 0 : 1);
+  }
 });
 
 // The test alert

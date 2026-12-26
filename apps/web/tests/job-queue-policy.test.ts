@@ -68,9 +68,24 @@ test("Webhooks dedupe on the event id with insert-on-conflict", async () => {
 });
 
 test("User-facing ride actions queue notifications instead of waiting on providers", async () => {
-  for (const file of ["ride-lifecycle.ts", "carpool.ts", "matching.ts"]) {
+  for (const file of ["ride-lifecycle.ts", "carpool.ts", "matching.ts", "rides.ts"]) {
     const source = await readFile(new URL(`../src/lib/${file}`, import.meta.url), "utf8");
     assert.doesNotMatch(source, /routeNotification\(/, file);
     assert.match(source, /queueNotification\(/, file);
+  }
+});
+
+test("accepting an offer gives its database connection back before it alerts anyone", async () => {
+  const source = await readFile(new URL("../src/lib/rides.ts", import.meta.url), "utf8");
+  const part = (from: string, to: string) => source.slice(source.indexOf(from), source.indexOf(to));
+  const accept = part("export async function acceptRideOffer", "async function matchOffer");
+  const match = part("async function matchOffer", "export async function listRideRequests");
+  const alerts = ["queueNotification(", "notifyChildDelegates(", "afterDelegateRideAction(", "requestWaitlistProcessing("];
+  // matchOffer holds the connection, and has given it back by the time it answers.
+  assert.match(match, /query\('COMMIT'\);return[\s\S]*finally\{client\.release\(\);\}\}/);
+  assert.doesNotMatch(accept, /client|connect\(/);
+  for (const alert of alerts) {
+    assert.ok(accept.indexOf(alert) > accept.indexOf("await matchOffer("), alert);
+    assert.equal(match.includes(alert), false, alert);
   }
 });

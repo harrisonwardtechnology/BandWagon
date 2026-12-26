@@ -9,6 +9,7 @@ import { dashboardResponse, locationViewResponse } from "../src/lib/api-v1/schem
 import { decryptSensitive, encryptSensitive } from "../src/lib/data-security";
 import { getDb } from "../src/lib/db";
 import { getRedis } from "../src/lib/redis";
+import { acceptRideOffer, createRideOffer } from "../src/lib/rides";
 import { bearer, createV1Seeds } from "./v1-seeds";
 
 // Request API only: these tests never open a browser page. They need a session
@@ -924,6 +925,27 @@ test("two taps on On My Way change the ride once, alert once, and are both answe
   for (const answer of answers) expect(rideIn(answer.body.dashboard, day.id)).toMatchObject({ status: "driver_en_route" });
   expect(await rideState(day.id)).toMatchObject({ status: "driver_en_route", changes: 1 });
   expect(await takeAlerts([family.id, day.driver.id])).toEqual([{ person: family.id, body: "Your driver is on the way." }]);
+});
+
+test("offering a ride and accepting it put each alert in the job table once", async () => {
+  const family = await seedPerson("Alerted Family");
+  const helper = await seedDriver("Alerted Driver");
+  const asked = await seedOpenRequest("Alerted Request", family);
+  const realDelivery = process.env.NOTIFICATION_DELIVERY;
+  process.env.NOTIFICATION_DELIVERY = "queue";
+  try {
+    const made = await createRideOffer({ rideRequestId: asked, driverPersonId: helper.id });
+    expect(await takeAlerts([family.id, helper.id])).toEqual([{ person: family.id, body: "A driver has offered to help with your BandWagon ride request." }]);
+    await acceptRideOffer({ rideRequestId: asked, offerId: made.id, actorPersonId: family.id });
+    const alerts = await takeAlerts([family.id, helper.id]);
+    expect(Object.fromEntries(alerts.map((alert) => [alert.person, alert.body]))).toEqual({ [family.id]: "Your BandWagon ride is confirmed.", [helper.id]: "Your BandWagon ride offer was accepted." });
+    expect(alerts).toHaveLength(2);
+    await expect(acceptRideOffer({ rideRequestId: asked, offerId: made.id, actorPersonId: family.id })).rejects.toThrow("Ride request is no longer open");
+    expect(await takeAlerts([family.id, helper.id])).toEqual([]);
+  } finally {
+    if (realDelivery === undefined) delete process.env.NOTIFICATION_DELIVERY;
+    else process.env.NOTIFICATION_DELIVERY = realDelivery;
+  }
 });
 
 test("a family cancels a ride once, however often they tap", async () => {

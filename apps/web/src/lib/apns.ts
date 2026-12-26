@@ -13,10 +13,10 @@ import { isPushToken } from "./push-token-rule.ts";
 
 export type ApnsEnvironment = "production" | "sandbox";
 export type ApnsTarget = { deviceId: string; token: string; environment: ApnsEnvironment };
-/** callerBody is what the caller would say. It goes no further unless it is one of the safe sentences in apns-copy.ts. */
+/** callerBody is what the caller would say. It goes no further unless it is one of the safe sentences in apns-copy.ts. correlationId is for our own delivery log, and Apple never gets it. */
 export type ApnsAlert = { type: string; callerBody: string; organizationId: string | null; urgency: "routine" | "important" | "critical"; correlationId: string };
 /** gone: the phone's token is dead. busy: Apple can't take it now. refused: our key or settings are wrong. off: Apple push is not turned on for this server. */
-export type ApnsOutcome = { ok: true; apnsId: string | null } | { ok: false; reason: "gone" | "busy" | "refused" | "unreachable" | "off"; status?: number };
+export type ApnsOutcome = { ok: true; apnsId: string } | { ok: false; reason: "gone" | "busy" | "refused" | "unreachable" | "off"; status?: number };
 /** Only unit tests pass these. */
 export type ApnsOptions = {
   connect?: (host: string) => ClientHttp2Session;
@@ -27,7 +27,8 @@ export type ApnsOptions = {
 export type ApnsEnv = Record<string, string | undefined>;
 
 const HOSTS: Record<ApnsEnvironment, string> = { production: "api.push.apple.com", sandbox: "api.sandbox.push.apple.com" };
-const TIMEOUTS = { connectMs: 5_000, answerMs: 10_000 };
+/** Together less than the 10 seconds the app waits for an answer, because some alerts are sent inside a request. */
+const TIMEOUTS = { connectMs: 3_000, answerMs: 5_000 };
 /** Apple refuses a provider token older than an hour, and slows down anyone who makes them too often. */
 const PROVIDER_TOKEN_MS = 50 * 60_000;
 /** Signing again at once after a refusal would be one new provider token for each alert. */
@@ -110,16 +111,19 @@ type Waiting = { stream: ClientHttp2Stream; giveUp: () => void };
 type Connection = { session: ClientHttp2Session; ready: Promise<boolean>; waiting: Set<Waiting> };
 const connections = new Map<string, Connection>();
 
-/** The open connection to a host, or a new one. `ready` is false when it didn't open in time. */
+/**
+ * The open connection to a host, or a new one. It's ready once Apple has said how many
+ * alerts it may carry at once, which is one at first. Node holds back the rest, but only
+ * when it knows the limit. `ready` is false when that didn't happen in time.
+ */
 function connectionTo(host: string, connect: (host: string) => ClientHttp2Session, connectMs: number): Connection {
   const open = connections.get(host);
   if (open && !open.session.closed && !open.session.destroyed) return open;
   const session = connect(host);
   const ready = new Promise<boolean>((resolve) => {
-    if (!session.connecting) return resolve(true);
     const timer = setTimeout(() => { resolve(false); session.destroy(); }, connectMs);
     const opened = (answer: boolean) => { clearTimeout(timer); resolve(answer); };
-    session.once("connect", () => opened(true));
+    session.once("remoteSettings", () => opened(true));
     session.once("error", () => opened(false));
     session.once("close", () => opened(false));
   });
@@ -210,8 +214,8 @@ function noteRefusal(host: string, { status, reason }: Answer, now: number, repo
   void report(new Error(`Apple refused an alert (${why}). Check the APNS settings, APPLE_TEAM_ID and IOS_BUNDLE_ID.`)).catch(() => {});
 }
 
-function meaningOf({ status, reason, apnsId }: Answer): ApnsOutcome {
-  if (status === 200) return { ok: true, apnsId };
+function meaningOf({ status, reason, apnsId }: Answer, sentId: string): ApnsOutcome {
+  if (status === 200) return { ok: true, apnsId: apnsId ?? sentId };
   // Only these two say the phone's token is dead, and it's cleared for them. A topic error is about our bundle ID.
   if (status === 410 || (status === 400 && reason === "BadDeviceToken")) return { ok: false, reason: "gone", status };
   if (status === 429 || status >= 500) return { ok: false, reason: "busy", status };
@@ -234,6 +238,8 @@ export async function sendApns(target: ApnsTarget, alert: ApnsAlert, options: Ap
     // Again, because another alert may have been refused while this one waited to connect.
     const jwt = providerToken(host, config, now());
     if (!jwt) return { ok: false, reason: "refused" };
+    // Apple's ID for this one alert to this one phone.
+    const apnsId = crypto.randomUUID();
     const headers = {
       ":method": "POST",
       ":path": `/3/device/${target.token}`,
@@ -242,7 +248,7 @@ export async function sendApns(target: ApnsTarget, alert: ApnsAlert, options: Ap
       "apns-push-type": "alert",
       "apns-priority": "10",
       "apns-expiration": String(Math.floor(now() / 1000) + (alert.urgency === "routine" ? 24 : 1) * HOUR_SECONDS),
-      ...(isUuid(alert.correlationId) ? { "apns-id": alert.correlationId } : {}),
+      "apns-id": apnsId,
     };
     // Everything from the caller is checked against a list or a shape here, so none of it can be about somebody.
     const { title, body: words } = alertWords(alert.type, alert.callerBody);
@@ -251,7 +257,7 @@ export async function sendApns(target: ApnsTarget, alert: ApnsAlert, options: Ap
     const body = JSON.stringify({ aps: { alert: { title, body: words }, sound: "default" }, t: type, o: organizationId });
     const answer = await ask(connection, headers, body, timeouts.answerMs, () => retire(host, connection, timeouts.answerMs));
     if (!answer) return { ok: false, reason: "unreachable" };
-    const outcome = meaningOf(answer);
+    const outcome = meaningOf(answer, apnsId);
     if (!outcome.ok && outcome.reason === "refused") {
       // Only the token that was refused. Another alert may have made a newer one since.
       if (answer.status === 403 && providerTokens.get(host)?.jwt === jwt) providerTokens.set(host, { config, jwt: null, refusedAt: now() });

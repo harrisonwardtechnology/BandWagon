@@ -90,8 +90,12 @@ export async function sendToIphones(phones: ApnsTarget[], personId: string, aler
       failures.push(error);
     }
     if (!outcome.ok && outcome.reason === "gone") {
-      // Unless the phone registered a new token in the meantime.
-      await forgetPushToken(dbRequired(), phone.deviceId, phone.token).catch((error) => failures.push(error));
+      try {
+        // Unless the phone registered a new token in the meantime.
+        await forgetPushToken(dbRequired(), phone.deviceId, phone.token);
+      } catch (error) {
+        failures.push(error);
+      }
     }
     await logDelivery(phone.deviceId, personId, alert, outcome).catch((error) => failures.push(error));
     return outcome;
