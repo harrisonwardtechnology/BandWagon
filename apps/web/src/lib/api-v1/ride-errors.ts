@@ -16,6 +16,8 @@ const NOT_FOUND: Answer = ["not_found", "We Couldn't Find That. It May Have Chan
 /** For a route that refuses an ID before the library sees it. */
 export const rideNotFound = () => new V1Problem(...NOT_FOUND);
 const DRIVER_SETUP: Answer = ["not_allowed", "Finish Your Driver Setup on the Website First"];
+/** For a route that turns away a driver who isn't cleared before the library sees them. */
+export const driverSetupNeeded = () => new V1Problem(...DRIVER_SETUP);
 const PICKUP_CHECK: Answer = ["not_allowed", "This Pickup Needs to Be Checked First"];
 const DRIVER_ONLY: Answer = ["not_allowed", "Only the Driver Can Do That"];
 const NEEDS_GUARDIAN: Answer = ["not_allowed", "A Parent or Guardian Needs to Approve This Ride First"];

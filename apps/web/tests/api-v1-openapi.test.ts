@@ -115,10 +115,11 @@ test("IDs are marked as UUIDs", () => {
   assert.equal(code.properties.challengeId.format, "uuid");
   assert.equal(doc.paths["/api/v1/auth/code/request"].post.responses["200"].content["application/json"].schema.properties.challengeId.format, "uuid");
   const inPath = v1Routes.filter((route) => route.path.includes("{id}"));
-  assert.equal(inPath.length, 3);
+  assert.equal(inPath.length, 5);
   for (const route of inPath) {
-    const parameter = doc.paths[route.path][route.method.toLowerCase()].parameters.find((p: any) => p.in === "path");
-    assert.deepEqual(parameter, { name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } });
+    const parameters = doc.paths[route.path][route.method.toLowerCase()].parameters.filter((p: any) => p.in === "path");
+    const names = route.path.includes("{offerId}") ? ["id", "offerId"] : ["id"];
+    assert.deepEqual(parameters, names.map((name) => ({ name, in: "path", required: true, schema: { type: "string", format: "uuid" } })));
   }
 });
 

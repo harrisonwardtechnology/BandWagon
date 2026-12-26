@@ -20,3 +20,11 @@ export function callersRow<List extends ListName>(overview: RideOverview, list: 
   if (!row) throw rideNotFound();
   return row;
 }
+
+/** The offer with this ID on one of the caller's own requests, or the not_found answer. */
+export function callersOffer(request: RideOverview["requests"][number], id: string): RideOverview["requests"][number]["offers"][number] {
+  const wanted = id.toLowerCase();
+  const offer = request.offers.find((entry) => entry.id === wanted);
+  if (!offer) throw rideNotFound();
+  return offer;
+}

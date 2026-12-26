@@ -73,6 +73,12 @@ export const rideRequestRequest = z.object({
 
 export const rideApprovalRequest = z.object({ approve: z.boolean().describe("False declines the request and cancels it.") }).strict();
 
+export const rideOfferRequest = z.object({
+  seatsOffered: z.number().int().min(1).max(8).optional().describe("1 when left out."),
+  note: typed(500).optional().describe("Kept with the offer. No answer repeats it."),
+  proposedPickupAt: moment.optional(),
+}).strict();
+
 // ---- Answers ----
 
 export const pingResponse = z.object({ ok: z.literal(true), organizationId: id }).strict();

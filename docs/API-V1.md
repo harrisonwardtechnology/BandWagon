@@ -11,7 +11,7 @@ It isn't ready for other things yet:
 - It isn't a public or partner API. There are no API keys, and there's no promise of support for outside apps.
 - The iPhone app can't sign anyone in on the production site yet. See [The App Integrity Gate](#the-app-integrity-gate).
 - It doesn't create accounts for new people. They sign up on the website, and a sign-up code gets the same answer here as any code that doesn't work. A managed student's first sign-in does work, because their guardian already set it up.
-- It only reads a family's rides. You can't ask for, offer or change a ride through it.
+- It doesn't do everything the website does with rides. The [routes](#routes) below are all there is.
 
 ## How Sign-In Works
 
@@ -188,6 +188,8 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 | GET | `/api/v1/dashboard` | Yes | Yes | A family's rides in one community |
 | POST | `/api/v1/ride-requests` | Yes | Yes | Asks for a ride |
 | POST | `/api/v1/ride-requests/{id}/approval` | Yes | Yes | Approves or declines a waiting request |
+| POST | `/api/v1/ride-requests/{id}/offers` | Yes | Yes | Offers seats on another family's request |
+| POST | `/api/v1/ride-requests/{id}/offers/{offerId}/accept` | Yes | Yes | Accepts a driver's offer |
 | GET | `/api/v1/ping` | Yes | Yes | Checks a sign-in and a community |
 | POST | `/api/v1/client-errors` | No | No | Reports a problem in the app |
 | GET | `/api/v1/openapi.json` | No | No | The OpenAPI document |
@@ -233,6 +235,24 @@ Both routes call what the website calls, and both answer `{ "dashboard": ... }`,
 - **Each Call Asks Again.** Sending the same ride twice makes two requests, as on the website, so the app should send it once.
 
 `POST /api/v1/ride-requests/{id}/approval` takes `{ "approve": true }` or `false` for a request whose `needsApproval` is true. Sending the same answer again changes nothing and answers 200. Any other request, and the opposite answer to one already given, is `not_found`.
+
+## Offering Seats and Accepting an Offer
+
+Both routes call what the website calls and answer `{ "dashboard": ... }`.
+
+`POST /api/v1/ride-requests/{id}/offers` offers seats on a request in the overview's `openRequests`. Every field can be left out, but send at least `{}`.
+
+| Field | What It Takes |
+| --- | --- |
+| `seatsOffered` | 1 to 8. It's 1 when left out |
+| `note` | One line of at most 500 characters. No answer repeats it |
+| `proposedPickupAt` | An ISO date and time in UTC |
+
+- **Driver Setup.** When the overview's `driver.ready` is false, every offer answers `not_allowed` with "Finish Your Driver Setup on the Website First", whatever ID was sent.
+- **Your Own Family.** A family's own requests aren't in its `openRequests`, so offering on one is `not_found`.
+- **Offering Again.** As on the website, a second offer on the same request from the same driver replaces the first one's seats, note and time, and the family is told again.
+
+`POST /api/v1/ride-requests/{id}/offers/{offerId}/accept` takes no body. `{id}` is one of the overview's `requests` and `{offerId}` one of that request's `offers`. Accepting an offer that's already accepted changes nothing and answers 200, and two taps at once still make one ride. An offer that was passed over is no longer listed, so it's `not_found`.
 
 ## Ride Errors
 

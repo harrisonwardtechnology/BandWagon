@@ -475,3 +475,202 @@ test("the 61st ride write in a minute is refused", async () => {
   expect([refused.status, refused.body.error.code]).toEqual([429, "too_many_requests"]);
   expect(await requestsFor(busy.id)).toHaveLength(0);
 });
+
+// ---- Offering seats and accepting an offer ----
+
+const SETUP_FIRST = { error: { code: "not_allowed", message: "Finish Your Driver Setup on the Website First" } };
+
+const offer = (person: Person, requestId: string, data: Record<string, unknown> = {}, organizationId = org) =>
+  send(person, `/api/v1/ride-requests/${requestId}/offers`, data, organizationId);
+const accept = (person: Person, requestId: string, offerId: string, organizationId = org) =>
+  send(person, `/api/v1/ride-requests/${requestId}/offers/${offerId}/accept`, undefined, organizationId);
+
+async function clearToDrive(personId: string, organizationId = org) {
+  await pool.query("insert into driver_profiles(person_id,default_capacity,status) values($1,4,'active') on conflict do nothing", [personId]);
+  await pool.query("insert into driver_organization_settings(organization_id,driver_person_id,status) values($1,$2,'active')", [organizationId, personId]);
+}
+
+async function seedDriver(who: string) {
+  const person = await seedPerson(who);
+  await clearToDrive(person.id);
+  return person;
+}
+
+/** An open request from this parent for a child of theirs that nothing else uses. */
+async function seedOpenRequest(who: string, guardian: Person, seatsNeeded = 1) {
+  const passengerId = await seedChild(who, guardian.id, org);
+  const id = await seedRequestFor({ requesterId: guardian.id, passengerId, eventId: event });
+  await pool.query("update ride_requests set seats_needed=$2 where id=$1", [id, seatsNeeded]);
+  return id;
+}
+
+const offersFor = async (requestId: string) =>
+  (await pool.query("select * from ride_offers where ride_request_id=$1 order by created_at", [requestId])).rows;
+/** Everything an accept writes. The library sends its notifications once for each ride_matched event. */
+const matchState = async (requestId: string) => (await pool.query(
+  `select rr.status,
+          (select count(*)::int from rides r where r.ride_request_id=rr.id) as rides,
+          (select count(*)::int from ride_status_events e where e.ride_request_id=rr.id and e.event_type='ride_matched') as matched,
+          (select json_agg(o.status order by o.created_at) from ride_offers o where o.ride_request_id=rr.id) as offers
+     from ride_requests rr where rr.id=$1`,
+  [requestId],
+)).rows[0];
+
+test("a cleared driver offers seats, the family sees it, and offering again changes the one offer", async () => {
+  const helper = await seedDriver("Offers Seats");
+  const asked = await seedOpenRequest("Gets Offer", parent);
+  const answer = await offer(helper, asked.toUpperCase(), { seatsOffered: 3, note: `  ${NOTE}  `, proposedPickupAt: "2027-01-02T17:15:00.000Z" });
+  expect(answer.status).toBe(200);
+  expect(dashboardResponse.parse(answer.body)).toEqual(answer.body);
+  const rows = await offersFor(asked);
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ driver_person_id: helper.id, seats_offered: 3, note: NOTE, status: "offered", proposed_pickup_at: new Date("2027-01-02T17:15:00.000Z") });
+  const seen = (await overview(parent)).requests.find((r: { id: string }) => r.id === asked);
+  expect(seen.offers).toEqual([{ id: rows[0].id, driverName: name("Offers Seats"), status: "offered", seatsOffered: 3, proposedPickupAt: "2027-01-02T17:15:00.000Z" }]);
+
+  // As on the website, another offer from the same driver updates the first one.
+  expect((await offer(helper, asked)).status).toBe(200);
+  expect(await offersFor(asked)).toEqual([expect.objectContaining({ id: rows[0].id, seats_offered: 1, status: "offered" })]);
+});
+
+test("a driver who isn't cleared is told to finish setup, whatever ID they send", async () => {
+  const asked = await seedOpenRequest("Not Cleared", parent);
+  const none = await seedPerson("No Profile");
+  const lapsed = await seedDriver("No Insurance");
+  const refusals = [await offer(none, asked), await offer(none, crypto.randomUUID())];
+  await pool.query("insert into organization_driver_requirements(organization_id,minimum_driver_age,insurance_mode) values($1,16,'required')", [org]);
+  try {
+    refusals.push(await offer(lapsed, asked));
+  } finally {
+    await pool.query("delete from organization_driver_requirements where organization_id=$1", [org]);
+  }
+  for (const refused of refusals) expect([refused.status, refused.body]).toEqual([403, SETUP_FIRST]);
+  expect(await offersFor(asked)).toHaveLength(0);
+});
+
+test("a cleared driver can't offer on their own family's request, or with too few seats", async () => {
+  const own = await seedDriver("Drives Own");
+  const theirs = await seedOpenRequest("Own Child", own);
+  const madeUp = await offer(own, crypto.randomUUID());
+  expect([madeUp.status, madeUp.body]).toEqual([404, NOT_FOUND]);
+  const refused = await offer(own, theirs);
+  expect([refused.status, refused.text]).toEqual([404, madeUp.text]);
+  expect(await offersFor(theirs)).toHaveLength(0);
+
+  const big = await seedOpenRequest("Needs Three", parent, 3);
+  const short = await offer(own, big, { seatsOffered: 2 });
+  expect([short.status, short.body]).toEqual([400, { error: { code: "bad_request", message: "That's Not Enough Seats for This Request" } }]);
+  expect(await offersFor(big)).toHaveLength(0);
+});
+
+test("an offer with anything unexpected in it is refused without repeating it", async () => {
+  const helper = await seedDriver("Bad Offer");
+  const asked = await seedOpenRequest("Bad Offer Child", parent);
+  const bodies = [
+    { seatsOffered: 0 }, { seatsOffered: 9 }, { seatsOffered: 1.5 }, { seatsOffered: "2" },
+    { note: `${NOTE}${"x".repeat(501)}` }, { note: `${NOTE}\nsecond line` },
+    { proposedPickupAt: "tomorrow" },
+    { note: NOTE, routeAssistRecommendationId: crypto.randomUUID() },
+  ];
+  for (const body of bodies) {
+    const answer = await offer(helper, asked, body);
+    expect([answer.status, answer.body.error.code]).toEqual([400, "bad_request"]);
+  }
+  expect(await offersFor(asked)).toHaveLength(0);
+});
+
+test("a family accepts an offer, both sides get the ride, and accepting again changes nothing", async () => {
+  const first = await seedDriver("Accepted Driver");
+  const second = await seedDriver("Passed Over Driver");
+  const asked = await seedOpenRequest("Accepts", parent);
+  await offer(first, asked);
+  await offer(second, asked);
+  const [chosen, other] = await offersFor(asked);
+
+  const yes = await accept(parent, asked, chosen.id.toUpperCase());
+  expect(yes.status).toBe(200);
+  expect(dashboardResponse.parse(yes.body)).toEqual(yes.body);
+  expect(yes.body.dashboard.requests.find((r: { id: string }) => r.id === asked)).toMatchObject({ status: "matched", offers: [{ id: chosen.id, status: "accepted" }] });
+  const after = await matchState(asked);
+  expect(after).toEqual({ status: "matched", rides: 1, matched: 1, offers: ["accepted", "declined"] });
+  const made = (await pool.query("select id from rides where ride_request_id=$1", [asked])).rows[0].id;
+  expect(yes.body.dashboard.rides.find((r: { id: string }) => r.id === made)).toMatchObject({ role: "rider", driverName: name("Accepted Driver") });
+  expect((await overview(first)).rides.find((r: { id: string }) => r.id === made)).toMatchObject({ role: "driver" });
+
+  const again = await accept(parent, asked, chosen.id);
+  expect(again.status).toBe(200);
+  expect(again.body).toEqual(yes.body);
+  // The offer that was passed over isn't one of the request's offers any more.
+  const late = await accept(parent, asked, other.id);
+  expect([late.status, late.body]).toEqual([404, NOT_FOUND]);
+  expect(await matchState(asked)).toEqual(after);
+});
+
+test("two accepts at once make one ride, and both are answered", async () => {
+  const helper = await seedDriver("Raced Driver");
+  const asked = await seedOpenRequest("Raced", parent);
+  await offer(helper, asked);
+  const [row] = await offersFor(asked);
+  // Hold the request's row so both calls get past the route's checks and wait in the library together.
+  const lock = await pool.connect();
+  let both;
+  try {
+    await lock.query("begin");
+    await lock.query("select 1 from ride_requests where id=$1 for update", [asked]);
+    both = Promise.all([accept(parent, asked, row.id), accept(parent, asked, row.id)]);
+    await expect.poll(async () => (await pool.query(
+      "select count(*)::int as count from pg_stat_activity where datname=current_database() and wait_event_type='Lock' and query like 'select * from ride_requests where id=$1 for update%'",
+    )).rows[0].count, { timeout: 30_000 }).toBe(2);
+  } finally {
+    await lock.query("rollback");
+    lock.release();
+  }
+  const answers = await both;
+  expect(answers.map((answer) => answer.status)).toEqual([200, 200]);
+  expect(answers[1].body).toEqual(answers[0].body);
+  expect(await matchState(asked)).toEqual({ status: "matched", rides: 1, matched: 1, offers: ["accepted"] });
+});
+
+test("only the family can accept, and only an offer on that request", async () => {
+  const helper = await seedDriver("Offer Owner");
+  const asked = await seedOpenRequest("Guarded", parent);
+  const another = await seedOpenRequest("Guarded Sibling", parent);
+  await offer(helper, asked);
+  await offer(helper, another);
+  const [row] = await offersFor(asked);
+  const [sibling] = await offersFor(another);
+  const before = await matchState(asked);
+
+  const madeUp = await accept(parent, crypto.randomUUID(), crypto.randomUUID());
+  expect([madeUp.status, madeUp.body]).toEqual([404, NOT_FOUND]);
+  const refusals = [
+    await accept(neighbor, asked, row.id),
+    await accept(helper, asked, row.id),
+    await accept(parent, asked, sibling.id),
+    await accept(parent, asked, crypto.randomUUID()),
+  ];
+  for (const refused of refusals) expect([refused.status, refused.text]).toEqual([404, madeUp.text]);
+  expect(await matchState(asked)).toEqual(before);
+});
+
+test("one community's request and offer IDs do nothing under the other's header", async () => {
+  const driverInBoth = await seedDriver("Drives Both");
+  const parentInBoth = await seedPerson("Accepts Both");
+  for (const person of [driverInBoth, parentInBoth]) {
+    await pool.query("insert into memberships(organization_id,person_id,role,status,membership_source) values($1,$2,'member','active','e2e')", [otherOrg, person.id]);
+  }
+  await clearToDrive(driverInBoth.id, otherOrg);
+  const asked = await seedOpenRequest("Both Child", parentInBoth);
+
+  const madeUp = await offer(driverInBoth, crypto.randomUUID(), {}, otherOrg);
+  const wrongOffer = await offer(driverInBoth, asked, {}, otherOrg);
+  expect([wrongOffer.status, wrongOffer.text]).toEqual([404, madeUp.text]);
+  expect(await offersFor(asked)).toHaveLength(0);
+
+  await offer(driverInBoth, asked);
+  const [row] = await offersFor(asked);
+  const before = await matchState(asked);
+  const wrongAccept = await accept(parentInBoth, asked, row.id, otherOrg);
+  expect([wrongAccept.status, wrongAccept.text]).toEqual([404, madeUp.text]);
+  expect(await matchState(asked)).toEqual(before);
+});

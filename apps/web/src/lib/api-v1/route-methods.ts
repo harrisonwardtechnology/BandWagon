@@ -26,6 +26,8 @@ export const v1Methods: Record<string, readonly V1Method[]> = {
   "/api/v1/ping": ["GET"],
   "/api/v1/ride-requests": ["POST"],
   "/api/v1/ride-requests/[id]/approval": ["POST"],
+  "/api/v1/ride-requests/[id]/offers": ["POST"],
+  "/api/v1/ride-requests/[id]/offers/[offerId]/accept": ["POST"],
   "/api/v1/session": ["GET", "DELETE"],
 };
 
