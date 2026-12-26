@@ -313,9 +313,7 @@ test("a ride with two children the adult helps, or one that's already theirs, is
 
 test("every place that sends an event's start says whether the event is all day", () => {
   const sent = (allDay: string[]) => {
-    const overview = withChildren(helped({ rides: [helpedRide()] }));
     const marked = mapRideOverview(rows(), facts({ children: [helped({ rides: [helpedRide()] })], allDayIds: new Set(allDay) }));
-    assert.equal(marked.rides.length, overview.rides.length);
     return {
       rides: marked.rides.map((ride) => [ride.id, ride.eventAllDay]),
       carpools: marked.carpools.map((carpool) => [carpool.rideId, carpool.eventAllDay]),

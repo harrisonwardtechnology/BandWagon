@@ -69,7 +69,7 @@ export function createV1Seeds() {
   }
 
   /** A confirmed carpool for one ride request, with an accepted offer from a driver in that community. */
-  async function seedRide(organizationId: string, eventId: string, rideRequestId: string, driverAccountId: string) {
+  async function seedRide(organizationId: string, eventId: string | null, rideRequestId: string, driverAccountId: string) {
     const driverId = await personIdFor(driverAccountId);
     await pool.query("insert into driver_profiles(person_id,default_capacity,status,willing_by_default) values($1,4,'active',true) on conflict do nothing", [driverId]);
     await pool.query("insert into driver_organization_settings(organization_id,driver_person_id,status,default_capacity,willing_by_default) values($1,$2,'active',4,true) on conflict do nothing", [organizationId, driverId]);
