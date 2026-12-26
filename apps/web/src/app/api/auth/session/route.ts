@@ -14,7 +14,7 @@ export async function GET() {
 export async function DELETE(request: Request) {
   const cookie = request.headers.get("cookie") || "";
   const token = cookie.split(";").map((part) => part.trim()).find((part) => part.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length + 1);
-  if (token) await revokeSessionByToken(decodeURIComponent(token)).catch(() => {});
+  if (token) await revokeSessionByToken(decodeURIComponent(token), ["web"]).catch(() => {});
   const response = NextResponse.json({ ok: true }, privateResponse);
   response.cookies.set(SESSION_COOKIE, "", { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", priority: "high", path: "/", expires: new Date(0) });
   response.cookies.set(SUPPORT_COOKIE, "", { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "strict", priority: "high", path: "/", expires: new Date(0) });

@@ -67,11 +67,22 @@ Every guide in one place. Last full refresh: 2026-09-29.
 | Guide | For |
 | --- | --- |
 | [Test Automation](TEST_AUTOMATION.md) | CI gates and how to run tests |
+| [API Version 1](API-V1.md) | The `/api/v1` routes the iPhone app uses: sign-in, problems, limits and rolling back |
 | [Repo Structure](REPO-STRUCTURE.md) | Folder layout |
 | [AI Gateway](architecture/AI-GATEWAY.md) | LiteLLM gateway design |
 | [Demo Site](operations/DEMO-SITE.md) | demo.bandwagon.club: fake data rules, files, build, caching, deploy (short version in [demo/README](../demo/README.md)) |
 | [Known Issues](KNOWN-ISSUES.md) | Gaps found in code review, each one a future issue or small PR |
 | [Web App](../apps/web/README.md) | App-level setup |
+
+## iPhone App
+
+| Guide | For |
+| --- | --- |
+| [Setup Guide](mobile/SETUP-GUIDE.md) | Accounts, keys, first build and TestFlight, step by step |
+| [iPhone App](../apps/mobile/README.md) | App-level setup, tests and builds |
+| [BandWagon - iOS: Design](superpowers/specs/2026-12-25-bandwagon-ios-design.md) | What the app is, decisions and order of work |
+| [Phase 0 Plan: Setup](superpowers/plans/2026-12-25-bandwagon-ios-phase-0-setup.md) | Blank app to TestFlight |
+| [Phase 1 Plan: API Foundation](superpowers/plans/2026-12-25-bandwagon-ios-phase-1-api-foundation.md) | The versioned API the app uses |
 
 ## Plans And Business
 

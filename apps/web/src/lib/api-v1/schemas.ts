@@ -1,0 +1,82 @@
+// Every /api/v1 request and answer as a zod schema. openapi.ts turns these
+// into the published document and the sign-in routes check bodies with the
+// request ones. Keep imports relative so unit tests can load this file.
+import { z } from "zod";
+
+const id = z.string().uuid();
+const moment = z.string().datetime();
+
+// ---- Requests. Unknown fields are refused. ----
+
+export const codeRequest = z.object({
+  identifier: z.string().min(1).max(254).regex(/^[^\u0000-\u001f\u007f-\u009f]*$/)
+    .describe("The email address or mobile number to send a sign-in code to."),
+}).strict();
+
+export const codeVerifyRequest = z.object({
+  challengeId: z.string().max(64).describe("The challengeId from POST /api/v1/auth/code/request."),
+  code: z.string().max(16).describe("The six digit code."),
+  // The server tidies both values, so neither is turned down for how it looks.
+  device: z.object({
+    label: z.string().nullish().describe("The phone's name. Cut to 60 characters."),
+    appVersion: z.string().nullish().describe("Digits and dots, with an optional build number. Anything else isn't kept."),
+  }).strict().optional(),
+}).strict();
+
+// ---- Answers ----
+
+export const pingResponse = z.object({ ok: z.literal(true), organizationId: id }).strict();
+
+export const okResponse = z.object({ ok: z.literal(true) }).strict();
+
+export const codeRequestResponse = z.object({ challengeId: id }).strict();
+
+const community = z.object({
+  id,
+  slug: z.string(),
+  displayName: z.string(),
+  primaryHostname: z.string().nullable(),
+  branding: z.object({
+    communityName: z.string().nullable(),
+    tagline: z.string(),
+    welcomeText: z.string().nullable(),
+    logoUrl: z.string().nullable(),
+    accentColor: z.string(),
+  }).strict(),
+}).strict();
+
+export const sessionResponse = z.object({
+  person: z.object({ id, displayName: z.string(), type: z.enum(["adult", "minor"]) }).strict(),
+  householdId: id.nullable(),
+  communities: z.array(community),
+}).strict();
+
+export const codeVerifyResponse = z.object({
+  token: z.string().describe("Send as Authorization: Bearer. It's only ever sent here."),
+  expiresAt: moment,
+  session: sessionResponse,
+}).strict();
+
+export const devicesResponse = z.object({
+  devices: z.array(z.object({
+    id,
+    label: z.string(),
+    platform: z.enum(["ios", "android"]),
+    appVersion: z.string().nullable(),
+    createdAt: moment,
+    lastSeenAt: moment,
+    current: z.boolean(),
+  }).strict()),
+}).strict();
+
+/** The website's dashboard without its identity block. Its fields aren't pinned in this version. */
+export const dashboardResponse = z.object({ dashboard: z.record(z.unknown()) }).strict();
+
+export const openApiResponse = z.record(z.unknown());
+
+export const problem = z.object({
+  error: z.object({
+    code: z.enum(["bad_request", "not_signed_in", "not_allowed", "not_found", "too_many_requests", "unavailable", "server_problem"]),
+    message: z.string(),
+  }).strict(),
+}).strict();

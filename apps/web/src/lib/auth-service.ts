@@ -5,7 +5,8 @@ import { decryptSensitive, encryptSensitive, lookupHash } from "@/lib/data-secur
 import { sendEmailNotification } from "@/lib/email-send";
 import { sendTwilioNotification } from "@/lib/twilio-send";
 import { normalizePhone } from "@/lib/accounts";
-import { sessionLifetimeDays } from "@/lib/auth-policy";
+import { sessionLifetimeDays, TooManyRequestsError } from "@/lib/auth-policy";
+import type { AppClient, ClientKind } from "@/lib/session-client-policy";
 
 const OTP_TTL_MINUTES = 10;
 const SESSION_DAYS = sessionLifetimeDays(process.env.SESSION_TTL_DAYS);
@@ -117,6 +118,8 @@ export async function requestOtp(input: {
   birthYear?: number | null;
   signupIntent?: boolean;
   requestIp?: string | null;
+  /** Answer without waiting for the email or text, so a slow delivery can't show that the address has an account. */
+  deliverInBackground?: boolean;
 }) {
   const startedAt = Date.now();
   const db = dbRequired();
@@ -166,19 +169,25 @@ export async function requestOtp(input: {
     }
 
     const identifierRate = await client.query(
-      `select count(*)::int as count from auth_otp_challenges
+      `select count(*)::int as count,extract(epoch from now()-min(created_at))::float8 as oldest_age_seconds from auth_otp_challenges
         where identifier_lookup=$1 and created_at > now()-($2||' minutes')::interval`,
       [normalized.lookup,String(OTP_RATE_WINDOW_MINUTES)]
     );
     const ipRate = ipHash
       ? await client.query(
-          `select count(*)::int as count from auth_otp_challenges
+          `select count(*)::int as count,extract(epoch from now()-min(created_at))::float8 as oldest_age_seconds from auth_otp_challenges
             where request_ip_hash=$1 and created_at > now()-($2||' minutes')::interval`,
           [ipHash,String(OTP_RATE_WINDOW_MINUTES)]
         )
-      : { rows: [{ count: 0 }] };
-    if (Number(identifierRate.rows[0]?.count || 0) >= OTP_IDENTIFIER_LIMIT || Number(ipRate.rows[0]?.count || 0) >= OTP_IP_LIMIT) {
-      throw new Error("Too many verification requests. Try again shortly.");
+      : { rows: [{ count: 0, oldest_age_seconds: 0 }] };
+    const reached = [
+      { row: identifierRate.rows[0], limit: OTP_IDENTIFIER_LIMIT },
+      { row: ipRate.rows[0], limit: OTP_IP_LIMIT },
+    ].filter(({ row, limit }) => Number(row?.count || 0) >= limit);
+    if (reached.length) {
+      // There's room again once the oldest request leaves the window.
+      const waits = reached.map(({ row }) => OTP_RATE_WINDOW_MINUTES * 60 - Number(row?.oldest_age_seconds || 0));
+      throw new TooManyRequestsError("Too many verification requests. Try again shortly.", Math.max(...waits));
     }
 
     await client.query(
@@ -202,43 +211,52 @@ export async function requestOtp(input: {
     client.release();
   }
 
-  let deliveryAccepted = false;
-  try {
-    if (!deliverCode) throw new Error("Decoy challenge");
-    if (normalized.type === "email") {
-      const delivery = await sendEmailNotification({
-        to: normalized.destination,
-        subject: "Your BandWagon verification code",
-        body: `Your BandWagon verification code is ${code}. It expires in ${OTP_TTL_MINUTES} minutes.`,
-        notificationType: "otp",
-        urgency: "critical",
-        personId: existing?.person_id || managedClaim?.person_id || null,
-        correlationId: id,
-      });
-      if (!delivery.ok) throw new Error(delivery.reason || "Email verification delivery failed");
-    } else {
-      const sms = await sendTwilioNotification({
-        to: normalized.destination,
-        body: `BandWagon verification code: ${code}. Expires in ${OTP_TTL_MINUTES} minutes.`,
-        mode: "auto",
-        notificationType: "otp",
-        urgency: "critical",
-        personId: existing?.person_id || null,
-        correlationId: id,
-      });
-      if (!sms.ok) throw new Error(sms.reason || "SMS verification delivery failed");
+  const deliver = async () => {
+    try {
+      if (!deliverCode) throw new Error("Decoy challenge");
+      if (normalized.type === "email") {
+        const delivery = await sendEmailNotification({
+          to: normalized.destination,
+          subject: "Your BandWagon verification code",
+          body: `Your BandWagon verification code is ${code}. It expires in ${OTP_TTL_MINUTES} minutes.`,
+          notificationType: "otp",
+          urgency: "critical",
+          personId: existing?.person_id || managedClaim?.person_id || null,
+          correlationId: id,
+        });
+        if (!delivery.ok) throw new Error(delivery.reason || "Email verification delivery failed");
+      } else {
+        const sms = await sendTwilioNotification({
+          to: normalized.destination,
+          body: `BandWagon verification code: ${code}. Expires in ${OTP_TTL_MINUTES} minutes.`,
+          mode: "auto",
+          notificationType: "otp",
+          urgency: "critical",
+          personId: existing?.person_id || null,
+          correlationId: id,
+        });
+        if (!sms.ok) throw new Error(sms.reason || "SMS verification delivery failed");
+      }
+      return true;
+    } catch {
+      return false;
     }
-    deliveryAccepted = true;
-  } catch {}
+  };
+  const closeUndelivered = async (accepted: boolean) => {
+    if (deliverCode && !accepted) await db.query(`update auth_otp_challenges set consumed_at=now() where id=$1`, [id]);
+  };
+
+  let deliveryAccepted = false;
+  // If closing the challenge fails here, it expires unused like any other.
+  if (input.deliverInBackground) void deliver().then(closeUndelivered).catch(() => {});
+  else deliveryAccepted = await deliver();
 
   const minimumResponseMs = 500;
   if (Date.now()-startedAt < minimumResponseMs) {
     await new Promise((resolve) => setTimeout(resolve,minimumResponseMs-(Date.now()-startedAt)));
   }
 
-  if (deliverCode && !deliveryAccepted) {
-    await db.query(`update auth_otp_challenges set consumed_at=now() where id=$1`, [id]);
-  }
+  if (!input.deliverInBackground) await closeUndelivered(deliveryAccepted);
 
   return {
     ok: true as const,
@@ -248,19 +266,28 @@ export async function requestOtp(input: {
   };
 }
 
-async function createSession(client: any, userAccountId: string, requestIp?: string | null, userAgent?: string | null) {
+async function createSession(client: any, userAccountId: string, requestIp?: string | null, userAgent?: string | null, appClient?: AppClient) {
   const token = crypto.randomBytes(32).toString("base64url");
   const tokenHash = digest(`session:${token}`);
+  let deviceId: string | null = null;
+  if (appClient) {
+    const device = await client.query(
+      `insert into app_devices (user_account_id,platform,label,app_version) values ($1,$2,$3,$4) returning id`,
+      [userAccountId,appClient.kind,appClient.deviceLabel,appClient.appVersion]
+    );
+    deviceId = device.rows[0].id;
+  }
   const result = await client.query(
-    `insert into auth_sessions (user_account_id,token_hash,expires_at,ip_hash,user_agent_hash)
-     values ($1,$2,now()+($3 || ' days')::interval,$4,$5) returning id,expires_at`,
+    `insert into auth_sessions (user_account_id,token_hash,expires_at,ip_hash,user_agent_hash,client_kind,device_id)
+     values ($1,$2,now()+($3 || ' days')::interval,$4,$5,$6,$7) returning id,expires_at`,
     [
       userAccountId,tokenHash,String(SESSION_DAYS),
       requestIp ? digest(`ip:${inputOrEmpty(requestIp)}`) : null,
       userAgent ? digest(`ua:${inputOrEmpty(userAgent)}`) : null,
+      appClient?.kind ?? "web",deviceId,
     ]
   );
-  return { token, sessionId: result.rows[0].id, expiresAt: result.rows[0].expires_at };
+  return { token, sessionId: result.rows[0].id, expiresAt: result.rows[0].expires_at, deviceId };
 }
 
 function inputOrEmpty(value: string) {
@@ -270,7 +297,9 @@ function inputOrEmpty(value: string) {
 /**
  * The single post-authentication step shared by every sign-in method (code,
  * passkey). Records the sign-in and issues a session. Run inside the caller's
- * transaction after the account has passed its eligibility checks.
+ * transaction after the account has passed its eligibility checks. With an app
+ * client the session is tied to a new device row; without one it is a website
+ * session.
  */
 export async function completeSignIn(client: any, input: {
   userAccountId: string;
@@ -279,14 +308,15 @@ export async function completeSignIn(client: any, input: {
   metadata?: Record<string, unknown>;
   requestIp?: string | null;
   userAgent?: string | null;
+  client?: AppClient;
 }) {
   await client.query(`update user_accounts set last_login_at=now(),updated_at=now() where id=$1`, [input.userAccountId]);
   await client.query(
     `insert into auth_events (user_account_id,person_id,event_type,outcome,metadata)
      values ($1,$2,$3,'success',$4::jsonb)`,
-    [input.userAccountId,input.personId,input.eventType,JSON.stringify(input.metadata || {})]
+    [input.userAccountId,input.personId,input.eventType,JSON.stringify({ ...input.metadata,...(input.client ? { clientKind:input.client.kind } : {}) })]
   );
-  return createSession(client,input.userAccountId,input.requestIp,input.userAgent);
+  return createSession(client,input.userAccountId,input.requestIp,input.userAgent,input.client);
 }
 
 /**
@@ -334,6 +364,7 @@ export async function verifyOtp(input: {
   requestIp?: string | null;
   userAgent?: string | null;
   smsConsent?: boolean;
+  client?: AppClient;
 }) {
   const db = dbRequired();
   const verificationIpHash = input.requestIp ? digest(`ip:${input.requestIp}`) : null;
@@ -480,6 +511,7 @@ export async function verifyOtp(input: {
       metadata: { destinationType:challenge.destination_type,requestIpHash:verificationIpHash },
       requestIp: input.requestIp,
       userAgent: input.userAgent,
+      client: input.client,
     });
     await client.query("COMMIT");
     if (smsWelcome) void sendSmsWelcome({ phone: smsWelcome.phone, personId });
@@ -496,7 +528,21 @@ export function sessionTokenHash(token: string) {
   return digest(`session:${token}`);
 }
 
-export async function revokeSessionByToken(token: string) {
+/**
+ * Sign out one session, only when it's one of the allowed client kinds. An app
+ * session takes its device with it, in the same statement, so a signed-out
+ * phone leaves the device list.
+ */
+export async function revokeSessionByToken(token: string, allowed: ClientKind[]) {
   const db = dbRequired();
-  await db.query(`update auth_sessions set revoked_at=now() where token_hash=$1 and revoked_at is null`, [sessionTokenHash(token)]);
+  await db.query(
+    `with ended as (
+       update auth_sessions set revoked_at=now()
+        where token_hash=$1 and revoked_at is null and client_kind=any($2)
+        returning device_id
+     )
+     update app_devices set revoked_at=now()
+      where id in (select device_id from ended) and revoked_at is null`,
+    [sessionTokenHash(token),allowed]
+  );
 }

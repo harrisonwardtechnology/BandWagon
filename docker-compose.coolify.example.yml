@@ -16,6 +16,9 @@ services:
       - PASSKEYS_ENABLED=${PASSKEYS_ENABLED:-true}
       # GlitchTip error tracking. Leave blank to turn it off. Set the DSN in Coolify, never in git.
       - GLITCHTIP_DSN=${GLITCHTIP_DSN:-}
+      - APPLE_TEAM_ID=${APPLE_TEAM_ID:-}
+      - APP_ATTEST_MODE=${APP_ATTEST_MODE:-}
+      - IOS_BUNDLE_ID=${IOS_BUNDLE_ID:-}
       - GLITCHTIP_ENVIRONMENT=${GLITCHTIP_ENVIRONMENT:-production}
     depends_on:
       postgres:
