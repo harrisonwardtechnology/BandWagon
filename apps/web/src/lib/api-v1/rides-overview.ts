@@ -6,7 +6,6 @@ import { DELEGATE_SCOPES, type ChildAction } from "@/lib/household-delegate-poli
 import { getDelegateOverview } from "@/lib/household-delegates";
 import { platformOrigin } from "@/lib/platform-hosts";
 import { getProductDashboard } from "@/lib/product";
-import { listMySafetyContext } from "@/lib/safety";
 
 export type { RideOverview };
 
@@ -100,18 +99,20 @@ async function childrenHelped(identity: SessionIdentity, organizationId: string,
  */
 async function factsForRides(identity: SessionIdentity, organizationId: string, rides: Row[], familyIds: string[], children: HelpedChild[]) {
   if (!rides.length) return new Map<string, RideFacts>();
-  const [primaries, safety] = await Promise.all([
-    dbRequired().query(
-      `select r.id,rr.requester_person_id,rr.passenger_person_id,
-              coalesce((select json_agg(p.display_name order by p.display_name,p.id) from ride_passengers rp join people p on p.id=rp.person_id
-                         where rp.ride_id=r.id and rp.person_id=any($3::uuid[]) and rp.assignment_status in ('confirmed','completed')),'[]'::json) as family_names
-         from rides r join ride_requests rr on rr.id=r.ride_request_id
-        where r.organization_id=$1 and r.id=any($2::uuid[])`,
-      [organizationId, rides.map((ride) => ride.id), familyIds],
-    ),
-    // The one page of the website that names a ride's rider to its driver.
-    listMySafetyContext(identity),
-  ]);
+  const primaries = await dbRequired().query(
+    // The first rider's name goes to the people the website's Safety page names them to, while
+    // the ride is active. That page stops at the 25 newest rides, so it isn't asked.
+    `select r.id,rr.requester_person_id,rr.passenger_person_id,
+            case when r.status not in ('completed','cancelled','no_show') and (
+              r.driver_person_id=$4 or rr.requester_person_id=$4 or rr.passenger_person_id=$4
+              or exists(select 1 from guardian_relationships gr where gr.guardian_person_id=$4 and gr.minor_person_id=rr.passenger_person_id)
+            ) then first_rider.display_name end as primary_name,
+            coalesce((select json_agg(p.display_name order by p.display_name,p.id) from ride_passengers rp join people p on p.id=rp.person_id
+                       where rp.ride_id=r.id and rp.person_id=any($3::uuid[]) and rp.assignment_status in ('confirmed','completed')),'[]'::json) as family_names
+       from rides r join ride_requests rr on rr.id=r.ride_request_id join people first_rider on first_rider.id=rr.passenger_person_id
+      where r.organization_id=$1 and r.id=any($2::uuid[])`,
+    [organizationId, rides.map((ride) => ride.id), familyIds, identity.personId],
+  );
   const rideFor = new Map(rides.map((ride) => [ride.id, ride]));
   const activePassengerIds = primaries.rows
     .filter((row) => nextStatusesFor(rideFor.get(row.id)!.status, { isDriver: true, managesPrimary: true }).length)
@@ -120,12 +121,11 @@ async function factsForRides(identity: SessionIdentity, organizationId: string, 
     decisionsFor(identity, organizationId, activePassengerIds, "manage_ride_request"),
     decisionsFor(identity, organizationId, activePassengerIds, "view_ride_details"),
   ]);
-  const named = new Map<string, string>(safety.rides.map((ride) => [ride.id, ride.passenger_name]));
   return new Map<string, RideFacts>(primaries.rows.map((row) => {
     const primaryInFamily = familyIds.includes(row.passenger_person_id);
     const ride = rideFor.get(row.id)!;
     const mayName = !primaryInFamily && (ride.driver_person_id === identity.personId || view.get(row.passenger_person_id)?.allowed);
-    const primaryName = mayName ? named.get(row.id) : undefined;
+    const primaryName = mayName ? row.primary_name as string | null : null;
     const decision = manage.get(row.passenger_person_id);
     const managesPrimary = primaryInFamily
       ? row.requester_person_id === identity.personId || Boolean(decision?.allowed)
@@ -139,10 +139,26 @@ async function factsForRides(identity: SessionIdentity, organizationId: string, 
   }));
 }
 
-/** Whether an offer from this person would be taken. The database asks the same function when an offer is saved. */
-async function driverReadiness(personId: string, organizationId: string): Promise<RideOverview["driver"]> {
+/** The person's own open offers on these requests. */
+async function openOffersBy(personId: string, requestIds: string[]) {
+  const result = await dbRequired().query(
+    `select id,ride_request_id,seats_offered from ride_offers where driver_person_id=$1 and status='offered' and ride_request_id=any($2::uuid[])`,
+    [personId, requestIds],
+  );
+  return new Map<string, { id: string; seatsOffered: number }>(result.rows.map((row) => [row.ride_request_id, { id: row.id, seatsOffered: row.seats_offered }]));
+}
+
+/** The most seats a v1 offer takes. */
+const MOST_SEATS = 8;
+
+/**
+ * Whether an offer from this person would be taken, which the database asks the same
+ * function when an offer is saved, and the seats the website's offer form starts from.
+ */
+async function driverReadiness(personId: string, organizationId: string, profile: Row | undefined): Promise<RideOverview["driver"]> {
   const result = await dbRequired().query(`select bandwagon_driver_is_eligible($1::uuid,$2::uuid) as ready`, [organizationId, personId]);
-  return result.rows[0].ready === true ? { ready: true } : { ready: false, setupUrl: `${platformOrigin()}/app/driver` };
+  const seatCapacity = profile ? Math.min(MOST_SEATS, profile.default_capacity) : null;
+  return result.rows[0].ready === true ? { ready: true, seatCapacity } : { ready: false, seatCapacity, setupUrl: `${platformOrigin()}/app/driver` };
 }
 
 /**
@@ -158,12 +174,13 @@ export async function rideOverview(identity: SessionIdentity, organizationId: st
     ...[...dashboard.carpools, ...dashboard.openRequests].map((row: Row) => row.event_id).filter(Boolean),
   ];
   const waiting = dashboard.requests.filter((request: Row) => request.status === "pending_approval").map((request: Row) => request.passenger_person_id);
-  const [memberIds, visibleEvents, approvablePassengerIds, rides, driver] = await Promise.all([
+  const [memberIds, visibleEvents, approvablePassengerIds, rides, driver, myOffers] = await Promise.all([
     membersAmong(familyIds, organizationId),
     eventsForMembers(eventIds, organizationId),
     ridersAllowed(identity, organizationId, waiting, "approve_rides"),
     factsForRides(identity, organizationId, dashboard.rides, familyIds, children),
-    driverReadiness(identity.personId, organizationId),
+    driverReadiness(identity.personId, organizationId, dashboard.driverProfiles.find((profile: Row) => profile.organization_id === organizationId)),
+    openOffersBy(identity.personId, dashboard.openRequests.map((request: Row) => request.id)),
   ]);
-  return mapRideOverview(dashboard, { personId: identity.personId, memberIds, visibleEvents, approvablePassengerIds, rides, driver, children });
+  return mapRideOverview(dashboard, { personId: identity.personId, memberIds, visibleEvents, approvablePassengerIds, rides, driver, myOffers, children });
 }

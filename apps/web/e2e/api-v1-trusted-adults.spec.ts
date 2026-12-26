@@ -330,13 +330,15 @@ test("a trusted adult sees the child as the household page does, and nothing abo
   const rideRequest = await seedRequest(guardian, child, event);
   const ride = await seedRide(org, event, rideRequest.id, driver.account);
 
+  await pool.query("update rides set scheduled_pickup_at='2027-01-02T21:30:00Z' where id=$1", [ride]);
+
   const seen = await overview(adult);
   expect(seen.people).toEqual([
     { id: adult.id, displayName: name("See Adult"), isSelf: true, actingFor: false, mayDo: [] },
     { id: child, displayName: name("See Child"), isSelf: false, actingFor: true, mayDo: ["request_rides", "view_ride_details"] },
   ]);
   expect(seen.requests).toEqual([expect.objectContaining({ id: open.id, passengerPersonId: child, status: "open", pickupArea: null, seatsNeeded: null, needsApproval: false, offers: [expect.objectContaining({ id: offer, driverName: name("See Driver") })] })]);
-  expect(seen.rides).toEqual([expect.objectContaining({ id: ride, role: "rider", passengerNames: [name("See Child")], pickupLocationId: null, dropoffLocationId: null, remainingSeats: null, nextStatuses: ["cancelled"] })]);
+  expect(seen.rides).toEqual([expect.objectContaining({ id: ride, role: "rider", passengerNames: [name("See Child")], pickupLocationId: null, dropoffLocationId: null, remainingSeats: null, scheduledPickupAt: "2027-01-02T21:30:00.000Z", nextStatuses: ["cancelled"] })]);
   for (const hidden of ["See Parent", "See Sibling"]) expect(seen.text).not.toContain(name(hidden));
   // Not the exact address either.
   const place = await post(adult, `locations/${rideRequest.place}/view`, { rideId: ride });

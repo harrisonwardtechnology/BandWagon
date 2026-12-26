@@ -46,6 +46,8 @@ export type RideOverviewFacts = {
   approvablePassengerIds: ReadonlySet<string>;
   rides: ReadonlyMap<string, RideFacts>;
   driver: RideOverview["driver"];
+  /** The person's own open offers, by request. */
+  myOffers: ReadonlyMap<string, { id: string; seatsOffered: number }>;
   children: readonly HelpedChild[];
 };
 
@@ -88,12 +90,18 @@ const mapRequest = (row: Row, facts: RideOverviewFacts): RideOverview["requests"
   })),
 });
 
+/** While a ride has one of these, its driver may ask for the exact places. Any other status sends the driver no ID for them. */
+const DRIVER_NEEDS_PLACES = new Set(["confirmed", "driver_en_route", "arrived", "picked_up"]);
+
 function mapRide(row: Row, facts: RideOverviewFacts): RideOverview["rides"][number] {
   const isDriver = row.driver_person_id === facts.personId;
   const known: RideFacts = facts.rides.get(row.id) ?? { managesPrimary: false, primaryInFamily: false, passengerNames: [] };
   // For a rider without a place of their own, the dashboard falls back to the
   // first rider's. In a shared carpool that's another family's.
-  const location = (viewers: string | null, primary: string | null) => (isDriver || known.primaryInFamily || viewers !== primary ? viewers : null);
+  const location = (viewers: string | null, primary: string | null) => {
+    const maySee = isDriver ? DRIVER_NEEDS_PLACES.has(row.status) : known.primaryInFamily || viewers !== primary;
+    return maySee ? viewers : null;
+  };
   return {
     id: row.id,
     eventTitle: row.event_title,
@@ -194,6 +202,10 @@ function mapHelpedRides(children: readonly HelpedChild[], alreadyMapped: Readonl
 export function mapRideOverview(dashboard: DashboardRows, facts: RideOverviewFacts): RideOverview {
   // A carpool or open request names its event, so it goes when the event may not be seen.
   const mayShow = (row: Row) => row.event_id === null || facts.visibleEvents.has(row.event_id);
+  const myOffer = (requestId: string) => {
+    const offer = facts.myOffers.get(requestId);
+    return offer ? { id: offer.id, seatsOffered: offer.seatsOffered } : null;
+  };
   return {
     people: [
       ...dashboard.people.filter((row) => facts.memberIds.has(row.id)).map((row) => ({
@@ -242,7 +254,8 @@ export function mapRideOverview(dashboard: DashboardRows, facts: RideOverviewFac
       waitlistLength: row.waitlist_count,
       waitlistsEnabled: row.waitlists_enabled === true,
     })),
-    openRequests: dashboard.openRequests.filter(mayShow).map((row) => ({
+    // Only for someone who may offer. Nobody else needs to know who is looking for a ride.
+    openRequests: !facts.driver.ready ? [] : dashboard.openRequests.filter(mayShow).map((row) => ({
       id: row.id,
       publicRef: row.public_ref,
       eventTitle: row.event_title,
@@ -253,6 +266,7 @@ export function mapRideOverview(dashboard: DashboardRows, facts: RideOverviewFac
       // The website's driver page doesn't name the rider before a match, so this doesn't either.
       passengerName: null,
       pickupArea: row.pickup_area,
+      myOffer: myOffer(row.id),
     })),
     driver: facts.driver,
   };

@@ -265,8 +265,8 @@ export const rideOverviewSchema = z.object({
     passengerNames: z.array(z.string()).describe("Only the riders the website names to this person. Another family's rider in a shared carpool isn't one."),
     remainingSeats: seats.nullable().describe("Null on a ride that's only there for a child the person helps."),
     pickupVerificationRequired: z.boolean().nullable().describe("Null on a ride that's only there for a child the person helps."),
-    pickupLocationId: id.nullable(),
-    dropoffLocationId: id.nullable(),
+    pickupLocationId: id.nullable().describe("What to send to see the exact address. Null when the place is another family's, and for the driver once the ride is over."),
+    dropoffLocationId: id.nullable().describe("The same for the drop-off place."),
     nextStatuses: z.array(rideStatus).describe("The statuses this person may set next. Show a button for these and no others."),
     waitlist: z.array(z.object({ id, passengerName: z.string(), seatsNeeded: seats, position: seats, status: waitlistStatus, pickupArea: area }).strict())
       .optional().describe("Who is waiting for a seat. Only on rides the person drives."),
@@ -308,9 +308,11 @@ export const rideOverviewSchema = z.object({
     requestedPickupAt: moment.nullable(),
     passengerName: z.string().nullable().describe("Null today: a rider isn't named to a driver before a match."),
     pickupArea: area,
-  }).strict()).describe("Other families' requests that need a driver."),
+    myOffer: z.object({ id, seatsOffered: seats }).strict().nullable().describe("The person's own open offer on this request. Another driver's is never sent."),
+  }).strict()).describe("Other families' requests that need a driver. Empty when driver.ready is false."),
   driver: z.object({
     ready: z.boolean().describe("Whether the person may offer rides in this community."),
+    seatCapacity: seats.nullable().describe("How many seats the person's driver profile for this community says they have, at most 8. What an offer form starts from. Null without a profile."),
     setupUrl: z.string().url().optional().describe("Where to finish driver setup on the website. Only there when not ready."),
   }).strict(),
 }).strict();

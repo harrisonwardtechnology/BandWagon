@@ -78,7 +78,8 @@ function facts(overrides: Partial<RideOverviewFacts> = {}): RideOverviewFacts {
       [RIDE, { managesPrimary: true, primaryInFamily: true, passengerNames: ["Casey Child"] }],
       [DRIVEN, { managesPrimary: false, primaryInFamily: false, passengerNames: ["Riley Rider"] }],
     ]),
-    driver: { ready: true },
+    driver: { ready: true, seatCapacity: 4 },
+    myOffers: new Map([[uuid(92), { id: uuid(42), seatsOffered: 3 }]]),
     children: [],
     ...overrides,
   };
@@ -205,9 +206,34 @@ test("a ride says when its pickup is, apart from when its event starts", () => {
 });
 
 test("a driver who isn't ready gets the address to finish setup", () => {
-  const driver = { ready: false, setupUrl: "https://bandwagon.club/app/driver" };
+  const driver = { ready: false, seatCapacity: null, setupUrl: "https://bandwagon.club/app/driver" };
   assert.deepEqual(mapRideOverview(rows(), facts({ driver })).driver, driver);
-  assert.deepEqual(mapRideOverview(rows(), facts()).driver, { ready: true });
+  assert.deepEqual(mapRideOverview(rows(), facts()).driver, { ready: true, seatCapacity: 4 });
+});
+
+test("open requests are only for a driver who is ready", () => {
+  assert.deepEqual(mapRideOverview(rows(), facts({ driver: { ready: false, seatCapacity: 4 } })).openRequests, []);
+  assert.equal(mapRideOverview(rows(), facts()).openRequests.length, 2);
+});
+
+test("an open request holds the person's own offer and nobody else's", () => {
+  assert.deepEqual(mapRideOverview(rows(), facts()).openRequests.map((request) => request.myOffer), [null, { id: uuid(42), seatsOffered: 3 }]);
+});
+
+test("a driver's ride has the IDs of its places only until it's over", () => {
+  const places = (index: number, status: string) => {
+    const input = rows();
+    input.rides[index].status = status;
+    input.rides[1].viewer_dropoff_location_id = uuid(53) as never;
+    const ride = mapRideOverview(input, facts()).rides[index];
+    return [ride.pickupLocationId, ride.dropoffLocationId];
+  };
+  const live = ["confirmed", "driver_en_route", "arrived", "picked_up"];
+  for (const status of RIDE_STATUSES) {
+    assert.deepEqual(places(1, status), live.includes(status) ? [uuid(52), uuid(53)] : [null, null], status);
+    // The family's own places stay with their ride.
+    assert.deepEqual(places(0, status), [uuid(50), uuid(51)], status);
+  }
 });
 
 const HELPED = uuid(6), HELPED_SIBLING = uuid(7);

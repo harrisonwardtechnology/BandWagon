@@ -159,7 +159,7 @@ test("the dashboard is a closed list of fields, all the way down", () => {
     Object.values(node).forEach(visit);
   };
   visit(schema);
-  assert.equal(objects, 12);
+  assert.equal(objects, 13);
 });
 
 test("the document shows shapes only, never example values", () => {

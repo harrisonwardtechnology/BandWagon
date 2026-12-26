@@ -23,10 +23,11 @@ const takeViewToken = createAccountLimit();
 export const POST = rideRoute({ auth: "session", organization: true }, async ({ request, identity, organizationId, body, params }) => {
   const input = locationViewRequest.safeParse(body);
   if (!input.success) throw badInput();
+  const place = callersLocation(await rideOverview(identity!, organizationId!), params.id, input.data.rideId);
+  // Counted after that check, so an ID that isn't the caller's to see uses up none of their views.
   const { allowed, retryAfterSeconds } = await takeViewToken(`location-view:${identity!.userAccountId}`, VIEWS_PER_HOUR, 60 * 60, (error) => report(error, request));
   if (!allowed) throw new TooManyRequestsError("You've looked at a lot of addresses. Wait a while and try again.", retryAfterSeconds);
 
-  const place = callersLocation(await rideOverview(identity!, organizationId!), params.id, input.data.rideId);
   const seen = await viewRideLocation(identity!, { ...place, organizationScopeId: organizationId });
   if (!("address" in seen)) throw addressNotShared();
   // Only what the website's page shows. The library's answer has coordinates too.
