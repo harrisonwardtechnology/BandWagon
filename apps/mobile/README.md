@@ -11,9 +11,13 @@ The native iPhone app for BandWagon, for parents, kids and drivers. Community ad
 | Path | What |
 | --- | --- |
 | `app.config.ts` | App name, bundle ID, icon, linked site for passkeys |
-| `eas.json` | Build profiles for Expo's build service |
+| `eas.json` | Build profiles for Expo's build service, with each one's server |
+| `.easignore` | Files to leave out of an upload. See the note inside it. |
 | `src/app/` | Screens. Every file is a route. |
+| `src/config.ts` | The server this build talks to |
+| `src/api/` | The API client, its problems and the answer types |
 | `src/strings/en.ts` | Every label the app shows |
+| `src/strings/index.ts` | `t(key)`, the one way screens read a label |
 | `__tests__/` | Unit tests |
 | `assets/` | Icon and splash mark, made from the website's icon |
 
@@ -26,6 +30,24 @@ npm run typecheck
 npm test
 ```
 
+## Which Server a Build Uses
+
+| Build Profile | Server |
+| --- | --- |
+| `preview` | `https://staging.bandwagon.club` |
+| `production` | `https://bandwagon.club` |
+
+Each profile in `eas.json` sets `EXPO_PUBLIC_API_BASE_URL`. With nothing set, as in local tests, the app uses production. An address that doesn't start with `https://` stops the app at startup.
+
+## The Saved API Document
+
+`src/api/types.ts` is written by hand, and `__tests__/api-types.test.ts` compares it with `__tests__/fixtures/openapi.json`, a saved copy of the server's OpenAPI document. When an API route changes, save a new copy and fix any type the test names. With `npm install` done in `apps/web`:
+
+```powershell
+cd apps\web
+node --experimental-strip-types -e "import('./src/lib/api-v1/openapi.ts').then(m => require('fs').writeFileSync('../mobile/__tests__/fixtures/openapi.json', JSON.stringify(m.buildOpenApiDocument(), null, 2) + '\n'))"
+```
+
 ## Make a Build
 
 There is no Mac in the loop. Builds run on Expo's build service and land in TestFlight.
@@ -35,7 +57,8 @@ There is no Mac in the loop. Builds run on Expo's build service and land in Test
 
 ## House Rules
 
-- No text literals in screens. Add the label to `src/strings/en.ts` and use it from there.
+- No text literals in screens. Add the label to `src/strings/en.ts` and read it with `t()`. `__tests__/strings.test.ts` catches any text of two or more words in `src/app` and `src/components`.
+- Every network call goes through `request()` in `src/api/client.ts`.
 - Labels and headings use Title Case with small words lowercase.
 - No ad, analytics or tracking packages. `__tests__/config.test.ts` catches the common ones by name in this app's own dependency list. Read what a new package does before adding it.
 - No over-the-air updates. Every change ships through a build and TestFlight.

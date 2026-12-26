@@ -2,6 +2,11 @@
 
 ## v1.0.0-rc1 - Unreleased
 
+### BandWagon for iPhone: App Shell
+
+- **Foundations.** The app now has one API client that every network call goes through. It turns each failure into the same kind of problem, gives up after 10 seconds, refuses any server that isn't `https`, and sends the sign-in token only in the `Authorization` header to that server. Preview builds talk to staging and production builds talk to `bandwagon.club`. The build asks for App Attest's production environment and explains the Face ID prompt. Screen text is read through one `t()` helper, and a test fails when a screen holds a sentence of its own.
+- **Packages.** Added `expo-secure-store` 58.0.4, `expo-local-authentication` 58.0.3, `@expo/app-integrity` 58.0.2 and `react-native-passkeys` 0.4.2, pinned exactly, for the sign-in work that follows. Removed template packages the app didn't use.
+
 ### BandWagon for iPhone: API Foundation
 
 - **App Sessions and Devices.** Migration `063_app_devices.sql` adds an `app_devices` table and marks every session as website, iPhone, or Android. A website session never works as an app session, an app session never works as the site's cookie, and removing a device ends its sessions. Website and passkey sign-in work as before.

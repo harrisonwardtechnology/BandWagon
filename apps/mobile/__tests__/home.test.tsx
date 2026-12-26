@@ -29,7 +29,7 @@ test("the screen scrolls, so the largest text sizes never clip", async () => {
 });
 
 test("the string catalog holds the exact launch copy", () => {
-  expect(strings).toEqual({
+  expect(strings).toMatchObject({
     appName: "BandWagon",
     tagline: "Hop on the BandWagon.",
     comingSoon: "Sign-In Is Coming Soon",

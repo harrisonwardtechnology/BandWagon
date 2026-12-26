@@ -2,7 +2,7 @@ import Constants from "expo-constants";
 import { ScrollView, StyleSheet, Text, View, useColorScheme } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import { strings } from "../strings/en";
+import { t } from "../strings";
 
 // BandWagon brand: navy, gold and cream, the same as the website.
 const palette = {
@@ -26,13 +26,13 @@ export default function Home() {
             adjustsFontSizeToFit
             style={[styles.title, { color: colors.title }]}
           >
-            {strings.appName}
+            {t("appName")}
           </Text>
-          <Text style={[styles.tagline, { color: colors.body }]}>{strings.tagline}</Text>
-          <Text style={[styles.note, { color: colors.accent }]}>{strings.comingSoon}</Text>
+          <Text style={[styles.tagline, { color: colors.body }]}>{t("tagline")}</Text>
+          <Text style={[styles.note, { color: colors.accent }]}>{t("comingSoon")}</Text>
         </View>
         <View style={styles.footer}>
-          <Text style={[styles.credit, { color: colors.body }]}>{strings.builtBy}</Text>
+          <Text style={[styles.credit, { color: colors.body }]}>{t("builtBy")}</Text>
           {version ? <Text style={[styles.credit, { color: colors.body }]}>{`v${version}`}</Text> : null}
         </View>
       </ScrollView>

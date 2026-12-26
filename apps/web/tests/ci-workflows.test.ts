@@ -107,3 +107,11 @@ test("the iPhone build skips with a notice until the App Store Connect app ID is
   assert.match(wf, /::notice title=iPhone build skipped::.*ascAppId/);
   assert.ok(wf.indexOf("uses: actions/checkout@v4") < wf.indexOf("id: config"), "checkout comes before the configuration check");
 });
+
+test("the iPhone app's .easignore keeps key files and local settings out of an upload", async () => {
+  const lines = (await readFile(new URL("../../mobile/.easignore", import.meta.url), "utf8")).split(/\r?\n/);
+  for (const entry of ["*.p8", "*.p12", "*.mobileprovision", "credentials.json", ".env*", "__tests__/", "coverage/", "node_modules/"]) {
+    assert.ok(lines.includes(entry), `.easignore lists ${entry}`);
+  }
+  assert.deepEqual(lines.filter((line) => line.startsWith("!")), [], "nothing is let back in");
+});

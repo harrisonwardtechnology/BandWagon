@@ -17,6 +17,8 @@ const config: ExpoConfig = {
     bundleIdentifier: "club.bandwagon.app",
     supportsTablet: false,
     associatedDomains: ["webcredentials:bandwagon.club"],
+    entitlements: { "com.apple.developer.devicecheck.appattest-environment": "production" },
+    infoPlist: { NSFaceIDUsageDescription: "Use Face ID to Unlock BandWagon" },
     config: { usesNonExemptEncryption: false },
   },
   plugins: [
@@ -31,6 +33,8 @@ const config: ExpoConfig = {
     ],
   ],
   experiments: { typedRoutes: true, reactCompiler: true },
+  // Each build profile in eas.json names its server. Anything else gets production.
+  extra: { apiBaseUrl: process.env.EXPO_PUBLIC_API_BASE_URL || "https://bandwagon.club" },
 };
 
 export default config;

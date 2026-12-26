@@ -28,3 +28,38 @@ test("build profiles: store build auto-increments, nothing secret in the file", 
   expect(eas.build.preview.distribution).toBe("internal");
   expect(JSON.stringify(eas)).not.toMatch(/p8|PRIVATE KEY|ascApiKey|password/i);
 });
+
+test("App Attest and Face ID are set up for the store", () => {
+  expect(expo.ios?.entitlements?.["com.apple.developer.devicecheck.appattest-environment"]).toBe("production");
+  expect(expo.ios?.infoPlist?.NSFaceIDUsageDescription).toBe("Use Face ID to Unlock BandWagon");
+});
+
+test("each build profile names its own server", () => {
+  expect(eas.build.preview.env.EXPO_PUBLIC_API_BASE_URL).toBe("https://staging.bandwagon.club");
+  expect(eas.build.production.env.EXPO_PUBLIC_API_BASE_URL).toBe("https://bandwagon.club");
+});
+
+test.each([
+  ["https://staging.bandwagon.club", "https://staging.bandwagon.club"],
+  [undefined, "https://bandwagon.club"],
+  ["", "https://bandwagon.club"],
+])("the app config takes the server from the build (%s)", (set, expected) => {
+  const before = process.env.EXPO_PUBLIC_API_BASE_URL;
+  if (set === undefined) delete process.env.EXPO_PUBLIC_API_BASE_URL;
+  else process.env.EXPO_PUBLIC_API_BASE_URL = set;
+  try {
+    jest.isolateModules(() => {
+      const fresh = jest.requireActual<{ default: typeof config }>("../app.config").default;
+      expect(fresh.extra?.apiBaseUrl).toBe(expected);
+    });
+  } finally {
+    if (before === undefined) delete process.env.EXPO_PUBLIC_API_BASE_URL;
+    else process.env.EXPO_PUBLIC_API_BASE_URL = before;
+  }
+});
+
+test("new packages are pinned exactly", () => {
+  for (const name of ["@expo/app-integrity", "expo-local-authentication", "expo-secure-store", "react-native-passkeys"]) {
+    expect((pkg.dependencies as Record<string, string>)[name]).toMatch(/^\d+\.\d+\.\d+$/);
+  }
+});
