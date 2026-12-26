@@ -453,6 +453,16 @@ The website does the same from **Settings, Security**, under **Your Phones**, so
 - **It Ends With the Sign-In.** The token is cleared when the phone signs out, when it's removed in the app or on the website, when a guardian turns off a student's sign-in or ends consent, and when the account is deleted. Deleting the account of the guardian who gave a student's only consent signs the student out and clears their token too. When a sign-in expires or isn't used for too long, the hourly privacy upkeep clears it. Until that runs, the row still holds the token, so anything that sends alerts has to check for a working session first.
 - **It's Never Shown.** No answer, export, log, report or audit row holds a token. The data export lists `alertsOn` for each phone.
 
+### What an Alert Says to Apple
+
+The part that talks to Apple is built and tested, but nothing uses it yet. It sends straight to Apple's own push service, with no company in between.
+
+- **Pinned Words Only.** The title and body come from a fixed table in `apps/web/src/lib/apns-copy.ts`, picked by the alert's type. What the rest of BandWagon writes for an alert can hold a name, an event or a time, so it's never sent. The two exceptions are "Your driver is on the way." and "Your driver has arrived.", matched exactly. Besides the words, Apple gets the alert's type, the community's ID and a random ID for the alert.
+- **Off Until It's Set Up.** `APNS_MODE` has to be exactly `on`, and `APNS_KEY_ID`, `APNS_PRIVATE_KEY`, `APPLE_TEAM_ID` and `IOS_BUNDLE_ID` have to be there and well formed. Otherwise nothing is sent.
+- **One Apple Environment for Each Server.** A server sends to Apple's production service, or to its sandbox when `APNS_ENVIRONMENT` is `sandbox`. A phone whose token is from the other one isn't sent to, because Apple would call its token bad.
+- **It Can't Wait Forever.** Apple gets 5 seconds to connect and 10 to answer.
+- **The Key Stays Secret.** The key, the signed token made from it and a phone's push token are never logged or reported. When Apple refuses the key or the settings, that's one error report until Apple accepts an alert again.
+
 ## The Account's Data and Deletion
 
 These four routes do what Privacy and Data does on the website, for the person who's signed in.
