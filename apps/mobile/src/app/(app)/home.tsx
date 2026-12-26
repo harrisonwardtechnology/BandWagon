@@ -54,7 +54,7 @@ export default function Home() {
   const colors = useColors();
   const { communities, communityId } = useSession();
   const community = communities.find((one) => one.id === communityId);
-  const { summary, state, refreshing, refresh } = useDashboard();
+  const { summary, now, state, refreshing, refresh } = useDashboard();
   const { checking, problem, check } = useCommunityCheck();
 
   if (!community) {
@@ -110,7 +110,7 @@ export default function Home() {
                 nextEvent
                   ? [
                       nextEvent.title,
-                      eventWhen(nextEvent),
+                      eventWhen(nextEvent, now),
                       nextEvent.locationName,
                     ]
                   : [t("noEvents")]

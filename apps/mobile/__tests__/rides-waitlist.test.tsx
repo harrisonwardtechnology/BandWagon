@@ -144,15 +144,64 @@ describe("carpools", () => {
     await press(row(), askTo);
     expect(app.getPathname()).toBe("/rides/ask");
     const events = await screen.findByTestId("choices-event");
-    expect(within(events).getByRole("button", { name: "Away Game" })).toBeSelected();
+    expect(within(events).getByRole("button", { name: /^Away Game, / })).toBeSelected();
   });
 
-  test("one whose event isn't listed still leads to the ask form", async () => {
-    now = overview({ people: [PARENT], carpools: [carpool("c1", { remainingSeats: 1 })] });
+  const AGAIN = "That Event Is No Longer Listed. Choose Again.";
+  const askForm = () => within(screen.getByTestId("ask-scroll"));
+  const chosenEvents = () =>
+    within(screen.getByTestId("choices-event"))
+      .queryAllByRole("button", { selected: true })
+      .map((one) => one.props.accessibilityLabel);
+
+  test.each([
+    ["its event isn't listed", []],
+    ["two events share its title and start", [GAME, { ...GAME, id: "twin" }]],
+    ["the event with its title starts at another time", [{ ...GAME, startsAt: inDays(4) }]],
+  ])("no event is guessed when %s, and the form waits for a choice", async (_name, events) => {
+    now = overview({ people: [PARENT], events, carpools: [carpool("c1", { eventStartsAt: GAME.startsAt, remainingSeats: 1 })] });
     const app = await rides();
     expect(row().getByText("1 Seat Left")).toBeTruthy();
     await press(row(), t("askForRide"));
     expect(app.getPathname()).toBe("/rides/ask");
+    await screen.findByTestId("choices-event");
+    expect(chosenEvents()).toEqual([]);
+    expect(askForm().getByText(AGAIN)).toBeTruthy();
+    const ask = () => askForm().getByRole("button", { name: t("askForRide") });
+    expect(ask()).toBeDisabled();
+    await fireEvent.press(ask());
+    expect(sent).toHaveLength(0);
+    // The person may still say it's for no event.
+    await press(askForm(), t("anotherTripNoEvent"));
+    expect(askForm().queryByText(AGAIN)).toBeNull();
+    expect(ask()).toBeEnabled();
+  });
+
+  test("one with no event opens the form on Another Trip", async () => {
+    now = overview({ people: [PARENT], events: [GAME], carpools: [carpool("c1", { eventTitle: null, remainingSeats: 1 })] });
+    await rides();
+    await press(row(), t("askForRide"));
+    await screen.findByTestId("choices-event");
+    expect(chosenEvents()).toEqual([t("anotherTripNoEvent")]);
+    expect(askForm().queryByText(AGAIN)).toBeNull();
+    expect(askForm().getByRole("button", { name: t("askForRide") })).toBeEnabled();
+  });
+
+  test("one whose event is under way is still matched to it", async () => {
+    const started = { ...GAME, startsAt: inDays(-0.1) };
+    now = overview({ people: [PARENT], events: [started], carpools: [carpool("c1", { eventStartsAt: started.startsAt, remainingSeats: 1 })] });
+    await rides();
+    await press(row(), askTo);
+    await screen.findByTestId("choices-event");
+    expect(chosenEvents()).toEqual([expect.stringMatching(/^Away Game, Started /)]);
+  });
+
+  test("the form takes no other word about the event from its address", async () => {
+    now = overview({ people: [PARENT], events: [GAME] });
+    await rides();
+    await go("/rides/ask?event=sideways");
+    await screen.findByTestId("choices-event");
+    expect(chosenEvents()).toEqual([t("anotherTripNoEvent")]);
   });
 
   /** Opens the ask form from a carpool to or from the one listed game. */
@@ -175,7 +224,7 @@ describe("carpools", () => {
     ["other", "Ask for a Ride", "Ask for a Ride for Away Game", "directionOther"],
   ] as const)("a %s one asks the form for the same direction", async (direction, words, spoken, chosen) => {
     const form = await askFrom(direction, spoken);
-    expect(form.event.getByRole("button", { name: "Away Game" })).toBeSelected();
+    expect(form.event.getByRole("button", { name: /^Away Game, / })).toBeSelected();
     const name = chosen === "directionOther" ? t("anotherTripDirection") : t(chosen);
     expect(form.direction.getByRole("button", { name })).toBeSelected();
     await fireEvent.press(within(screen.getByTestId("ask-scroll")).getByRole("button", { name: t("askForRide") }));
@@ -194,17 +243,6 @@ describe("carpools", () => {
     await fireEvent.press(form.direction.getByRole("button", { name: t("directionFromEvent") }));
     expect(screenful().queryByText(t("chooseDirection"))).toBeNull();
     expect(screenful().getByRole("button", { name: t("askForRide") })).toBeEnabled();
-  });
-
-  test.each([
-    ["two events share its title and start", [GAME, { ...GAME, id: "twin" }]],
-    ["the event with its title starts at another time", [{ ...GAME, startsAt: inDays(4) }]],
-  ])("no event is guessed when %s", async (_name, events) => {
-    now = overview({ people: [PARENT], events, carpools: [carpool("c1", { eventStartsAt: GAME.startsAt, remainingSeats: 1 })] });
-    await rides();
-    await press(row(), t("askForRide"));
-    const choices = within(await screen.findByTestId("choices-event"));
-    for (const one of choices.getAllByRole("button", { name: "Away Game" })) expect(one).not.toBeSelected();
   });
 
   test("the two ways for one game don't sound the same", async () => {

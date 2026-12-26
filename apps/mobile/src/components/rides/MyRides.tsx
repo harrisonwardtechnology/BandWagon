@@ -3,7 +3,7 @@
 import { router } from "expo-router";
 
 import type { RideOverview } from "../../api/types";
-import { isWaiting, upcomingEvents } from "../../home/dashboard";
+import { isWaiting, listedEvents } from "../../home/dashboard";
 import { rideInstant } from "../../rides/format";
 import { useNow } from "../../rides/useNow";
 import { useWaitlistActions } from "../../rides/useWaitlistActions";
@@ -33,7 +33,8 @@ export function inOrder(rides: Ride[]): Ride[] {
 
 export function MyRides({ overview }: { overview: RideOverview }) {
   const { people, rides } = overview;
-  const events = upcomingEvents(overview.events);
+  const now = useNow();
+  const events = listedEvents(overview.events, now);
   const helped = new Set(people.filter((person) => person.actingFor).map((person) => person.id));
   const requests = overview.requests.filter(isWaiting);
   // A matched request shows as its ride. The server only sends a helped child's
@@ -43,7 +44,6 @@ export function MyRides({ overview }: { overview: RideOverview }) {
   );
   const { carpools, waitlists } = overview;
   const line = useWaitlistActions(waitlists);
-  const now = useNow();
   // A refusal whose card has since gone is still shown, above everything.
   const shown = [...carpools.map((one) => one.rideId), ...waitlists.map((one) => one.id)];
   const open = (id: string) => router.push({ pathname: "/rides/request/[id]", params: { id } });
@@ -68,6 +68,7 @@ export function MyRides({ overview }: { overview: RideOverview }) {
         <EventRow
           key={event.id}
           event={event}
+          now={now}
           onPress={() => router.push({ pathname: "/rides/ask", params: { eventId: event.id } })}
         />
       ))}

@@ -109,8 +109,11 @@ const eventDayAt = (hour: number, minute: number, second = 0) =>
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const press = (name: string | RegExp) => fireEvent.press(button(name));
 const type = (label: string, text: string) => fireEvent.changeText(screen.getByLabelText(label), text);
-const choose = (group: string, name: string) =>
+const choose = (group: string, name: string | RegExp) =>
   fireEvent.press(within(screen.getByTestId(`choices-${group}`)).getByRole("button", { name }));
+const asking = () => button(t("askForRide")).props.accessibilityState;
+const picked = (group: string) =>
+  within(screen.getByTestId(`choices-${group}`)).queryAllByRole("button", { selected: true });
 /** The Rides list itself, since Home stays drawn behind it. */
 const list = () => within(screen.getByTestId("rides-scroll"));
 const go = (path: string) => act(async () => router.navigate(path as never));
@@ -144,7 +147,7 @@ describe("My Rides", () => {
   test("lists upcoming events, open requests and each ride with its time, status and driver", async () => {
     const pickup = noon(2).toISOString();
     now = overview({
-      events: [PRACTICE, event("Old Game", noon(-3).toISOString())],
+      events: [PRACTICE],
       requests: [
         request("q1", "open", { eventTitle: "Open Night", offers: [offer("o1", "Dana Driver")] }),
         request("q2", "cancelled", { eventTitle: "Cancelled Night" }),
@@ -159,7 +162,6 @@ describe("My Rides", () => {
     });
     await rides();
     expect(screen.getByRole("button", { name: /Band Practice/ })).toBeTruthy();
-    expect(list().queryByText("Old Game")).toBeNull();
     expect(screen.getByRole("button", { name: /Open Night/ })).toBeTruthy();
     expect(list().getByText("Offer From Dana Driver")).toBeTruthy();
     expect(list().queryByText("Cancelled Night")).toBeNull();
@@ -173,6 +175,28 @@ describe("My Rides", () => {
     // What's still to come is listed before what's over.
     const titles = list().getAllByText(/^(Pickup|No Time|Done) Ride$/).map((one) => one.props.children);
     expect(titles).toEqual(["Pickup Ride", "No Time Ride", "Done Ride"]);
+  });
+
+  test("lists a practice under way after the ones to come, and one with no time, and asks for a ride home from it", async () => {
+    const started = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    now = overview({
+      people: [PARENT],
+      events: [event("Under Way", started, { id: "started" }), event("Sometime", null), PRACTICE],
+    });
+    await rides();
+    const events = list().getAllByRole("button", { name: /^(Under Way|Sometime|Band Practice)/ });
+    expect(events.map((one) => one.props.accessibilityLabel)).toEqual([
+      `Band Practice, ${rideDayAndTime(PRACTICE.startsAt!)}`,
+      "Sometime, Time Not Set",
+      `Under Way, Started ${rideDayAndTime(started)}`,
+    ]);
+    await press(/^Under Way/);
+    await screen.findByLabelText(t("pickupAddress"));
+    expect(picked("event").map((one) => one.props.accessibilityLabel)).toEqual([expect.stringMatching(/^Under Way/)]);
+    await choose("direction", t("directionFromEvent"));
+    await press(t("askForRide"));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].body).toMatchObject({ eventId: "started", direction: "from_event" });
   });
 
   test("says when each ride and request is, an all-day one by its own day", async () => {
@@ -306,7 +330,8 @@ describe("asking for a ride", () => {
     await press(t("addPickupTime"));
     expect(picker().props).toMatchObject({ mode: "datetime", value: EVENT_AT });
     const form = within(screen.getByTestId("ask-scroll"));
-    expect(form.getByText(rideDayAndTime(EVENT_AT.toISOString()))).toBeTruthy();
+    // On the event's own button, and above the picker.
+    expect(form.getAllByText(rideDayAndTime(EVENT_AT.toISOString()))).toHaveLength(2);
     await press(t("askForRide"));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0].body).toMatchObject({ requestedPickupAt: EVENT_AT.toISOString() });
@@ -335,10 +360,10 @@ describe("asking for a ride", () => {
     now = overview({ people: [PARENT], events: [PRACTICE, game] });
     await askForm(/Band Practice/);
     await press(t("addPickupTime"));
-    await choose("event", "Game");
+    await choose("event", /^Game/);
     expect(picker().props.value).toEqual(noon(6));
     await pick(eventDayAt(9, 15));
-    await choose("event", "Band Practice");
+    await choose("event", /^Band Practice/);
     expect(picker().props.value).toEqual(eventDayAt(9, 15));
   });
 
@@ -357,9 +382,6 @@ describe("asking for a ride", () => {
     expect(sent[0].body).not.toHaveProperty("requestedPickupAt");
   });
 
-  const asking = () => button(t("askForRide")).props.accessibilityState;
-  const picked = (group: string) =>
-    within(screen.getByTestId(`choices-${group}`)).queryAllByRole("button", { selected: true });
   const refresh = (next: Partial<RideOverview>) => {
     now = { ...now, ...next };
     return act(async () => void (await refreshRides("north")));
@@ -430,6 +452,38 @@ describe("asking for a ride", () => {
     expect(sent[0].body).not.toHaveProperty("eventId");
   });
 
+  test("keeps the chosen event when it starts while the form is open", async () => {
+    const soon = Date.now() + 60_000;
+    now = { ...now, events: [{ ...PRACTICE, startsAt: new Date(soon).toISOString() }] };
+    await askForm(/Band Practice/);
+    await choose("rider", "Test Parent");
+    jest.setSystemTime(soon + 1000);
+    await refresh({});
+    expect(picked("event").map((one) => one.props.accessibilityLabel)).toEqual([expect.stringMatching(/^Band Practice, Started /)]);
+    expect(screen.queryByText("That Event Is No Longer Listed. Choose Again.")).toBeNull();
+    await press(t("askForRide"));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].body).toMatchObject({ eventId: "practice" });
+  });
+
+  test("tells two events with the same title apart by their day, to see and to hear", async () => {
+    const days = [noon(3), noon(5)].map((at) => rideDayAndTime(at.toISOString()));
+    now = overview({
+      people: [PARENT],
+      events: [PRACTICE, event("Band Practice", noon(5).toISOString(), { id: "second" })],
+    });
+    await askForm();
+    const group = within(screen.getByTestId("choices-event"));
+    for (const day of days) {
+      expect(group.getByText(day)).toBeTruthy();
+      expect(group.getByRole("button", { name: `Band Practice, ${day}` })).toBeTruthy();
+    }
+    await choose("event", `Band Practice, ${days[1]}`);
+    await press(t("askForRide"));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].body).toMatchObject({ eventId: "second" });
+  });
+
   test("says so when the event is gone by the time the form opens", async () => {
     await rides();
     await go("/rides/ask?eventId=gone");
@@ -461,7 +515,7 @@ describe("asking for a ride", () => {
     await askForm();
     const at = (minute: number, second: number) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), 13, minute, second);
     jest.setSystemTime(at(4, 50));
-    await choose("event", "Today's Contest");
+    await choose("event", /^Today's Contest/);
     await press(t("addPickupTime"));
     write = () => {
       throw new TypeError("Network request failed");
@@ -500,7 +554,7 @@ describe("asking for a ride", () => {
         .getAllByRole("button")
         .map((one) => one.props.accessibilityLabel);
     expect(labels("seats").slice(0, 3)).toEqual(["1 Seat", "2 Seats", "3 Seats"]);
-    expect(labels("event")).toEqual(["Band Practice", "Another Trip, Not for an Event"]);
+    expect(labels("event")).toEqual([`Band Practice, ${rideDayAndTime(PRACTICE.startsAt!)}`, "Another Trip, Not for an Event"]);
     expect(labels("direction")).toContain("Another Trip, Some Other Direction");
   });
 

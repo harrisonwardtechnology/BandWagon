@@ -1,8 +1,15 @@
-// An upcoming event. Tapping it asks for a ride to it.
+// An event. Tapping it asks for a ride to it.
 import type { RideOverview } from "../../api/types";
 import { eventWhen } from "../../home/dashboard";
 import { Card } from "./Card";
 
-export function EventRow({ event, onPress }: { event: RideOverview["events"][number]; onPress: () => void }) {
-  return <Card title={event.title} lines={[eventWhen(event), event.locationName]} onPress={onPress} />;
+type Props = {
+  event: RideOverview["events"][number];
+  /** The phone's clock as the screen draws. */
+  now: number;
+  onPress: () => void;
+};
+
+export function EventRow({ event, now, onPress }: Props) {
+  return <Card title={event.title} lines={[eventWhen(event, now), event.locationName]} onPress={onPress} />;
 }

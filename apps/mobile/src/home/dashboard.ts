@@ -1,10 +1,12 @@
 // What Home shows of the ride overview, which src/rides/store.ts fetches and holds.
-import { useMemo, useState } from "react";
+import { useState } from "react";
 
 import type { RideOverview } from "../api/types";
-import { eventDay, eventTime, isWholeDay, rideInstant } from "../rides/format";
+import { isWholeDay, rideInstant, rideWhen } from "../rides/format";
 import { useRides } from "../rides/store";
+import { useNow } from "../rides/useNow";
 import { useSession } from "../session/SessionProvider";
+import { t } from "../strings";
 
 type Event = RideOverview["events"][number];
 type Ride = RideOverview["rides"][number];
@@ -16,36 +18,55 @@ const UNDER_WAY: Ride["status"][] = ["driver_en_route", "arrived", "picked_up"];
 export const isWaiting = ({ status }: RideOverview["requests"][number]) =>
   status === "open" || status === "pending_approval";
 
-/** When an event is: its day alone when it lasts all day. */
-export const eventWhen = ({ startsAt, allDay }: Event) => (startsAt === null ? null : eventTime(startsAt, allDay));
+const timed = ({ startsAt, allDay }: Event) => ({ eventStartsAt: startsAt, eventAllDay: allDay });
 
-/** The events that haven't started, the soonest first. An all-day one stays for its whole day. */
-export function upcomingEvents(events: Event[], now = new Date()): Event[] {
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  return events
-    .filter(
-      (event) =>
-        event.startsAt !== null &&
-        (event.allDay ? eventDay(event.startsAt) >= today : new Date(event.startsAt) >= now),
-    )
-    .sort((a, b) => Date.parse(a.startsAt!) - Date.parse(b.startsAt!));
+/** The moment to sort an event by. Zero for one with no start, which is only ever sorted with its like. */
+const eventAt = (event: Event) => rideInstant(timed(event))?.getTime() ?? 0;
+
+/** Midnight this morning, on this phone. */
+const startOfDay = (now: number) => new Date(now).setHours(0, 0, 0, 0);
+
+/** An all-day event is still to come for its whole day. */
+const hasStarted = (event: Event, now: number) =>
+  event.startsAt !== null && eventAt(event) < (event.allDay ? startOfDay(now) : now);
+
+/** When an event is, its day alone when it lasts all day, and that it has started once it has. */
+export function eventWhen(event: Event, now: number): string {
+  const when = rideWhen(timed(event));
+  return hasStarted(event, now) ? t("eventStarted").replace("{when}", () => when) : when;
 }
 
+/** The events that haven't started, the soonest first. An all-day one stays for its whole day. */
+export const upcomingEvents = (events: Event[], now: number): Event[] =>
+  events
+    .filter((event) => event.startsAt !== null && !hasStarted(event, now))
+    .sort((a, b) => eventAt(a) - eventAt(b));
+
+/**
+ * Every event the server sent, since a ride home is asked for once one is under way:
+ * the ones to come, then any with no start, then the started ones, the latest first.
+ */
+export const listedEvents = (events: Event[], now: number): Event[] => [
+  ...upcomingEvents(events, now),
+  ...events.filter((event) => event.startsAt === null),
+  ...events.filter((event) => hasStarted(event, now)).sort((a, b) => eventAt(b) - eventAt(a)),
+];
+
 /** The next event, the next ride and how many of the family's requests are still open. */
-export function summarize({ events, rides, requests }: RideOverview, now = new Date()) {
+export function summarize({ events, rides, requests }: RideOverview, now: number) {
   const nextEvent = upcomingEvents(events, now)[0] ?? null;
 
   // A ride under way comes first. A day-old one was never marked finished.
   const rank = (ride: Ride) => (UNDER_WAY.includes(ride.status) ? 0 : 1);
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const today = startOfDay(now);
   const nextRide =
     rides
       .filter((ride) => {
         const at = rideInstant(ride)?.getTime();
         if (at === undefined) return false;
-        if (UNDER_WAY.includes(ride.status)) return at >= now.getTime() - DAY;
+        if (UNDER_WAY.includes(ride.status)) return at >= now - DAY;
         // With only an all-day event's day to go by, it's still to come all that day.
-        return ride.status === "confirmed" && at >= (isWholeDay(ride) ? today : now.getTime());
+        return ride.status === "confirmed" && at >= (isWholeDay(ride) ? today : now);
       })
       .sort((a, b) => rank(a) - rank(b) || rideInstant(a)!.getTime() - rideInstant(b)!.getTime())[0] ?? null;
 
@@ -57,7 +78,8 @@ export function summarize({ events, rides, requests }: RideOverview, now = new D
 export function useDashboard() {
   const { communityId } = useSession();
   const { overview, state, refresh: ask } = useRides();
-  const summary = useMemo(() => (overview ? summarize(overview) : null), [overview]);
+  const now = useNow();
+  const summary = overview ? summarize(overview, now) : null;
 
   // Kept by community, so a pull in one doesn't spin on in the next.
   const [pulled, setPulled] = useState<string | null>(null);
@@ -67,5 +89,5 @@ export function useDashboard() {
     setPulled((before) => (before === communityId ? null : before));
   };
 
-  return { summary, state, refreshing: pulled !== null && pulled === communityId, refresh: () => void refresh() };
+  return { summary, now, state, refreshing: pulled !== null && pulled === communityId, refresh: () => void refresh() };
 }

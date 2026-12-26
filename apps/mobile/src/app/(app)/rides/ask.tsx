@@ -10,10 +10,12 @@ import { PickupTime, usePickupTime } from "../../../components/rides/PickupTime"
 import { seatOptions } from "../../../components/rides/RequestCard";
 import { RidesProblem } from "../../../components/rides/RidesProblem";
 import { Body, Busy, Button, ErrorText, Field, Screen, useColors } from "../../../components/ui";
-import { upcomingEvents } from "../../../home/dashboard";
+import { eventWhen, listedEvents } from "../../../home/dashboard";
 import { askForRide, type AskForRideInput } from "../../../rides/api";
+import { UNMATCHED } from "../../../rides/askParams";
 import { directionLabel } from "../../../rides/format";
 import { startingPickup } from "../../../rides/pickupTime";
+import { useNow } from "../../../rides/useNow";
 import { useRides } from "../../../rides/store";
 import { useRideAction } from "../../../rides/useRideAction";
 import { useStillInFront } from "../../../rides/useStillInFront";
@@ -31,6 +33,13 @@ type Direction = AskForRideInput["direction"];
 const startingDirection = (sent: string | undefined): Direction | null | undefined =>
   sent === undefined ? null : DIRECTIONS.find((one) => one === sent);
 
+/**
+ * The event's ID, null for another trip, or undefined when the person has to choose: a
+ * carpool has an event and it can't be told which. Any other word means nothing here.
+ */
+const startingEvent = (id: string | undefined, sent: string | undefined): string | null | undefined =>
+  id ?? (sent === UNMATCHED ? undefined : null);
+
 /** What's typed, or nothing when it's empty. */
 const filled = (text: string) => text.trim() || undefined;
 
@@ -39,7 +48,7 @@ function Private() {
   return <Text style={[styles.note, { color: useColors().body }]}>{t("addressPrivate")}</Text>;
 }
 
-type Start = { startEventId: string | null; startDirection: string | undefined };
+type Start = { startEventId: string | null | undefined; startDirection: string | undefined };
 
 function AskForm({ startEventId, startDirection }: Start) {
   const stillInFront = useStillInFront();
@@ -57,7 +66,8 @@ function AskForm({ startEventId, startDirection }: Start) {
   const [dropoffAddress, setDropoffAddress] = useState("");
   const [dropoffNote, setDropoffNote] = useState("");
 
-  const events = upcomingEvents(overview?.events ?? []);
+  const now = useNow();
+  const events = listedEvents(overview?.events ?? [], now);
   const event = events.find((one) => one.id === eventId);
   const riders = ridersToAskFor(overview?.people ?? []);
   // The form never puts one choice in another's place. A rider is picked for the
@@ -110,7 +120,7 @@ function AskForm({ startEventId, startDirection }: Start) {
             name="event"
             label={t("eventLabel")}
             options={[
-              ...events.map((one) => ({ value: one.id as string | null, label: one.title })),
+              ...events.map((one) => ({ value: one.id as string | null, label: one.title, detail: eventWhen(one, now) })),
               { value: null, label: t("directionOther"), spoken: t("anotherTripNoEvent") },
             ]}
             value={eventId}
@@ -181,8 +191,10 @@ function AskForm({ startEventId, startDirection }: Start) {
 
 export default function Ask() {
   const { status, communityId } = useSession();
-  const { eventId, direction } = useLocalSearchParams<{ eventId?: string; direction?: string }>();
-  return status === "signedIn" ? <AskForm key={communityId} startEventId={eventId ?? null} startDirection={direction} /> : null;
+  const { eventId, event, direction } = useLocalSearchParams<{ eventId?: string; event?: string; direction?: string }>();
+  return status === "signedIn" ? (
+    <AskForm key={communityId} startEventId={startingEvent(eventId, event)} startDirection={direction} />
+  ) : null;
 }
 
 const styles = StyleSheet.create({

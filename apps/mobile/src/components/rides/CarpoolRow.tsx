@@ -6,6 +6,7 @@ import { useState } from "react";
 import { View } from "react-native";
 
 import type { RideOverview } from "../../api/types";
+import { UNMATCHED } from "../../rides/askParams";
 import { joinWaitlist } from "../../rides/api";
 import { directionLabel, rideWhen, spokenRide } from "../../rides/format";
 import type { Line } from "../../rides/useWaitlistActions";
@@ -18,7 +19,7 @@ type Carpool = RideOverview["carpools"][number];
 
 type Props = {
   carpool: Carpool;
-  /** The upcoming ones. */
+  /** Every one the ask form lists. */
   events: RideOverview["events"];
   people: RideOverview["people"];
   waitlists: RideOverview["waitlists"];
@@ -39,18 +40,24 @@ const seatsLeft = (seats: number) => t(seats === 1 ? "oneSeatLeft" : "manySeatsL
 
 const inLine = (count: number) => (count ? t("someInLine").replace("{count}", String(count)) : t("noneInLine"));
 
-/** Opens the ask form going the carpool's way, on its event when it can tell which one that is. */
+/** Opens the ask form going the carpool's way, on its event, or with the event left to choose when it can't tell which one that is. */
 function AskButton({ carpool, events }: Pick<Props, "carpool" | "events">) {
   // A carpool names its event and its start, and not its ID.
   const matches = events.filter((one) => one.title === carpool.eventTitle && one.startsAt === carpool.eventStartsAt);
   const event = matches.length === 1 ? matches[0] : null;
   const { direction } = carpool;
+  const unmatched = event === null && carpool.eventTitle !== null;
   const [words, spoken] = ASK[direction] ?? ["askForRide", "askForRideFor"];
   return (
     <Button
       label={t(words)}
       accessibilityLabel={event ? t(spoken).replace("{event}", () => event.title) : undefined}
-      onPress={() => router.push({ pathname: "/rides/ask", params: { eventId: event?.id, direction } })}
+      onPress={() =>
+        router.push({
+          pathname: "/rides/ask",
+          params: { eventId: event?.id, event: unmatched ? UNMATCHED : undefined, direction },
+        })
+      }
     />
   );
 }

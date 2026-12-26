@@ -9,8 +9,11 @@ type Props<T> = {
   name: string;
   /** The words above the buttons. */
   label?: string;
-  /** `spoken` is for VoiceOver, when the words on the button don't say enough on their own. */
-  options: { value: T; label: string; spoken?: string }[];
+  /**
+   * `detail` is a second line, which VoiceOver says too. `spoken` is for VoiceOver
+   * instead of both, when the words on the button don't say enough on their own.
+   */
+  options: { value: T; label: string; detail?: string; spoken?: string }[];
   /** Undefined when nothing is picked. */
   value: T | undefined;
   onChange: (value: T) => void;
@@ -29,7 +32,7 @@ export function Choices<T extends string | number | null>({ name, label, options
             <Pressable
               key={String(option.value)}
               accessibilityRole="button"
-              accessibilityLabel={option.spoken ?? option.label}
+              accessibilityLabel={option.spoken ?? [option.label, option.detail].filter(Boolean).join(", ")}
               accessibilityState={{ selected: picked, disabled }}
               disabled={disabled}
               onPress={() => onChange(option.value)}
@@ -41,6 +44,9 @@ export function Choices<T extends string | number | null>({ name, label, options
               ]}
             >
               <Text style={[styles.text, { color: picked ? colors.onAccent : colors.title }]}>{option.label}</Text>
+              {option.detail ? (
+                <Text style={[styles.detail, { color: picked ? colors.onAccent : colors.title }]}>{option.detail}</Text>
+              ) : null}
             </Pressable>
           );
         })}
@@ -55,5 +61,6 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   choice: { minHeight: 44, minWidth: 44, borderWidth: 1, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 10, justifyContent: "center" },
   text: { fontSize: 17, fontWeight: "600", textAlign: "center" },
+  detail: { fontSize: 15, textAlign: "center" },
   disabled: { opacity: 0.5 },
 });

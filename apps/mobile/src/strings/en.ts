@@ -58,6 +58,7 @@ export const strings = {
   openWebsite: "Open the BandWagon Website",
   nextEvent: "Next Event",
   noEvents: "No Upcoming Events",
+  eventStarted: "Started {when}",
   nextRide: "Your Next Ride",
   noRides: "No Rides Scheduled",
   rideWithoutEvent: "Ride",
