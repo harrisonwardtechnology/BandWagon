@@ -277,6 +277,10 @@ export const strings = {
   acceptOnWebsite: "They accept from that link on the BandWagon website.",
   emailNotSent: "The Email Could Not Be Sent",
   emailNotSentNext: "Cancel This Invitation and Try Again, or Share a Link From the Website",
+  sentNotShown:
+    "The invitation was sent. It is no longer waiting, or it could not be shown here. Check Waiting Invitations in Trusted Adults.",
+  emailNotSentNotShown:
+    "If it is listed under Waiting Invitations in Trusted Adults, cancel it there and try again, or share a link from the website.",
   invitationCancelled: "Invitation Cancelled",
   done: "Done",
   pauseAccess: "Pause",
@@ -289,7 +293,8 @@ export const strings = {
   removeTrustedText: "This cannot be undone. They stop being able to act for your children at once.",
   cancelInvitation: "Cancel Invitation",
   cancelInvitationFor: "Cancel Invitation for {name}",
-  cancelInvitationTitle: "Cancel This Invitation?",
+  cancelInvitationTitle: "Cancel the Invitation to {name}?",
+  cancelHiddenInvitationTitle: "Cancel This Invitation?",
   stopHelping: "Stop Helping This Family",
   stopHelpingNamed: "Stop Helping {name}",
   stopHelpingTitle: "Stop Helping {name}?",

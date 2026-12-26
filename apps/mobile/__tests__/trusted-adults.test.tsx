@@ -108,7 +108,7 @@ const problem = (status: number, code: string, message: string, retryAfter?: str
 const invited = (emailSent: boolean) => () => {
   // The newest is listed first, as the server does.
   lists = { ...lists, invitations: [invitation("new", HINT, later(0)), ...lists.invitations] };
-  return ok({ ...lists, emailSent });
+  return ok({ ...lists, emailSent, invitationId: "new" });
 };
 const community = (id: string, displayName: string) => ({
   id,
@@ -323,7 +323,7 @@ test.each([
     "/api/v1/trusted-adults/a1/status",
     { status: "revoked" },
   ],
-  ["cancelInvitationFor", "o***@example.test", "Cancel This Invitation?", undefined, "DELETE", "/api/v1/trusted-adults/invitations/i1", undefined],
+  ["cancelInvitationFor", "o***@example.test", "Cancel the Invitation to o***@example.test?", undefined, "DELETE", "/api/v1/trusted-adults/invitations/i1", undefined],
   [
     "stopHelpingNamed",
     "The Testers",
@@ -526,6 +526,7 @@ test("an email that could not be sent is never called sent, and can be cancelled
   expect(form().getByRole("header", { name: HINT })).toBeTruthy();
   expect(screen.queryByText(/Invitation Sent|We Emailed/, { includeHiddenElements: true })).toBeNull();
   await pressForm(named("cancelInvitationFor", HINT));
+  expect(asked(alert)[0]).toBe(`Cancel the Invitation to ${HINT}?`);
   expect(sent).toHaveLength(1);
   write = () => ok((lists = { ...lists, invitations: [] }));
   await confirm(alert);
@@ -598,14 +599,6 @@ test("an invitation made after a lock still shows on the list", async () => {
   expect(await list().findByRole("header", { name: HINT })).toBeTruthy();
 });
 
-test("a failed email is never called sent, even with no invitation to show", async () => {
-  await openForm();
-  write = () => ok({ ...lists, invitations: [], emailSent: false });
-  await fill();
-  await pressForm(t("sendInvitation"));
-  expect(await form().findByText(t("emailNotSent"))).toBeTruthy();
-  expect(screen.queryByText(/Invitation Sent|We Emailed/, { includeHiddenElements: true })).toBeNull();
-});
 
 // ---- Lost Answers and Screens Left Early ----
 
@@ -693,4 +686,68 @@ test("nothing on the form changes while it is being sent", async () => {
   await pressForm(t("removeEndDate"));
   expect(form().getByTestId("ends-picker")).toBeTruthy();
   await finish(invited(true)());
+});
+
+// ---- Which Invitation the Call Made ----
+
+const OTHER = "z***@example.test";
+
+/** This call's invitation, and another guardian's that was sent after it. */
+const withAnother = (emailSent: boolean) => () => {
+  lists = { ...lists, invitations: [invitation("theirs", OTHER, later(1)), invitation("mine", HINT, later(0))] };
+  return ok({ ...lists, emailSent, invitationId: "mine" });
+};
+
+async function inviteWith(reply: () => Reply) {
+  await openForm();
+  write = reply;
+  await fill();
+  await pressForm(t("sendInvitation"));
+  await form().findByRole("button", { name: t("done") });
+}
+
+const noAddress = () => expect(screen.getByTestId("invite-scroll")).not.toHaveTextContent(/\*\*\*@/);
+
+test.each([true, false])("the invitation shown is the one this call made, not the newest (email sent: %s)", async (emailSent) => {
+  await inviteWith(withAnother(emailSent));
+  expect(form().getByRole("header", { name: HINT })).toBeTruthy();
+  expect(screen.getByTestId("invite-scroll")).not.toHaveTextContent(new RegExp("z\\*\\*\\*"));
+  expect(Boolean(form().queryByRole("button", { name: named("cancelInvitationFor", HINT) }))).toBe(!emailSent);
+});
+
+test("cancelling after a failed email sends the ID of this call's invitation", async () => {
+  const alert = alerts();
+  await inviteWith(withAnother(false));
+  await pressForm(named("cancelInvitationFor", HINT));
+  expect(asked(alert)[0]).toBe(`Cancel the Invitation to ${HINT}?`);
+  write = () => ok(lists);
+  await confirm(alert);
+  expect(sent[1]).toMatchObject({ method: "DELETE", path: "/api/v1/trusted-adults/invitations/mine" });
+});
+
+test.each([
+  ["an ID that is not listed", "gone", true],
+  ["an ID that is not listed", "gone", false],
+  ["no ID", null, true],
+  ["no ID", null, false],
+])("with %s (%s), no card and no address is shown (email sent: %s)", async (_name, invitationId, emailSent) => {
+  await inviteWith(() => ok({ ...lists, invitations: [invitation("theirs", OTHER, later(1))], emailSent, invitationId }));
+  if (emailSent) {
+    expect(form().getByRole("header", { name: t("invitationSent") })).toBeTruthy();
+    expect(form().getByText(t("sentNotShown"))).toBeTruthy();
+  } else {
+    expect(form().getByText(t("emailNotSent"))).toBeTruthy();
+    expect(form().getByText(t("emailNotSentNotShown"))).toBeTruthy();
+    expect(screen.queryByText(/Invitation Sent|We Emailed/, { includeHiddenElements: true })).toBeNull();
+  }
+  noAddress();
+  expect(form().queryByRole("button", { name: /Cancel/ })).toBeNull();
+});
+
+test("an invitation whose address is hidden is still asked about in plain words", async () => {
+  const alert = alerts();
+  lists = { ...lists, invitations: [invitation("i1", null)] };
+  await openList();
+  await pressList(named("cancelInvitationFor", t("hiddenAddress")));
+  expect(asked(alert)[0]).toBe("Cancel This Invitation?");
 });

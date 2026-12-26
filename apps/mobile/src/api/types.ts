@@ -237,7 +237,13 @@ export type TrustedAdultsResponse = {
 };
 
 /** POST /api/v1/trusted-adults */
-export type TrustedAdultInviteResponse = Flat<TrustedAdultsResponse & { emailSent: boolean }>;
+export type TrustedAdultInviteResponse = Flat<
+  TrustedAdultsResponse & {
+    emailSent: boolean;
+    /** The `id` in `invitations` of the one this call made. Not in there once it's no longer waiting, and null when it isn't known. */
+    invitationId: string | null;
+  }
+>;
 
 /** POST /api/v1/locations/{id}/view. Show the address when asked, and don't store or log it. */
 export type LocationViewResponse = { location: { label: string | null; address: string } };

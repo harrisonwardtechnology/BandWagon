@@ -29,7 +29,10 @@ const END_WORDS = { add: "addEndDate", label: "accessEndsLabel", remove: "remove
 /** Where the end picker starts: far enough off that a stray tap doesn't end access within the hour. */
 const inAMonth = (now: Date) => new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
 
-/** What the server answered. When the email failed, nobody has been told about `invitation`. */
+/**
+ * What the server answered. `invitation` is the one this call made, when it's still
+ * listed. When the email failed, nobody has been told about it.
+ */
 type Result = { emailSent: boolean; invitation: Invitation | undefined };
 
 function InviteForm() {
@@ -82,10 +85,10 @@ function InviteForm() {
     setCancelled(false);
     setSending(true);
     await run("invite", input, (key, communityId) => inviteTrustedAdult(input, key, communityId), (answer) => {
-      // The one just made is the newest.
-      const [newest] = [...answer.invitations].sort((a, b) => b.sentAt.localeCompare(a.sentAt));
+      // Only the ID says which one this call made: the list is the whole household's.
+      const invitation = answer.invitations.find((one) => one.id === answer.invitationId);
       setEmail("");
-      setResult({ emailSent: answer.emailSent, invitation: newest });
+      setResult({ emailSent: answer.emailSent, invitation });
     });
     setSending(false);
   };
@@ -107,7 +110,7 @@ function InviteForm() {
         {!emailSent ? (
           <>
             <ErrorText message={t("emailNotSent")} />
-            <Body>{t("emailNotSentNext")}</Body>
+            <Body>{t(invitation ? "emailNotSentNext" : "emailNotSentNotShown")}</Body>
             {invitation ? (
               <InvitationCard invitation={invitation} onCancel={() => cancel(invitation.id)} busy={busy} />
             ) : null}
@@ -115,8 +118,17 @@ function InviteForm() {
         ) : (
           <>
             <Title>{t("invitationSent")}</Title>
-            <Body>{t("emailedLink").replace("{hint}", () => invitation?.contactHint ?? t("hiddenAddress"))}</Body>
-            <Body>{t("acceptOnWebsite")}</Body>
+            {invitation ? (
+              <>
+                {invitation.contactHint ? (
+                  <Body>{t("emailedLink").replace("{hint}", () => invitation.contactHint!)}</Body>
+                ) : null}
+                <Body>{t("acceptOnWebsite")}</Body>
+                <InvitationCard invitation={invitation} />
+              </>
+            ) : (
+              <Body>{t("sentNotShown")}</Body>
+            )}
           </>
         )}
         <ErrorText message={words} />

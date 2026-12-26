@@ -751,9 +751,11 @@ test.each([
 });
 
 test.each([
-  ["that went out", true, t("invitationSent")],
-  ["whose email failed", false, t("emailNotSent")],
-])("inviting a trusted adult, then an invitation %s", async (_name, emailSent, shows) => {
+  ["that went out", true, "i", t("invitationSent")],
+  ["whose email failed", false, "i", t("emailNotSent")],
+  ["that went out and isn't listed", true, "gone", t("sentNotShown")],
+  ["whose email failed and isn't listed", false, null, t("emailNotSentNotShown")],
+])("inviting a trusted adult, then an invitation %s", async (_name, emailSent, invitationId, shows) => {
   routes["/api/v1/dashboard"] = () => ok({ dashboard: RIDES_WITH_CHILD });
   await trustedScreen("/account/invite-trusted-adult", "invite-scroll");
   await fireEvent.changeText(screen.getByLabelText(t("theirEmail")), "gran@example.test");
@@ -767,7 +769,7 @@ test.each([
   await press(t("sendInvitation"));
   await screen.findByText("Not You.");
   sweep();
-  routes["/api/v1/trusted-adults"] = () => ok({ ...TRUSTED, emailSent });
+  routes["/api/v1/trusted-adults"] = () => ok({ ...TRUSTED, emailSent, invitationId });
   await press(t("sendInvitation"));
   await screen.findByText(shows);
   sweep();
