@@ -765,6 +765,13 @@ test("a person in two communities sees only the one named in the header", async 
     { organizationId: orgA, eventId: eventA, rideId: rideBothA, own: rideRequestBothA, neighbor: rideRequestA },
     { organizationId: orgB, eventId: eventB, rideId: rideBothB, own: rideRequestBothB, neighbor: rideRequestB },
   ];
+  // Open requests are only for someone who is ready to drive in that community.
+  const person = (await pool.query("select a.person_id from auth_sessions s join user_accounts a on a.id=s.user_account_id where s.token_hash=$1", [tokenHash(appTokenBoth)])).rows[0].person_id;
+  await pool.query("insert into driver_profiles(person_id,default_capacity,status) values($1,4,'active') on conflict do nothing", [person]);
+  for (const { organizationId } of communities) {
+    expect((await (await dashboard(appTokenBoth, organizationId)).json()).dashboard.openRequests).toEqual([]);
+    await pool.query("insert into driver_organization_settings(organization_id,driver_person_id,status) values($1,$2,'active')", [organizationId, person]);
+  }
   for (const [index, here] of communities.entries()) {
     const there = communities[1 - index];
     const res = await dashboard(appTokenBoth, here.organizationId);
