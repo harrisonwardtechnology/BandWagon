@@ -9,7 +9,7 @@ import { Choices } from "../../../../components/rides/Choices";
 import { DriverSetupCard } from "../../../../components/rides/DriverSetupCard";
 import { OpenRequestRow } from "../../../../components/rides/OpenRequestRow";
 import { PickupTime, usePickupTime } from "../../../../components/rides/PickupTime";
-import { seatsText } from "../../../../components/rides/RequestCard";
+import { seatOptions } from "../../../../components/rides/RequestCard";
 import { RidesProblem } from "../../../../components/rides/RidesProblem";
 import { Body, Busy, Button, ErrorText, Field, Screen } from "../../../../components/ui";
 import { offerSeats, type OfferSeatsInput } from "../../../../rides/api";
@@ -19,12 +19,11 @@ import { useRideAction } from "../../../../rides/useRideAction";
 import { useSession } from "../../../../session/SessionProvider";
 import { t } from "../../../../strings";
 
-const SEATS = [1, 2, 3, 4, 5, 6, 7, 8];
-
-/** Where the picker starts: the time the family asked for, or else the event's. */
+/** Where the picker starts: the time the family asked for, or else the event's, at noon on an all-day one's day. */
 function startFor(request: RideOverview["openRequests"][number] | undefined) {
-  const startsAt = request?.requestedPickupAt ?? request?.eventStartsAt;
-  return startingPickup(startsAt ? { startsAt, allDay: false } : undefined);
+  const asked = request?.requestedPickupAt;
+  const startsAt = asked ?? request?.eventStartsAt;
+  return startingPickup(startsAt ? { startsAt, allDay: !asked && Boolean(request?.eventAllDay) } : undefined);
 }
 
 function OfferForm({ id }: { id: string }) {
@@ -76,7 +75,7 @@ function OfferForm({ id }: { id: string }) {
               <Choices
                 name="seats"
                 label={t("seatsToOffer")}
-                options={SEATS.map((value) => ({ value, label: String(value), spoken: seatsText(value) }))}
+                options={seatOptions()}
                 value={seats}
                 onChange={setPicked}
               />

@@ -370,6 +370,15 @@ test("a ride with no pickup time shows when its event starts", async () => {
   expect(screen.getByText(shown(EVENT_AT))).toBeTruthy();
 });
 
+test("an all-day ride with no pickup time stays next for its whole day, and shows that day", async () => {
+  const today = new Date();
+  const stored = new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())).toISOString();
+  answers.north = dashboard({ rides: [ride("Contest Ride", null, "confirmed", { eventStartsAt: stored, eventAllDay: true })] });
+  await start();
+  expect(await screen.findByText("Contest Ride")).toBeTruthy();
+  expect(screen.getByText(today.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }))).toBeTruthy();
+});
+
 test("Try Again after being removed from the community on screen moves to one that's left", async () => {
   dashboards = (organization) =>
     organization === "north"

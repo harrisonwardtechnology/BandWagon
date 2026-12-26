@@ -4,7 +4,7 @@ import { router } from "expo-router";
 import { Alert, AppState, Linking } from "react-native";
 
 import type { RideOverview } from "../src/api/types";
-import { rideDayAndTime } from "../src/rides/format";
+import { rideDay, rideDayAndTime } from "../src/rides/format";
 import { t } from "../src/strings";
 import { openRequest, overview, ride } from "../test-support/rides";
 
@@ -30,6 +30,11 @@ jest.mock("@react-native-community/datetimepicker", () => {
 const noon = (days: number) => {
   const now = new Date();
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, 12);
+};
+/** An all-day event that many days from now, as the server stores it. */
+const allDay = (days: number) => {
+  const day = noon(days);
+  return new Date(Date.UTC(day.getFullYear(), day.getMonth(), day.getDate())).toISOString();
 };
 const GAME_AT = noon(3).toISOString();
 const WANTED_AT = noon(2).toISOString();
@@ -113,16 +118,41 @@ const seats = () =>
     .map((one) => one.props.accessibilityLabel);
 
 describe("Drive", () => {
-  test("shows each open request: event, time, direction, seats and pickup area", async () => {
+  test("shows each open request: event, asked time, direction, seats and pickup area", async () => {
     await drive();
     expect(list().getByRole("header", { name: t("openRequestsTitle") })).toBeTruthy();
     expect(list().getByRole("header", { name: "Away Game" })).toBeTruthy();
-    expect(list().getByText(rideDayAndTime(GAME_AT))).toBeTruthy();
     expect(list().getByText(`Pickup: ${rideDayAndTime(WANTED_AT)}`)).toBeTruthy();
+    // A time that was asked for stands in for the event's.
+    expect(list().queryByText(rideDayAndTime(GAME_AT))).toBeNull();
     expect(list().getByText(t("directionToEvent"))).toBeTruthy();
     expect(list().getByText("2 Seats")).toBeTruthy();
     expect(list().getByText("Pickup Area: Test Town")).toBeTruthy();
     expect(button(offerButton())).toBeTruthy();
+  });
+
+  test("shows the event's time when none was asked for, and says when there's none", async () => {
+    now = overview({
+      openRequests: [
+        openRequest("a", { eventStartsAt: GAME_AT }),
+        openRequest("b", { eventTitle: null }),
+      ],
+      driver: READY,
+    });
+    await drive();
+    expect(list().getByText(rideDayAndTime(GAME_AT))).toBeTruthy();
+    expect(list().getByText("Time Not Set")).toBeTruthy();
+  });
+
+  test("shows an all-day event's own day and no time, never the evening before", async () => {
+    now = overview({
+      driver: READY,
+      openRequests: [openRequest("a", { eventStartsAt: allDay(4), eventAllDay: true })],
+      rides: [ride("Contest Drive", null, "confirmed", { role: "driver", eventStartsAt: allDay(6), eventAllDay: true })],
+    });
+    await drive();
+    expect(list().getByText(rideDay(noon(4).toISOString()))).toBeTruthy();
+    expect(list().getByText(rideDay(noon(6).toISOString()))).toBeTruthy();
   });
 
   test("says so when there's nothing to drive and nobody asking", async () => {
@@ -220,6 +250,15 @@ describe("a driver who isn't ready", () => {
     expect(screen.queryByRole("button", { name: t("openDriverSetup") })).toBeNull();
   });
 
+  test("still sees the rides they're driving, with the setup card", async () => {
+    notReady(SETUP_URL);
+    now = { ...now, rides: [ride("My Drive", noon(1).toISOString(), "confirmed", { role: "driver" })] };
+    await drive();
+    expect(list().getByRole("header", { name: "My Drive" })).toBeTruthy();
+    expect(list().getByRole("header", { name: t("driverSetupTitle") })).toBeTruthy();
+    expect(screen.queryByRole("header", { name: t("openRequestsTitle") })).toBeNull();
+  });
+
   test("is offered no form, even when the screen is opened directly", async () => {
     notReady(SETUP_URL);
     await drive();
@@ -275,6 +314,19 @@ describe("offering a ride", () => {
     await offerForm();
     await press(t("addPickupTime"));
     expect(picker().props.value).toEqual(new Date(GAME_AT));
+  });
+
+  test("starts the picker at noon on an all-day event's own day", async () => {
+    now = overview({
+      openRequests: [{ ...OPEN, requestedPickupAt: null, eventStartsAt: allDay(4), eventAllDay: true }],
+      driver: READY,
+    });
+    await offerForm();
+    await press(t("addPickupTime"));
+    expect(picker().props.value).toEqual(noon(4));
+    await press(t("offerRide"));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].body).toMatchObject({ proposedPickupAt: noon(4).toISOString() });
   });
 
   test("never sends a pickup time that has passed", async () => {

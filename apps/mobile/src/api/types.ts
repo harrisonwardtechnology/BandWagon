@@ -101,6 +101,7 @@ export type RideOverview = {
     id: string;
     eventTitle: string | null;
     eventStartsAt: string | null;
+    eventAllDay: boolean;
     /** Null when nobody set a time. */
     scheduledPickupAt: string | null;
     status: RideStatus;
@@ -134,7 +135,10 @@ export type RideOverview = {
     passengerPersonId: string;
     passengerName: string;
     direction: Direction;
+    /** Null when nobody set a time and there's no event, or the event is all day. */
     departureAt: string | null;
+    eventStartsAt: string | null;
+    eventAllDay: boolean;
     /** Null when it's no longer waiting. */
     position: number | null;
     waitlistLength: number;
@@ -160,6 +164,7 @@ export type RideOverview = {
     rideId: string;
     eventTitle: string | null;
     eventStartsAt: string | null;
+    eventAllDay: boolean;
     direction: Direction;
     departureAt: string | null;
     pickupArea: string | null;
@@ -173,6 +178,7 @@ export type RideOverview = {
     publicRef: string;
     eventTitle: string | null;
     eventStartsAt: string | null;
+    eventAllDay: boolean;
     direction: Direction;
     seatsNeeded: number;
     requestedPickupAt: string | null;

@@ -128,6 +128,7 @@ export const strings = {
   oneSeat: "1 Seat",
   manySeats: "{count} Seats",
   pickupAt: "Pickup: {when}",
+  timeNotSet: "Time Not Set",
   pickupAreaLine: "Pickup Area: {area}",
   dropoffAreaLine: "Drop-Off Area: {area}",
   approve: "Approve",

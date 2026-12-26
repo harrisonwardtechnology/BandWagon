@@ -7,7 +7,7 @@ import { StyleSheet, Text } from "react-native";
 import { Choices } from "../../../components/rides/Choices";
 import { PersonPicker, ridersToAskFor } from "../../../components/rides/PersonPicker";
 import { PickupTime, usePickupTime } from "../../../components/rides/PickupTime";
-import { seatsText } from "../../../components/rides/RequestCard";
+import { seatOptions } from "../../../components/rides/RequestCard";
 import { RidesProblem } from "../../../components/rides/RidesProblem";
 import { Body, Busy, Button, ErrorText, Field, Screen, useColors } from "../../../components/ui";
 import { upcomingEvents } from "../../../home/dashboard";
@@ -20,7 +20,6 @@ import { useSession } from "../../../session/SessionProvider";
 import { t } from "../../../strings";
 
 const DIRECTIONS = ["to_event", "from_event", "round_trip", "other"] as const;
-const SEATS = [1, 2, 3, 4, 5, 6, 7, 8];
 
 /** What's typed, or nothing when it's empty. */
 const filled = (text: string) => text.trim() || undefined;
@@ -124,7 +123,7 @@ function AskForm({ startEventId }: { startEventId: string | null }) {
             <Choices
               name="seats"
               label={t("seatsLabel")}
-              options={SEATS.map((value) => ({ value, label: String(value), spoken: seatsText(value) }))}
+              options={seatOptions()}
               value={seats}
               onChange={setSeats}
             />

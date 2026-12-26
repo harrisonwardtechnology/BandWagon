@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 
 import type { RideOverview } from "../api/types";
-import { rideDay, rideDayAndTime } from "../rides/format";
+import { eventDay, eventTime, isWholeDay, rideInstant } from "../rides/format";
 import { useRides } from "../rides/store";
 import { useSession } from "../session/SessionProvider";
 
@@ -16,23 +16,8 @@ const UNDER_WAY: Ride["status"][] = ["driver_en_route", "arrived", "picked_up"];
 export const isWaiting = ({ status }: RideOverview["requests"][number]) =>
   status === "open" || status === "pending_approval";
 
-/** When a ride is: its pickup, or its event when nobody set a time. */
-export const rideAt = (ride: Ride) => ride.scheduledPickupAt ?? ride.eventStartsAt;
-
-/**
- * The calendar day of an all-day event, at midnight on this phone. Calendars store
- * it as midnight UTC, which in America would otherwise read as the day before.
- */
-export function eventDay(startsAt: string): Date {
-  const at = new Date(startsAt);
-  return at.getUTCHours() === 0 && at.getUTCMinutes() === 0
-    ? new Date(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate())
-    : new Date(at.getFullYear(), at.getMonth(), at.getDate());
-}
-
 /** When an event is: its day alone when it lasts all day. */
-export const eventWhen = ({ startsAt, allDay }: Event) =>
-  startsAt === null ? null : allDay ? rideDay(eventDay(startsAt).toISOString()) : rideDayAndTime(startsAt);
+export const eventWhen = ({ startsAt, allDay }: Event) => (startsAt === null ? null : eventTime(startsAt, allDay));
 
 /** The events that haven't started, the soonest first. An all-day one stays for its whole day. */
 export function upcomingEvents(events: Event[], now = new Date()): Event[] {
@@ -52,16 +37,17 @@ export function summarize({ events, rides, requests }: RideOverview, now = new D
 
   // A ride under way comes first. A day-old one was never marked finished.
   const rank = (ride: Ride) => (UNDER_WAY.includes(ride.status) ? 0 : 1);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const nextRide =
     rides
       .filter((ride) => {
-        const time = rideAt(ride);
-        if (!time) return false;
-        const at = Date.parse(time);
+        const at = rideInstant(ride)?.getTime();
+        if (at === undefined) return false;
         if (UNDER_WAY.includes(ride.status)) return at >= now.getTime() - DAY;
-        return ride.status === "confirmed" && at >= now.getTime();
+        // With only an all-day event's day to go by, it's still to come all that day.
+        return ride.status === "confirmed" && at >= (isWholeDay(ride) ? today : now.getTime());
       })
-      .sort((a, b) => rank(a) - rank(b) || Date.parse(rideAt(a)!) - Date.parse(rideAt(b)!))[0] ?? null;
+      .sort((a, b) => rank(a) - rank(b) || rideInstant(a)!.getTime() - rideInstant(b)!.getTime())[0] ?? null;
 
   const openRequests = requests.filter(isWaiting).length;
   return { nextEvent, nextRide, openRequests };

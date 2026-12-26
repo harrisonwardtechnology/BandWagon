@@ -40,6 +40,50 @@ export const rideDay = (iso: string) =>
 /** Both, joined the way the phone's language joins them. */
 export const rideDayAndTime = (iso: string) => new Date(iso).toLocaleString(undefined, { ...DAY, ...TIME });
 
+/**
+ * The calendar day of an all-day event, at midnight on this phone. Calendars store
+ * it as midnight UTC, which in America would otherwise read as the day before.
+ */
+export function eventDay(startsAt: string): Date {
+  const at = new Date(startsAt);
+  return at.getUTCHours() === 0 && at.getUTCMinutes() === 0
+    ? new Date(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate())
+    : new Date(at.getFullYear(), at.getMonth(), at.getDate());
+}
+
+/** When an event is: its day alone when it lasts all day. */
+export const eventTime = (startsAt: string, allDay: boolean) =>
+  allDay ? rideDay(eventDay(startsAt).toISOString()) : rideDayAndTime(startsAt);
+
+/** What says when a ride, a request, a carpool or a place in line happens. Each has some of these. */
+export type Timed = {
+  scheduledPickupAt?: string | null;
+  requestedPickupAt?: string | null;
+  departureAt?: string | null;
+  eventStartsAt?: string | null;
+  eventAllDay?: boolean;
+};
+
+const setTime = (item: Timed) => item.scheduledPickupAt ?? item.requestedPickupAt ?? item.departureAt ?? null;
+
+/** True when all that's known is the day of an all-day event. */
+export const isWholeDay = (item: Timed) => setTime(item) === null && Boolean(item.eventStartsAt && item.eventAllDay);
+
+/** The moment to sort by: a set time, or else the event's start, or its day's midnight when it lasts all day. */
+export function rideInstant(item: Timed): Date | null {
+  const set = setTime(item);
+  if (set) return new Date(set);
+  if (!item.eventStartsAt) return null;
+  return item.eventAllDay ? eventDay(item.eventStartsAt) : new Date(item.eventStartsAt);
+}
+
+/** The words for when it happens: a set time if there is one, otherwise the event's. */
+export function rideWhen(item: Timed): string {
+  const set = setTime(item);
+  if (set) return rideDayAndTime(set);
+  return item.eventStartsAt ? eventTime(item.eventStartsAt, Boolean(item.eventAllDay)) : t("timeNotSet");
+}
+
 export const directionLabel = (direction: Direction) => t(DIRECTIONS[direction]);
 
 /** For a ride or for a request. */

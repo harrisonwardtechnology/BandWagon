@@ -1,7 +1,7 @@
 // Another family's request that needs a driver. The server sends a general area and
 // no address, and nothing here names the rider.
 import type { RideOverview } from "../../api/types";
-import { directionLabel, rideDayAndTime } from "../../rides/format";
+import { directionLabel, rideWhen } from "../../rides/format";
 import { t } from "../../strings";
 import { Button } from "../ui";
 import { Card } from "./Card";
@@ -14,14 +14,13 @@ type Props = {
 };
 
 export function OpenRequestRow({ request, onOffer }: Props) {
-  const { eventStartsAt, direction, seatsNeeded, requestedPickupAt, pickupArea, myOffer } = request;
+  const { direction, seatsNeeded, requestedPickupAt, pickupArea, myOffer } = request;
   const title = request.eventTitle ?? t("rideWithoutEvent");
   return (
     <Card
       title={title}
       lines={[
-        eventStartsAt && rideDayAndTime(eventStartsAt),
-        requestedPickupAt && t("pickupAt").replace("{when}", rideDayAndTime(requestedPickupAt)),
+        requestedPickupAt ? t("pickupAt").replace("{when}", rideWhen(request)) : rideWhen(request),
         direction && directionLabel(direction),
         seatsNeeded === null ? null : seatsText(seatsNeeded),
         pickupArea && t("pickupAreaLine").replace("{area}", () => pickupArea),

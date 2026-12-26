@@ -2241,6 +2241,10 @@
                                   }
                                 ]
                               },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "scheduledPickupAt": {
                                 "anyOf": [
                                   {
@@ -2396,6 +2400,7 @@
                               "id",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "scheduledPickupAt",
                               "status",
                               "role",
@@ -2454,7 +2459,24 @@
                                   {
                                     "type": "null"
                                   }
-                                ]
+                                ],
+                                "description": "When it leaves. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day."
+                              },
+                              "eventStartsAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When the event starts. Null without an event, or for one the person may not see."
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
                               },
                               "position": {
                                 "anyOf": [
@@ -2532,6 +2554,8 @@
                               "passengerName",
                               "direction",
                               "departureAt",
+                              "eventStartsAt",
+                              "eventAllDay",
                               "position",
                               "waitlistLength",
                               "status",
@@ -2569,6 +2593,10 @@
                                   }
                                 ]
                               },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "direction": {
                                 "type": "string",
                                 "enum": [
@@ -2587,7 +2615,8 @@
                                   {
                                     "type": "null"
                                   }
-                                ]
+                                ],
+                                "description": "When it leaves. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day."
                               },
                               "pickupArea": {
                                 "type": [
@@ -2611,6 +2640,7 @@
                               "rideId",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "direction",
                               "departureAt",
                               "pickupArea",
@@ -2650,6 +2680,10 @@
                                     "type": "null"
                                   }
                                 ]
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
                               },
                               "direction": {
                                 "type": "string",
@@ -2719,6 +2753,7 @@
                               "publicRef",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "direction",
                               "seatsNeeded",
                               "requestedPickupAt",
@@ -3227,6 +3262,10 @@
                                   }
                                 ]
                               },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "scheduledPickupAt": {
                                 "anyOf": [
                                   {
@@ -3382,6 +3421,7 @@
                               "id",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "scheduledPickupAt",
                               "status",
                               "role",
@@ -3440,7 +3480,24 @@
                                   {
                                     "type": "null"
                                   }
-                                ]
+                                ],
+                                "description": "When it leaves. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day."
+                              },
+                              "eventStartsAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When the event starts. Null without an event, or for one the person may not see."
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
                               },
                               "position": {
                                 "anyOf": [
@@ -3518,6 +3575,8 @@
                               "passengerName",
                               "direction",
                               "departureAt",
+                              "eventStartsAt",
+                              "eventAllDay",
                               "position",
                               "waitlistLength",
                               "status",
@@ -3555,6 +3614,10 @@
                                   }
                                 ]
                               },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "direction": {
                                 "type": "string",
                                 "enum": [
@@ -3573,7 +3636,8 @@
                                   {
                                     "type": "null"
                                   }
-                                ]
+                                ],
+                                "description": "When it leaves. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day."
                               },
                               "pickupArea": {
                                 "type": [
@@ -3597,6 +3661,7 @@
                               "rideId",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "direction",
                               "departureAt",
                               "pickupArea",
@@ -3636,6 +3701,10 @@
                                     "type": "null"
                                   }
                                 ]
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
                               },
                               "direction": {
                                 "type": "string",
@@ -3705,6 +3774,7 @@
                               "publicRef",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "direction",
                               "seatsNeeded",
                               "requestedPickupAt",
@@ -4174,6 +4244,10 @@
                                   }
                                 ]
                               },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "scheduledPickupAt": {
                                 "anyOf": [
                                   {
@@ -4329,6 +4403,7 @@
                               "id",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "scheduledPickupAt",
                               "status",
                               "role",
@@ -4387,7 +4462,24 @@
                                   {
                                     "type": "null"
                                   }
-                                ]
+                                ],
+                                "description": "When it leaves. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day."
+                              },
+                              "eventStartsAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When the event starts. Null without an event, or for one the person may not see."
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
                               },
                               "position": {
                                 "anyOf": [
@@ -4465,6 +4557,8 @@
                               "passengerName",
                               "direction",
                               "departureAt",
+                              "eventStartsAt",
+                              "eventAllDay",
                               "position",
                               "waitlistLength",
                               "status",
@@ -4502,6 +4596,10 @@
                                   }
                                 ]
                               },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "direction": {
                                 "type": "string",
                                 "enum": [
@@ -4520,7 +4618,8 @@
                                   {
                                     "type": "null"
                                   }
-                                ]
+                                ],
+                                "description": "When it leaves. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day."
                               },
                               "pickupArea": {
                                 "type": [
@@ -4544,6 +4643,7 @@
                               "rideId",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "direction",
                               "departureAt",
                               "pickupArea",
@@ -4583,6 +4683,10 @@
                                     "type": "null"
                                   }
                                 ]
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
                               },
                               "direction": {
                                 "type": "string",
@@ -4652,6 +4756,7 @@
                               "publicRef",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "direction",
                               "seatsNeeded",
                               "requestedPickupAt",
@@ -5130,6 +5235,10 @@
                                   }
                                 ]
                               },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "scheduledPickupAt": {
                                 "anyOf": [
                                   {
@@ -5285,6 +5394,7 @@
                               "id",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "scheduledPickupAt",
                               "status",
                               "role",
@@ -5343,7 +5453,24 @@
                                   {
                                     "type": "null"
                                   }
-                                ]
+                                ],
+                                "description": "When it leaves. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day."
+                              },
+                              "eventStartsAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When the event starts. Null without an event, or for one the person may not see."
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
                               },
                               "position": {
                                 "anyOf": [
@@ -5421,6 +5548,8 @@
                               "passengerName",
                               "direction",
                               "departureAt",
+                              "eventStartsAt",
+                              "eventAllDay",
                               "position",
                               "waitlistLength",
                               "status",
@@ -5458,6 +5587,10 @@
                                   }
                                 ]
                               },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "direction": {
                                 "type": "string",
                                 "enum": [
@@ -5476,7 +5609,8 @@
                                   {
                                     "type": "null"
                                   }
-                                ]
+                                ],
+                                "description": "When it leaves. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day."
                               },
                               "pickupArea": {
                                 "type": [
@@ -5500,6 +5634,7 @@
                               "rideId",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "direction",
                               "departureAt",
                               "pickupArea",
@@ -5539,6 +5674,10 @@
                                     "type": "null"
                                   }
                                 ]
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
                               },
                               "direction": {
                                 "type": "string",
@@ -5608,6 +5747,7 @@
                               "publicRef",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "direction",
                               "seatsNeeded",
                               "requestedPickupAt",
@@ -6066,6 +6206,10 @@
                                   }
                                 ]
                               },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "scheduledPickupAt": {
                                 "anyOf": [
                                   {
@@ -6221,6 +6365,7 @@
                               "id",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "scheduledPickupAt",
                               "status",
                               "role",
@@ -6279,7 +6424,24 @@
                                   {
                                     "type": "null"
                                   }
-                                ]
+                                ],
+                                "description": "When it leaves. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day."
+                              },
+                              "eventStartsAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When the event starts. Null without an event, or for one the person may not see."
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
                               },
                               "position": {
                                 "anyOf": [
@@ -6357,6 +6519,8 @@
                               "passengerName",
                               "direction",
                               "departureAt",
+                              "eventStartsAt",
+                              "eventAllDay",
                               "position",
                               "waitlistLength",
                               "status",
@@ -6394,6 +6558,10 @@
                                   }
                                 ]
                               },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "direction": {
                                 "type": "string",
                                 "enum": [
@@ -6412,7 +6580,8 @@
                                   {
                                     "type": "null"
                                   }
-                                ]
+                                ],
+                                "description": "When it leaves. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day."
                               },
                               "pickupArea": {
                                 "type": [
@@ -6436,6 +6605,7 @@
                               "rideId",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "direction",
                               "departureAt",
                               "pickupArea",
@@ -6475,6 +6645,10 @@
                                     "type": "null"
                                   }
                                 ]
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
                               },
                               "direction": {
                                 "type": "string",
@@ -6544,6 +6718,7 @@
                               "publicRef",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "direction",
                               "seatsNeeded",
                               "requestedPickupAt",
@@ -7027,6 +7202,10 @@
                                   }
                                 ]
                               },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "scheduledPickupAt": {
                                 "anyOf": [
                                   {
@@ -7182,6 +7361,7 @@
                               "id",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "scheduledPickupAt",
                               "status",
                               "role",
@@ -7240,7 +7420,24 @@
                                   {
                                     "type": "null"
                                   }
-                                ]
+                                ],
+                                "description": "When it leaves. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day."
+                              },
+                              "eventStartsAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When the event starts. Null without an event, or for one the person may not see."
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
                               },
                               "position": {
                                 "anyOf": [
@@ -7318,6 +7515,8 @@
                               "passengerName",
                               "direction",
                               "departureAt",
+                              "eventStartsAt",
+                              "eventAllDay",
                               "position",
                               "waitlistLength",
                               "status",
@@ -7355,6 +7554,10 @@
                                   }
                                 ]
                               },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "direction": {
                                 "type": "string",
                                 "enum": [
@@ -7373,7 +7576,8 @@
                                   {
                                     "type": "null"
                                   }
-                                ]
+                                ],
+                                "description": "When it leaves. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day."
                               },
                               "pickupArea": {
                                 "type": [
@@ -7397,6 +7601,7 @@
                               "rideId",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "direction",
                               "departureAt",
                               "pickupArea",
@@ -7436,6 +7641,10 @@
                                     "type": "null"
                                   }
                                 ]
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
                               },
                               "direction": {
                                 "type": "string",
@@ -7505,6 +7714,7 @@
                               "publicRef",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "direction",
                               "seatsNeeded",
                               "requestedPickupAt",
@@ -7976,6 +8186,10 @@
                                   }
                                 ]
                               },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "scheduledPickupAt": {
                                 "anyOf": [
                                   {
@@ -8131,6 +8345,7 @@
                               "id",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "scheduledPickupAt",
                               "status",
                               "role",
@@ -8189,7 +8404,24 @@
                                   {
                                     "type": "null"
                                   }
-                                ]
+                                ],
+                                "description": "When it leaves. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day."
+                              },
+                              "eventStartsAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When the event starts. Null without an event, or for one the person may not see."
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
                               },
                               "position": {
                                 "anyOf": [
@@ -8267,6 +8499,8 @@
                               "passengerName",
                               "direction",
                               "departureAt",
+                              "eventStartsAt",
+                              "eventAllDay",
                               "position",
                               "waitlistLength",
                               "status",
@@ -8304,6 +8538,10 @@
                                   }
                                 ]
                               },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "direction": {
                                 "type": "string",
                                 "enum": [
@@ -8322,7 +8560,8 @@
                                   {
                                     "type": "null"
                                   }
-                                ]
+                                ],
+                                "description": "When it leaves. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day."
                               },
                               "pickupArea": {
                                 "type": [
@@ -8346,6 +8585,7 @@
                               "rideId",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "direction",
                               "departureAt",
                               "pickupArea",
@@ -8385,6 +8625,10 @@
                                     "type": "null"
                                   }
                                 ]
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
                               },
                               "direction": {
                                 "type": "string",
@@ -8454,6 +8698,7 @@
                               "publicRef",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "direction",
                               "seatsNeeded",
                               "requestedPickupAt",
@@ -8924,6 +9169,10 @@
                                   }
                                 ]
                               },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "scheduledPickupAt": {
                                 "anyOf": [
                                   {
@@ -9079,6 +9328,7 @@
                               "id",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "scheduledPickupAt",
                               "status",
                               "role",
@@ -9137,7 +9387,24 @@
                                   {
                                     "type": "null"
                                   }
-                                ]
+                                ],
+                                "description": "When it leaves. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day."
+                              },
+                              "eventStartsAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When the event starts. Null without an event, or for one the person may not see."
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
                               },
                               "position": {
                                 "anyOf": [
@@ -9215,6 +9482,8 @@
                               "passengerName",
                               "direction",
                               "departureAt",
+                              "eventStartsAt",
+                              "eventAllDay",
                               "position",
                               "waitlistLength",
                               "status",
@@ -9252,6 +9521,10 @@
                                   }
                                 ]
                               },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "direction": {
                                 "type": "string",
                                 "enum": [
@@ -9270,7 +9543,8 @@
                                   {
                                     "type": "null"
                                   }
-                                ]
+                                ],
+                                "description": "When it leaves. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day."
                               },
                               "pickupArea": {
                                 "type": [
@@ -9294,6 +9568,7 @@
                               "rideId",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "direction",
                               "departureAt",
                               "pickupArea",
@@ -9333,6 +9608,10 @@
                                     "type": "null"
                                   }
                                 ]
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
                               },
                               "direction": {
                                 "type": "string",
@@ -9402,6 +9681,7 @@
                               "publicRef",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "direction",
                               "seatsNeeded",
                               "requestedPickupAt",
@@ -9851,6 +10131,10 @@
                                   }
                                 ]
                               },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "scheduledPickupAt": {
                                 "anyOf": [
                                   {
@@ -10006,6 +10290,7 @@
                               "id",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "scheduledPickupAt",
                               "status",
                               "role",
@@ -10064,7 +10349,24 @@
                                   {
                                     "type": "null"
                                   }
-                                ]
+                                ],
+                                "description": "When it leaves. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day."
+                              },
+                              "eventStartsAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When the event starts. Null without an event, or for one the person may not see."
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
                               },
                               "position": {
                                 "anyOf": [
@@ -10142,6 +10444,8 @@
                               "passengerName",
                               "direction",
                               "departureAt",
+                              "eventStartsAt",
+                              "eventAllDay",
                               "position",
                               "waitlistLength",
                               "status",
@@ -10179,6 +10483,10 @@
                                   }
                                 ]
                               },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "direction": {
                                 "type": "string",
                                 "enum": [
@@ -10197,7 +10505,8 @@
                                   {
                                     "type": "null"
                                   }
-                                ]
+                                ],
+                                "description": "When it leaves. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day."
                               },
                               "pickupArea": {
                                 "type": [
@@ -10221,6 +10530,7 @@
                               "rideId",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "direction",
                               "departureAt",
                               "pickupArea",
@@ -10260,6 +10570,10 @@
                                     "type": "null"
                                   }
                                 ]
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
                               },
                               "direction": {
                                 "type": "string",
@@ -10329,6 +10643,7 @@
                               "publicRef",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "direction",
                               "seatsNeeded",
                               "requestedPickupAt",
@@ -10798,6 +11113,10 @@
                                   }
                                 ]
                               },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "scheduledPickupAt": {
                                 "anyOf": [
                                   {
@@ -10953,6 +11272,7 @@
                               "id",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "scheduledPickupAt",
                               "status",
                               "role",
@@ -11011,7 +11331,24 @@
                                   {
                                     "type": "null"
                                   }
-                                ]
+                                ],
+                                "description": "When it leaves. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day."
+                              },
+                              "eventStartsAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When the event starts. Null without an event, or for one the person may not see."
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
                               },
                               "position": {
                                 "anyOf": [
@@ -11089,6 +11426,8 @@
                               "passengerName",
                               "direction",
                               "departureAt",
+                              "eventStartsAt",
+                              "eventAllDay",
                               "position",
                               "waitlistLength",
                               "status",
@@ -11126,6 +11465,10 @@
                                   }
                                 ]
                               },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "direction": {
                                 "type": "string",
                                 "enum": [
@@ -11144,7 +11487,8 @@
                                   {
                                     "type": "null"
                                   }
-                                ]
+                                ],
+                                "description": "When it leaves. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day."
                               },
                               "pickupArea": {
                                 "type": [
@@ -11168,6 +11512,7 @@
                               "rideId",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "direction",
                               "departureAt",
                               "pickupArea",
@@ -11207,6 +11552,10 @@
                                     "type": "null"
                                   }
                                 ]
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
                               },
                               "direction": {
                                 "type": "string",
@@ -11276,6 +11625,7 @@
                               "publicRef",
                               "eventTitle",
                               "eventStartsAt",
+                              "eventAllDay",
                               "direction",
                               "seatsNeeded",
                               "requestedPickupAt",

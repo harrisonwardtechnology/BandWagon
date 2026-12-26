@@ -62,7 +62,7 @@ export default function RideRequest() {
       {overview && !request ? <Body>{t("requestGone")}</Body> : null}
       {request ? (
         <>
-          <RequestCard request={request} />
+          <RequestCard request={request} events={overview!.events} />
           {request.needsApproval ? (
             <>
               <Button label={t("approve")} onPress={() => void decide(true)} disabled={busy} />

@@ -2,7 +2,8 @@
 import { router } from "expo-router";
 
 import type { RideOverview } from "../../api/types";
-import { isWaiting, rideAt, upcomingEvents } from "../../home/dashboard";
+import { isWaiting, upcomingEvents } from "../../home/dashboard";
+import { rideInstant } from "../../rides/format";
 import { t } from "../../strings";
 import { Body, Button } from "../ui";
 import { Heading } from "./Card";
@@ -18,7 +19,7 @@ export const isOver = (ride: Ride) => OVER.includes(ride.status);
 
 /** What's still to come, the soonest first, then what's over, the newest first. */
 export function inOrder(rides: Ride[]): Ride[] {
-  const time = (ride: Ride) => Date.parse(rideAt(ride) ?? "") || 0;
+  const time = (ride: Ride) => rideInstant(ride)?.getTime() ?? 0;
   return [...rides].sort(
     (a, b) => Number(isOver(a)) - Number(isOver(b)) || (isOver(a) ? time(b) - time(a) : time(a) - time(b)),
   );
@@ -52,13 +53,13 @@ export function MyRides({ overview }: { overview: RideOverview }) {
       <Heading>{t("requestsTitle")}</Heading>
       {requests.length ? null : <Body>{t("noRequests")}</Body>}
       {requests.map((request) => (
-        <RequestCard key={request.id} request={request} onPress={() => open(request.id)} />
+        <RequestCard key={request.id} request={request} events={overview.events} onPress={() => open(request.id)} />
       ))}
 
       <Heading>{t("ridesTitle")}</Heading>
       {rides.length || matched.length ? null : <Body>{t("noRides")}</Body>}
       {matched.map((request) => (
-        <RequestCard key={request.id} request={request} onPress={() => open(request.id)} />
+        <RequestCard key={request.id} request={request} events={overview.events} onPress={() => open(request.id)} />
       ))}
       {inOrder(rides).map((ride) => (
         <RideCard key={ride.id} ride={ride} />

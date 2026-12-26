@@ -1,6 +1,6 @@
 // Where the pickup picker starts, and the time it sends.
 import type { RideOverview } from "../api/types";
-import { eventDay } from "../home/dashboard";
+import { eventDay } from "./format";
 
 const FIVE_MINUTES = 5 * 60 * 1000;
 

@@ -6,8 +6,8 @@ import { ApiError } from "../../api/problem";
 import { CommunitySwitcher } from "../../components/CommunitySwitcher";
 import { StateMessage, StateScreen } from "../../components/StateScreen";
 import { Busy, useColors } from "../../components/ui";
-import { eventWhen, rideAt, useDashboard } from "../../home/dashboard";
-import { rideDayAndTime } from "../../rides/format";
+import { eventWhen, useDashboard } from "../../home/dashboard";
+import { rideWhen } from "../../rides/format";
 import { useSession } from "../../session/SessionProvider";
 import { t } from "../../strings";
 import { communityColors } from "../../theme";
@@ -122,7 +122,7 @@ export default function Home() {
                 nextRide
                   ? [
                       nextRide.eventTitle ?? t("rideWithoutEvent"),
-                      rideDayAndTime(rideAt(nextRide)!),
+                      rideWhen(nextRide),
                       t("rideDriver").replace("{name}", () => nextRide.driverName),
                     ]
                   : [t("noRides")]

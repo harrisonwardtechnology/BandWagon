@@ -4,7 +4,7 @@ import { router } from "expo-router";
 import { AccessibilityInfo, Alert, AppState } from "react-native";
 
 import type { RideOverview } from "../src/api/types";
-import { rideDayAndTime } from "../src/rides/format";
+import { rideDay, rideDayAndTime } from "../src/rides/format";
 import { refreshRides } from "../src/rides/store";
 import { t } from "../src/strings";
 import { event, overview, request, ride, type Part } from "../test-support/rides";
@@ -173,6 +173,34 @@ describe("My Rides", () => {
     // What's still to come is listed before what's over.
     const titles = list().getAllByText(/^(Pickup|No Time|Done) Ride$/).map((one) => one.props.children);
     expect(titles).toEqual(["Pickup Ride", "No Time Ride", "Done Ride"]);
+  });
+
+  test("says when each ride and request is, an all-day one by its own day", async () => {
+    const day = noon(4);
+    const stored = new Date(Date.UTC(day.getFullYear(), day.getMonth(), day.getDate())).toISOString();
+    now = overview({
+      people: [PARENT],
+      events: [event("Contest Day", stored, { id: "contest", allDay: true })],
+      requests: [
+        request("q1", "open", { eventId: "contest", eventTitle: "Contest Day" }),
+        request("q2", "open"),
+        // Not this person's to see: the event and its time are left out.
+        request("q3", "open", { publicRef: null, eventTitle: "Their Night" }),
+      ],
+      rides: [
+        ride("Contest Ride", null, "confirmed", { eventStartsAt: stored, eventAllDay: true }),
+        ride("Loose Ride", null),
+      ],
+    });
+    await rides();
+    const card = (title: RegExp) => list().getByRole("button", { name: title }).props.accessibilityLabel as string;
+    expect(card(/^Contest Day, Test Child/)).toContain(rideDay(day.toISOString()));
+    expect(card(/^Ride, /)).toContain("Time Not Set");
+    expect(card(/^Their Night/)).not.toContain("Time Not Set");
+    // The contest ride's day and the event row.
+    expect(list().getAllByText(rideDay(day.toISOString())).length).toBeGreaterThan(1);
+    // The loose ride and the request with no event.
+    expect(list().getAllByText("Time Not Set")).toHaveLength(2);
   });
 
   test("shows a helped child's matched request with the rides, when that's all there is of it", async () => {
