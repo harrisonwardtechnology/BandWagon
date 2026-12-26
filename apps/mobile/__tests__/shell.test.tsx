@@ -70,7 +70,11 @@ const NORTH_DASHBOARD = dashboard({
     ride("Old Ride", from(-3)),
     ride("Practice Ride", RIDE_AT),
   ],
-  requests: ["open", "open", "matched", "cancelled", "completed", "draft"].map((status, i) => ({ id: String(i), status })),
+  // One request in each status the server has.
+  requests: ["draft", "pending_approval", "open", "matched", "cancelled", "completed"].map((status) => ({
+    id: status,
+    status,
+  })),
 });
 const SOUTH_DASHBOARD = dashboard({ events: [event("South Game", from(4))] });
 
@@ -79,6 +83,7 @@ type Reply = { status: number; body: unknown };
 let sent: Sent[] = [];
 let communities = [NORTH, SOUTH];
 let dashboards: (organization: string) => Reply | Promise<Reply>;
+let sessions: () => Reply | Promise<Reply>;
 
 const ok = (body: unknown): Reply => ({ status: 200, body });
 const answers: Record<string, unknown> = { north: NORTH_DASHBOARD, south: SOUTH_DASHBOARD };
@@ -97,17 +102,17 @@ beforeEach(() => {
   communities = [NORTH, SOUTH];
   answers.north = NORTH_DASHBOARD;
   dashboards = good;
+  sessions = () =>
+    ok({ person: { id: "p", displayName: "Test Person", type: "adult" }, householdId: null, communities });
   global.fetch = jest.fn(async (url: string, init: { method: string; headers: Record<string, string> }) => {
     const path = url.replace("https://bandwagon.club", "");
     sent.push({ path, method: init.method, headers: init.headers });
     const reply =
       path === "/api/v1/dashboard"
         ? await dashboards(init.headers["x-bandwagon-organization"])
-        : ok(
-            init.method === "DELETE"
-              ? { ok: true }
-              : { person: { id: "p", displayName: "Test Person", type: "adult" }, householdId: null, communities },
-          );
+        : init.method === "DELETE"
+          ? ok({ ok: true })
+          : await sessions();
     return {
       ok: reply.status < 400,
       status: reply.status,
@@ -167,7 +172,7 @@ test("Home shows the next event, the next ride and the open requests", async () 
   expect(screen.getByText("Practice Ride")).toBeTruthy();
   expect(screen.getByText(shown(RIDE_AT))).toBeTruthy();
   expect(screen.getByText("Driver: Test Driver")).toBeTruthy();
-  expect(screen.getByText("2 Open Requests")).toBeTruthy();
+  expect(screen.getByText("3 Open Requests")).toBeTruthy();
   for (const other of ["Past Practice", "Later Concert", "Later Ride", "Cancelled Ride", "Finished Ride", "Old Ride"]) {
     expect(screen.queryByText(other)).toBeNull();
   }
@@ -276,6 +281,94 @@ test("no communities says so and links to the website", async () => {
   await fireEvent.press(screen.getByRole("link", { name: t("openWebsite") }));
   expect(open).toHaveBeenCalledWith("https://bandwagon.club");
   expect(asked()).toEqual([]);
+});
+
+const sessionAsks = () => sent.filter((call) => call.path === "/api/v1/session" && call.method === "GET").length;
+
+async function startWithNoCommunities() {
+  communities = [];
+  await renderRouter("./src/app");
+  await screen.findByRole("header", { name: t("noCommunities") });
+}
+
+const pull = (scrollId: string) =>
+  act(async () => screen.getByTestId(scrollId).props.refreshControl.props.onRefresh());
+
+test("Check Again finds a community joined since, with no restart", async () => {
+  await startWithNoCommunities();
+  communities = [NORTH];
+  await press("Check Again");
+  expect(await screen.findByText("Band Practice")).toBeTruthy();
+  expect(screen.getByRole("header", { name: "North Band" })).toBeTruthy();
+  expect(screen.queryByRole("header", { name: t("noCommunities") })).toBeNull();
+  expect(sessionAsks()).toBe(2);
+  expect(asked()).toEqual(["north"]);
+});
+
+test("pulling down on the no-community screen checks too", async () => {
+  await startWithNoCommunities();
+  communities = [NORTH];
+  await pull("state-empty-scroll");
+  expect(await screen.findByText("Band Practice")).toBeTruthy();
+});
+
+test("checking keeps the screen up, and it stays when there's still no community", async () => {
+  await startWithNoCommunities();
+  let answer!: (reply: Reply) => void;
+  const still = sessions();
+  sessions = () => new Promise((done) => (answer = done));
+  await press("Check Again");
+  expect(screen.getByRole("header", { name: t("noCommunities") })).toBeTruthy();
+  expect(screen.getByLabelText(t("loading"))).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Check Again" }).props.accessibilityState).toMatchObject({ disabled: true });
+  await act(async () => answer(await still));
+  expect(screen.queryByLabelText(t("loading"))).toBeNull();
+  expect(screen.getByRole("header", { name: t("noCommunities") })).toBeTruthy();
+});
+
+test("a check that can't reach the server says so, and Try Again checks again", async () => {
+  await startWithNoCommunities();
+  const working = sessions;
+  sessions = offline;
+  await press("Check Again");
+  expect(await screen.findByRole("header", { name: t("youAreOffline") })).toBeTruthy();
+  sessions = working;
+  communities = [NORTH];
+  await press(t("tryAgain"));
+  expect(await screen.findByText("Band Practice")).toBeTruthy();
+});
+
+test("pulling down on Home picks up a newly joined community and stays on this one", async () => {
+  communities = [SOUTH];
+  await start();
+  await screen.findByText("South Game");
+  communities = [NORTH, SOUTH];
+  await pull("home-scroll");
+  expect(await screen.findByRole("button", { name: "South Team" })).toBeTruthy();
+  expect(screen.getByText("South Game")).toBeTruthy();
+  expect(new Set(asked())).toEqual(new Set(["south"]));
+});
+
+test("pulling down after leaving the community on screen moves to one that's left", async () => {
+  await loaded();
+  communities = [SOUTH];
+  await pull("home-scroll");
+  expect(await screen.findByText("South Game")).toBeTruthy();
+  expect(screen.queryByText("Band Practice")).toBeNull();
+  expect(asked().at(-1)).toBe("south");
+});
+
+test("a check still in flight at sign-out doesn't bring the account back", async () => {
+  const app = await loaded();
+  let answer!: (reply: Reply) => void;
+  const late = sessions();
+  sessions = () => new Promise((done) => (answer = done));
+  await pull("home-scroll");
+  await go("/account");
+  await press(t("signOut"));
+  await screen.findByRole("button", { name: t("passkeyButton") });
+  await act(async () => answer(await late));
+  expect(app.getPathname()).toBe("/sign-in");
 });
 
 test.each([

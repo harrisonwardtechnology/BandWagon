@@ -68,7 +68,8 @@ The server only takes `label` and `appVersion` about the phone, and the label is
 
 `src/app/(app)/_layout.tsx` sets up the iPhone's own tab bar (Expo Router's `NativeTabs`) with SF Symbols: Home, Rides, Pass, Alerts and Account. `src/app/index.tsx` sends a signed-in person from `/` to `/home`.
 
-- **Home.** `useDashboard()` in `src/home/dashboard.ts` asks `GET /api/v1/dashboard` for the community on screen and drops an answer for any other. Pull down to ask again. Nothing from it is saved on the phone. The answer's fields aren't in the OpenAPI document, so the `Dashboard` type follows `apps/web/src/lib/product.ts` and no test compares them.
+- **Home.** `useDashboard()` in `src/home/dashboard.ts` asks `GET /api/v1/dashboard` for the community on screen and drops an answer for any other. Pull down to ask again, which also reloads your communities with `reload()` from the session. With no community, **Check Again** does the same. Nothing from it is saved on the phone. The answer's fields aren't in the OpenAPI document, so the `Dashboard` type follows `apps/web/src/lib/product.ts` and no test compares them.
+- **Open Requests.** The count uses the same statuses as the website's home: `open`, `pending_approval` and `matched`.
 - **Communities.** The header button opens a sheet of your other communities. With one community there's no button.
 - **Colors.** `communityColors()` in `src/theme.ts` puts white or navy on the community's color, whichever reads better. Under 4.5 to 1 it uses navy and gold. Only the Home header uses it.
 - **In Place of Content.** `StateScreen` covers offline, unavailable, no communities and coming soon.

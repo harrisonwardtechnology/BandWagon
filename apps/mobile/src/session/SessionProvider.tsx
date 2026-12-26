@@ -33,6 +33,11 @@ export type Session = State & {
   pickCommunity(id: string): void;
   unlock(): Promise<boolean>;
   retry(): Promise<void>;
+  /**
+   * Asks again who this is and which communities they're in, with the signed-in
+   * screens left up. Rejects if the server can't answer, and nothing changes.
+   */
+  reload(): Promise<void>;
 };
 
 const SIGNED_OUT: State = { status: "signedOut", account: null, communities: [], communityId: null, problem: null };
@@ -75,6 +80,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setState({ ...LOADING, problem: error.problem.code === "offline" ? "offline" : "unavailable" });
     }
   }, [showSignedOut]);
+
+  const reload = useCallback(async () => {
+    const mine = latest.current;
+    const { person, communities } = await authedRequest<SessionResponse>("/api/v1/session");
+    if (mine !== latest.current) return;
+    setState((before) => {
+      // Stay on the community on screen unless the person has left it.
+      const communityId = (communities.find((c) => c.id === before.communityId) ?? communities[0])?.id ?? null;
+      setRequestCommunity(communityId);
+      return { ...before, account: person, communities, communityId };
+    });
+  }, []);
 
   useEffect(() => {
     const stopListening = onSignedOut(showSignedOut);
@@ -146,7 +163,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <SessionContext.Provider value={{ ...state, signIn, signOut, pickCommunity, unlock, retry }}>
+    <SessionContext.Provider value={{ ...state, signIn, signOut, pickCommunity, unlock, retry, reload }}>
       {children}
     </SessionContext.Provider>
   );

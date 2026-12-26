@@ -1,6 +1,8 @@
+import { useCallback, useState } from "react";
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { ApiError } from "../../api/problem";
 import { CommunitySwitcher } from "../../components/CommunitySwitcher";
 import { StateMessage, StateScreen } from "../../components/StateScreen";
 import { Busy, useColors } from "../../components/ui";
@@ -33,13 +35,43 @@ function Card({ title, lines }: { title: string; lines: (string | null)[] }) {
   );
 }
 
+/** Asks for the session again, for a community joined or left since the app opened. */
+function useCommunityCheck() {
+  const { reload } = useSession();
+  const [checking, setChecking] = useState(false);
+  const [problem, setProblem] = useState<"offline" | "unavailable" | null>(null);
+  const check = useCallback(async () => {
+    setChecking(true);
+    try {
+      await reload();
+      setProblem(null);
+    } catch (error) {
+      setProblem(error instanceof ApiError && error.problem.code === "offline" ? "offline" : "unavailable");
+    } finally {
+      setChecking(false);
+    }
+  }, [reload]);
+  return { checking, problem, check: () => void check() };
+}
+
 export default function Home() {
   const colors = useColors();
   const { communities, communityId } = useSession();
   const community = communities.find((one) => one.id === communityId);
   const { answer, refreshing, refresh, retry } = useDashboard(communityId);
 
-  if (!community) return <StateScreen kind="empty" />;
+  const { checking, problem, check } = useCommunityCheck();
+
+  if (!community) {
+    return (
+      <StateScreen
+        kind={problem ?? "empty"}
+        onRetry={check}
+        busy={checking}
+        refreshControl={<RefreshControl refreshing={checking} onRefresh={check} tintColor={colors.title} />}
+      />
+    );
+  }
 
   const header = communityColors(community.branding);
   const { nextEvent, nextRide, openRequests } = answer?.summary ?? {};
@@ -50,7 +82,17 @@ export default function Home() {
       <ScrollView
         testID="home-scroll"
         contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.title} />}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              // With a community on screen, the dashboard says when the server can't be reached.
+              check();
+              refresh();
+            }}
+            tintColor={colors.title}
+          />
+        }
       >
         <View testID="community-header" style={[styles.header, { backgroundColor: header.background }]}>
           {communities.length > 1 ? (

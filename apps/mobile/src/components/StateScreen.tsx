@@ -1,9 +1,9 @@
 // What a screen shows instead of its content.
-import { Alert, Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import { Alert, Linking, Pressable, StyleSheet, Text, View, type ScrollViewProps } from "react-native";
 
 import { apiBaseUrl } from "../config";
 import { t, type StringKey } from "../strings";
-import { Body, Button, Screen, Title, useColors } from "./ui";
+import { Body, Busy, Button, Screen, Title, useColors } from "./ui";
 
 export type StateKind = "offline" | "unavailable" | "empty" | "comingSoon";
 
@@ -13,6 +13,8 @@ type Props = {
   /** What is coming, for `comingSoon`. */
   title?: string;
   message?: string;
+  /** Asking again now. Shows a spinner and holds the button. */
+  busy?: boolean;
 };
 
 const TITLES: Partial<Record<StateKind, StringKey>> = {
@@ -36,7 +38,7 @@ function WebsiteLink() {
 }
 
 /** The words and the button, for a screen that already scrolls. `empty` means no communities. */
-export function StateMessage({ kind, onRetry, title, message }: Props) {
+export function StateMessage({ kind, onRetry, title, message, busy = false }: Props) {
   const key = TITLES[kind];
   const heading = title ?? (key ? t(key) : null);
   const text = message ?? (kind === "empty" ? t("noCommunitiesText") : null);
@@ -45,15 +47,22 @@ export function StateMessage({ kind, onRetry, title, message }: Props) {
       {heading ? <Title>{heading}</Title> : null}
       {text ? <Body>{text}</Body> : null}
       {kind === "empty" ? <WebsiteLink /> : null}
-      {onRetry ? <Button label={t("tryAgain")} onPress={onRetry} /> : null}
+      <Busy busy={busy} />
+      {onRetry ? (
+        <Button label={t(kind === "empty" ? "checkAgain" : "tryAgain")} onPress={onRetry} disabled={busy} />
+      ) : null}
     </View>
   );
 }
 
 /** A whole screen of it. */
-export function StateScreen({ testID, ...props }: Props & { testID?: string }) {
+export function StateScreen({
+  testID,
+  refreshControl,
+  ...props
+}: Props & { testID?: string; refreshControl?: ScrollViewProps["refreshControl"] }) {
   return (
-    <Screen testID={testID ?? `state-${props.kind}-scroll`}>
+    <Screen testID={testID ?? `state-${props.kind}-scroll`} refreshControl={refreshControl}>
       <StateMessage {...props} />
     </Screen>
   );

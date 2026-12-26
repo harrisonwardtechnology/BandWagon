@@ -11,6 +11,7 @@ import {
   TextInput,
   View,
   useColorScheme,
+  type ScrollViewProps,
   type TextInputProps,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -25,7 +26,9 @@ const palette = {
 
 export const useColors = () => palette[useColorScheme() === "dark" ? "dark" : "light"];
 
-export function Screen({ testID, children }: { testID: string; children: ReactNode }) {
+type ScreenProps = { testID: string; children: ReactNode; refreshControl?: ScrollViewProps["refreshControl"] };
+
+export function Screen({ testID, children, refreshControl }: ScreenProps) {
   const colors = useColors();
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
@@ -34,6 +37,7 @@ export function Screen({ testID, children }: { testID: string; children: ReactNo
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets
+        refreshControl={refreshControl}
       >
         {children}
       </ScrollView>

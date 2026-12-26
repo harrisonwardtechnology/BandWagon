@@ -9,6 +9,9 @@ type Event = Dashboard["events"][number];
 type Ride = Dashboard["rides"][number];
 
 const DAY = 24 * 60 * 60 * 1000;
+// The statuses the website counts as "Active Ride Requests" on its product home,
+// apps/web/src/app/app/page.tsx. Keep the two the same.
+const STILL_OPEN: Dashboard["requests"][number]["status"][] = ["open", "pending_approval", "matched"];
 const UNDER_WAY: Ride["status"][] = ["driver_en_route", "arrived", "picked_up"];
 
 export const rideTime = (ride: Ride) => ride.scheduled_pickup_at ?? ride.event_starts_at;
@@ -46,7 +49,7 @@ export function summarize({ events, rides, requests }: Dashboard, now = new Date
       })
       .sort((a, b) => rank(a) - rank(b) || Date.parse(rideTime(a)!) - Date.parse(rideTime(b)!))[0] ?? null;
 
-  const openRequests = requests.filter((request) => request.status === "open").length;
+  const openRequests = requests.filter((request) => STILL_OPEN.includes(request.status)).length;
   return { nextEvent, nextRide, openRequests };
 }
 
