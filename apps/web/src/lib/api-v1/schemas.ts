@@ -213,6 +213,8 @@ export const waitlistEndReason = z.enum([
 ]);
 const seats = z.number().int();
 const mayDo = z.array(z.enum(DELEGATE_SCOPES));
+const departureAt = moment.nullable().describe("When it leaves. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day.");
+const eventAllDay = z.boolean().describe("True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start.");
 
 /** A family's rides in one community. ride-overview-map.ts fills it in. A field that isn't here is never sent. */
 export const rideOverviewSchema = z.object({
@@ -258,6 +260,7 @@ export const rideOverviewSchema = z.object({
     id,
     eventTitle,
     eventStartsAt: moment.nullable(),
+    eventAllDay,
     scheduledPickupAt: moment.nullable().describe("When the pickup is. For a ride home it's after the event starts. Null when nobody set a time."),
     status: rideStatus,
     role: z.enum(["driver", "rider"]),
@@ -278,7 +281,9 @@ export const rideOverviewSchema = z.object({
     passengerPersonId: id,
     passengerName: z.string(),
     direction,
-    departureAt: moment.nullable(),
+    departureAt,
+    eventStartsAt: moment.nullable().describe("When the event starts. Null without an event, or for one the person may not see."),
+    eventAllDay,
     position: seats.nullable().describe("The place in line. Null when it's no longer waiting."),
     waitlistLength: seats.describe("How many are in that line."),
     status: waitlistStatus,
@@ -290,8 +295,9 @@ export const rideOverviewSchema = z.object({
     rideId: id,
     eventTitle,
     eventStartsAt: moment.nullable(),
+    eventAllDay,
     direction,
-    departureAt: moment.nullable(),
+    departureAt,
     pickupArea: area,
     remainingSeats: seats,
     waitlistLength: seats,
@@ -303,6 +309,7 @@ export const rideOverviewSchema = z.object({
     publicRef: z.string(),
     eventTitle,
     eventStartsAt: moment.nullable(),
+    eventAllDay,
     direction,
     seatsNeeded: seats,
     requestedPickupAt: moment.nullable(),

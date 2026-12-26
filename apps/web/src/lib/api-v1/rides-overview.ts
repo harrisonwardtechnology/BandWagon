@@ -40,6 +40,26 @@ async function eventsForMembers(eventIds: string[], organizationId: string) {
   return new Map<string, Date | null>(result.rows.map((row) => [row.id, row.starts_at]));
 }
 
+/**
+ * The event behind each of these rides, requests and places in line, where there is
+ * one: whether it's all day, and whether anyone set a time on the ride. The library's
+ * rows don't say. IDs from the three tables never match, so one list holds them all.
+ * A place in line has the same event and time as the website's departure for it.
+ */
+async function eventsBehind(organizationId: string, rideIds: string[], requestIds: string[], entryIds: string[]) {
+  const result = await dbRequired().query(
+    `select item.id,item.event_id,e.all_day,item.timed from (
+       select r.id,r.event_id,coalesce(r.scheduled_pickup_at,rr.requested_pickup_at) is not null as timed
+         from rides r join ride_requests rr on rr.id=r.ride_request_id where r.organization_id=$1 and r.id=any($2::uuid[])
+       union all select id,event_id,requested_pickup_at is not null from ride_requests where organization_id=$1 and id=any($3::uuid[])
+       union all select w.id,w.event_id,r.scheduled_pickup_at is not null
+         from ride_waitlist_entries w join rides r on r.id=w.ride_id where w.organization_id=$1 and w.id=any($4::uuid[])
+     ) item join events e on e.id=item.event_id where e.organization_id=$1`,
+    [organizationId, rideIds, requestIds, entryIds],
+  );
+  return result.rows as { id: string; event_id: string; all_day: boolean; timed: boolean }[];
+}
+
 /** What canActForChild says about each of these riders. It decides every ride action too. */
 async function decisionsFor(identity: SessionIdentity, organizationId: string, passengerIds: string[], action: ChildAction) {
   const unique = [...new Set(passengerIds)];
@@ -170,20 +190,32 @@ export async function rideOverview(identity: SessionIdentity, organizationId: st
   const dashboard = await getProductDashboard(identity, organizationId);
   const familyIds: string[] = dashboard.people.map((person) => person.id);
   const children = await childrenHelped(identity, organizationId, familyIds);
+  const waiting = dashboard.requests.filter((request: Row) => request.status === "pending_approval").map((request: Row) => request.passenger_person_id);
+  const rideIds: string[] = [
+    ...dashboard.rides.map((ride: Row) => ride.id),
+    ...dashboard.carpools.map((carpool: Row) => carpool.id),
+    ...children.flatMap((child) => child.rides.map((ride) => ride.id)),
+  ];
+  const openRequestIds: string[] = dashboard.openRequests.map((request: Row) => request.id);
+  const entryIds: string[] = dashboard.waitlists.map((entry: Row) => entry.id);
+  const behind = await eventsBehind(organizationId, rideIds, openRequestIds, entryIds);
+  const allDayIds = new Set(behind.filter((row) => row.all_day).map((row) => row.id));
+  const untimedIds = new Set(behind.filter((row) => !row.timed).map((row) => row.id));
+  const waitlistEventIds = new Map(behind.filter((row) => entryIds.includes(row.id)).map((row) => [row.id, row.event_id]));
   const eventIds: string[] = [
     ...dashboard.events.map((event: Row) => event.id),
     ...[...dashboard.carpools, ...dashboard.openRequests].map((row: Row) => row.event_id).filter(Boolean),
+    ...waitlistEventIds.values(),
   ];
-  const waiting = dashboard.requests.filter((request: Row) => request.status === "pending_approval").map((request: Row) => request.passenger_person_id);
   const [memberIds, visibleEvents, approvablePassengerIds, rides, driver, myOffers] = await Promise.all([
     membersAmong(familyIds, organizationId),
     eventsForMembers(eventIds, organizationId),
     ridersAllowed(identity, organizationId, waiting, "approve_rides"),
     factsForRides(identity, organizationId, dashboard.rides, familyIds, children),
     driverReadiness(identity.personId, organizationId, dashboard.driverProfiles.find((profile: Row) => profile.organization_id === organizationId)),
-    openOffersBy(identity.personId, dashboard.openRequests.map((request: Row) => request.id)),
+    openOffersBy(identity.personId, openRequestIds),
   ]);
-  return mapRideOverview(dashboard, { personId: identity.personId, memberIds, visibleEvents, approvablePassengerIds, rides, driver, myOffers, children });
+  return mapRideOverview(dashboard, { personId: identity.personId, memberIds, visibleEvents, allDayIds, untimedIds, waitlistEventIds, approvablePassengerIds, rides, driver, myOffers, children });
 }
 
 /** For the ride routes that answer with the overview. */

@@ -42,6 +42,12 @@ export type RideOverviewFacts = {
   memberIds: ReadonlySet<string>;
   /** The events this person may see, with when each starts. */
   visibleEvents: ReadonlyMap<string, Date | null>;
+  /** The rides, open requests and places in line here whose event is all day. */
+  allDayIds: ReadonlySet<string>;
+  /** The carpools and places in line whose ride has no time anyone set, so its departure is the event's start. */
+  untimedIds: ReadonlySet<string>;
+  /** The event of each place in line, by entry. */
+  waitlistEventIds: ReadonlyMap<string, string>;
   /** The riders whose requests this person may approve. */
   approvablePassengerIds: ReadonlySet<string>;
   rides: ReadonlyMap<string, RideFacts>;
@@ -53,6 +59,16 @@ export type RideOverviewFacts = {
 
 /** A time as the app reads it. PostgreSQL gives a Date for a column and text inside JSON. */
 const moment = (value: Date | string | null | undefined) => (value == null ? null : new Date(value).toISOString());
+
+/** An event's start as sent, and whether it's all day. Without a start, nothing is said about the event. */
+function eventStart(value: Date | string | null | undefined, id: string, facts: RideOverviewFacts) {
+  const eventStartsAt = moment(value);
+  return { eventStartsAt, eventAllDay: eventStartsAt !== null && facts.allDayIds.has(id) };
+}
+
+/** When a carpool leaves. An all-day event's start isn't a time, so it never stands in for one. */
+const departure = (value: Date | string | null, id: string, facts: RideOverviewFacts) =>
+  facts.allDayIds.has(id) && facts.untimedIds.has(id) ? null : moment(value);
 
 /** Where a ride may go next when this person is the one asking. transitionRide decides the same way. */
 export function nextStatusesFor(status: string, actor: { isDriver: boolean; managesPrimary: boolean }): RideStatus[] {
@@ -105,7 +121,7 @@ function mapRide(row: Row, facts: RideOverviewFacts): RideOverview["rides"][numb
   return {
     id: row.id,
     eventTitle: row.event_title,
-    eventStartsAt: moment(row.event_starts_at),
+    ...eventStart(row.event_starts_at, row.id, facts),
     scheduledPickupAt: moment(row.scheduled_pickup_at),
     status: row.status,
     role: isDriver ? "driver" : "rider",
@@ -172,14 +188,14 @@ function mapHelpedRequests(child: HelpedChild): RideOverview["requests"] {
 }
 
 /** The rides of the children a person helps, each once. A ride that's also in the dashboard is mapped from there. */
-function mapHelpedRides(children: readonly HelpedChild[], alreadyMapped: ReadonlySet<string>): RideOverview["rides"] {
+function mapHelpedRides(facts: RideOverviewFacts, alreadyMapped: ReadonlySet<string>): RideOverview["rides"] {
   const rides = new Map<string, RideOverview["rides"][number]>();
-  for (const child of children) for (const row of child.rides) {
+  for (const child of facts.children) for (const row of child.rides) {
     if (alreadyMapped.has(row.id)) continue;
     const ride: RideOverview["rides"][number] = rides.get(row.id) ?? {
       id: row.id,
       eventTitle: row.event_title,
-      eventStartsAt: moment(row.event_starts_at),
+      ...eventStart(row.event_starts_at, row.id, facts),
       scheduledPickupAt: moment(row.scheduled_pickup_at),
       status: row.status,
       role: "rider",
@@ -226,7 +242,7 @@ export function mapRideOverview(dashboard: DashboardRows, facts: RideOverviewFac
       allDay: row.all_day,
     })),
     requests: [...dashboard.requests.map((row) => mapRequest(row, facts)), ...facts.children.flatMap(mapHelpedRequests)],
-    rides: [...dashboard.rides.map((row) => mapRide(row, facts)), ...mapHelpedRides(facts.children, new Set(dashboard.rides.map((row) => row.id)))],
+    rides: [...dashboard.rides.map((row) => mapRide(row, facts)), ...mapHelpedRides(facts, new Set(dashboard.rides.map((row) => row.id)))],
     waitlists: dashboard.waitlists.map((row) => ({
       id: row.id,
       rideId: row.ride_id,
@@ -234,7 +250,8 @@ export function mapRideOverview(dashboard: DashboardRows, facts: RideOverviewFac
       passengerPersonId: row.passenger_person_id,
       passengerName: row.passenger_name,
       direction: row.direction,
-      departureAt: moment(row.departure_at),
+      departureAt: departure(row.departure_at, row.id, facts),
+      ...eventStart(facts.visibleEvents.get(facts.waitlistEventIds.get(row.id) ?? ""), row.id, facts),
       position: row.position,
       waitlistLength: row.waitlist_count,
       status: row.status,
@@ -246,9 +263,9 @@ export function mapRideOverview(dashboard: DashboardRows, facts: RideOverviewFac
     carpools: dashboard.carpools.filter(mayShow).map((row) => ({
       rideId: row.id,
       eventTitle: row.event_title,
-      eventStartsAt: moment(facts.visibleEvents.get(row.event_id)),
+      ...eventStart(facts.visibleEvents.get(row.event_id), row.id, facts),
       direction: row.direction,
-      departureAt: moment(row.departure_at),
+      departureAt: departure(row.departure_at, row.id, facts),
       pickupArea: row.pickup_area,
       remainingSeats: row.open_seats,
       waitlistLength: row.waitlist_count,
@@ -259,7 +276,7 @@ export function mapRideOverview(dashboard: DashboardRows, facts: RideOverviewFac
       id: row.id,
       publicRef: row.public_ref,
       eventTitle: row.event_title,
-      eventStartsAt: moment(row.event_starts_at),
+      ...eventStart(row.event_starts_at, row.id, facts),
       direction: row.direction,
       seatsNeeded: row.seats_needed,
       requestedPickupAt: moment(row.requested_pickup_at),

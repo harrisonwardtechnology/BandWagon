@@ -1206,3 +1206,33 @@ test("a stranger, and the other community's header, get the same answer for a re
   // Under the right header the same person is the driver.
   expect((await move(both, mine, "driver_en_route")).status).toBe(200);
 });
+
+test("a ride, a carpool, a place in line and an open request say whether their event is all day, or that there is none", async () => {
+  // An all-day event is stored as midnight UTC, so the app must not read it as a time.
+  const allDay = await seedEvent(org, `Tournament ${runId}`);
+  await pool.query("update events set all_day=true,starts_at=date_trunc('day',now(),'UTC')+interval '2 days' where id=$1", [allDay]);
+  const wheel = await seedDriver("Drives All Day");
+  // Ahead of now, or the carpool leaves the list once the time has passed.
+  const setTime = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
+  for (const [who, eventId, expected] of [["All Day", allDay, true], ["Timed", event, false], ["No Event", null, false]] as const) {
+    const start: string | null = eventId === null ? null : (await pool.query("select starts_at from events where id=$1", [eventId])).rows[0].starts_at.toISOString();
+    const made = await seedRide(org, eventId, await seedRequestFor({ requesterId: neighbor.id, passengerId: await seedChild(`${who} Rider`, neighbor.id, org), eventId }), wheel.account);
+    const asked = await seedRequestFor({ requesterId: neighbor.id, passengerId: await seedChild(`${who} Asker`, neighbor.id, org), eventId });
+    await pool.query("update rides set capacity_snapshot=1 where id=$1", [made]);
+    const waiter = await seedStudent(`${who} Waiter`, parent);
+    expect((await send(parent, `/api/v1/rides/${made}/waitlist`, { passengerPersonId: waiter.id })).status).toBe(200);
+
+    const driving = await overview(wheel);
+    expect(driving.rides.find((r: { id: string }) => r.id === made)).toMatchObject({ eventStartsAt: start, eventAllDay: expected });
+    expect(driving.openRequests.find((r: { id: string }) => r.id === asked)).toMatchObject({ eventStartsAt: start, eventAllDay: expected });
+
+    const lists = async () => {
+      const seen = await overview(parent);
+      return [seen.carpools.find((c: { rideId: string }) => c.rideId === made), seen.waitlists.find((w: { rideId: string }) => w.rideId === made)];
+    };
+    // Nobody set a time: only a timed event's start stands in.
+    for (const row of await lists()) expect(row).toMatchObject({ eventStartsAt: start, eventAllDay: expected, departureAt: expected ? null : start });
+    await pool.query("update rides set scheduled_pickup_at=$2 where id=$1", [made, setTime]);
+    for (const row of await lists()) expect(row).toMatchObject({ eventStartsAt: start, eventAllDay: expected, departureAt: setTime });
+  }
+});
