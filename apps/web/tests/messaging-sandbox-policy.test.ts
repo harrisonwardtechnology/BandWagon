@@ -85,6 +85,8 @@ test("staging compose keeps the sandbox and staging banner on", async () => {
   assert.match(compose, /APP_ROLE: all/);
   assert.match(compose, /SANDBOX_ALLOWED_PHONES/);
   assert.match(compose, /SANDBOX_ALLOWED_EMAILS/);
+  // Without the address lookup key, asking for a ride with an address fails. It is never written here.
+  assert.match(compose, /GOOGLE_MAPS_SERVER_API_KEY: \$\{GOOGLE_MAPS_SERVER_API_KEY:-\}\n/);
   const layout = await readFile(new URL("../src/app/layout.tsx", import.meta.url), "utf8");
   assert.match(layout, /<StagingBanner \/>/);
 });

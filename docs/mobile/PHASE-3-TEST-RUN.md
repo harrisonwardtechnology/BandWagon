@@ -41,7 +41,7 @@ Several bags need a fresh ride. When a bag says **make a quick ride**:
 1. In Coolify, open BandWagon staging and deploy the Phase 3 code. This phase of the app adds no database migrations.
 2. Leave the sign-in settings from Bag 1 of the Phase 2 Test Run as they are: `APP_ATTEST_MODE`, `APPLE_TEAM_ID` and `IOS_BUNDLE_ID`.
 3. Check that `SANDBOX_ALLOWED_EMAILS` still holds your two test addresses, separated by a comma. Staging emails nobody else.
-4. In Coolify, open the environment variables for BandWagon staging and check that `GOOGLE_MAPS_SERVER_API_KEY` is listed and not blank. Staging needs it to look up every address you type. Do not copy its value, and keep it out of screenshots and chats. If it was missing, add your staging Google Maps key there and deploy again.
+4. In Coolify, open the environment variables for BandWagon staging and check that `GOOGLE_MAPS_SERVER_API_KEY` is listed and not blank. Staging needs it to look up every address you type. Do not copy its value, and keep it out of screenshots and chats. If it is not listed or is blank, add your staging Google Maps key there and deploy staging again.
 5. Open `https://staging.bandwagon.club` and check the red **STAGING** banner shows.
 
 **Check:** The deploy finished with no error, and both test addresses can sign in on the website.
@@ -388,7 +388,7 @@ Leave codes, invitation links, your Team ID and real email addresses out of the 
 
 - **No code or invitation email arrives.** Check the address is in `SANDBOX_ALLOWED_EMAILS`, redeploy staging and check your junk folder.
 - **A list looks old.** Pull down on the screen.
-- **Asking for a ride with an address fails.** The app says "Something went wrong. Try again." Check `GOOGLE_MAPS_SERVER_API_KEY` as in Bag 1 step 4. If it is listed and staging has been deployed since it was added, stop and tell Claude. Staging may not be handing it to the app.
+- **Asking for a ride with an address fails.** The app says "Something went wrong. Try again." Check `GOOGLE_MAPS_SERVER_API_KEY` as in Bag 1 step 4. If it was not listed or was blank, add it and deploy staging again. If it is listed and staging has been deployed since it was added, the key itself may be wrong or not allowed to look up addresses. Stop and tell Claude.
 - **Test Concert or Test All Day has passed.** It is no longer under **Upcoming Events**. Make a new one with the same settings (Bag 4 step 6, or Bag 17 step 8), then repeat the bag that set up the ride you need, such as Bag 6.
 - **A student is not under Who Is It For?** Check **Guardian Consent** is ticked and the student was added to the first community.
 - **"Too Many Tries" or "You've Sent a Lot of Invitations."** The server limits how often an address can be shown (30 an hour) and invitations sent (10 an hour). Wait, then carry on.

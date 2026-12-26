@@ -4,6 +4,7 @@
 
 ### BandWagon for iPhone: Rides in the App
 
+- **Staging Can Look Up Addresses.** The staging compose file now passes `GOOGLE_MAPS_SERVER_API_KEY` to the app, so asking for a ride with an address can work there once the key is set in Coolify.
 - **A Test Ride Guide and a Wider Sweep.** The [Phase 3 Test Run](docs/mobile/PHASE-3-TEST-RUN.md) tries rides on a real iPhone against staging, and it needs a new build. The accessibility test now draws every ride and trusted adult state, checks that text can be read, and runs again in Dark Mode. A test fails if a ride file could save, log or report a name, address or note. Not yet tried on a real iPhone.
 - **Trusted Adults in the App.** Account now has Trusted Adults. It shows each one's children, what they may do and when it ends, with Pause, Resume and Remove, plus waiting invitations and the families you help. You can invite someone by email, and they accept on the website. If the email can't be sent, the app says so and lets you cancel the invitation. Removing, cancelling and leaving a family ask first.
 - **Carpools and Waitlists in the App.** The Rides tab lists the community's upcoming carpools. One with room leads to asking for a ride, and a full one takes a place in line when the community uses waitlists. Your places in line show at the top, with Leave the Waitlist. When a seat opens you can take it or pass before the offer ends. A driver sees who is waiting, with seats needed and a general pickup area.
