@@ -105,6 +105,8 @@ function AskForm({ startEventId, startDirection }: Start) {
     if (worked && stillInFront()) router.dismissTo("/rides");
   };
 
+  // Every choice below is held while it's sent. A changed one would be sent as a new
+  // request after a lost answer, when the first may have worked.
   return (
     <Screen testID="ask-scroll" top>
       {!overview ? (
@@ -113,7 +115,7 @@ function AskForm({ startEventId, startDirection }: Start) {
         <Body>{t("nobodyToAsk")}</Body>
       ) : (
         <>
-          <PersonPicker riders={riders} value={rider?.id} onChange={(id) => setChosen({ id, again: false })} />
+          <PersonPicker riders={riders} value={rider?.id} onChange={(id) => setChosen({ id, again: false })} disabled={busy} />
           {chosen && !chosen.id && !chosen.again ? <Body>{t("chooseRider")}</Body> : null}
           <ErrorText message={chosen?.again ? t("chooseRiderAgain") : null} />
           <Choices
@@ -128,6 +130,7 @@ function AskForm({ startEventId, startDirection }: Start) {
               if (id !== eventId) time.restart();
               setEventId(id);
             }}
+            disabled={busy}
           />
           <ErrorText message={eventId === undefined ? t("chooseEventAgain") : null} />
           <Choices
@@ -140,6 +143,7 @@ function AskForm({ startEventId, startDirection }: Start) {
             }))}
             value={going}
             onChange={setDirection}
+            disabled={busy}
           />
           {going ? null : <Body>{t("chooseDirection")}</Body>}
           {helped ? null : (
@@ -149,31 +153,34 @@ function AskForm({ startEventId, startDirection }: Start) {
               options={seatOptions()}
               value={seats}
               onChange={setSeats}
+              disabled={busy}
             />
           )}
-          <PickupTime {...time.field} />
+          <PickupTime {...time.field} disabled={busy} />
           <Field
             label={t("pickupAddress")}
             value={pickupAddress}
             onChangeText={setPickupAddress}
+            editable={!busy}
             maxLength={300}
             autoCorrect={false}
             spellCheck={false}
           />
           <Private />
-          <Field label={t("pickupNote")} value={pickupNote} onChangeText={setPickupNote} maxLength={500} />
+          <Field label={t("pickupNote")} value={pickupNote} onChangeText={setPickupNote} editable={!busy} maxLength={500} />
           {helped ? null : (
             <>
               <Field
                 label={t("dropoffAddress")}
                 value={dropoffAddress}
                 onChangeText={setDropoffAddress}
+                editable={!busy}
                 maxLength={300}
                 autoCorrect={false}
                 spellCheck={false}
               />
               <Private />
-              <Field label={t("dropoffNote")} value={dropoffNote} onChangeText={setDropoffNote} maxLength={500} />
+              <Field label={t("dropoffNote")} value={dropoffNote} onChangeText={setDropoffNote} editable={!busy} maxLength={500} />
             </>
           )}
           <ErrorText message={time.passed ? t("pickupTimePassed") : words} />

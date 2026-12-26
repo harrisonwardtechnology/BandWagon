@@ -581,6 +581,36 @@ describe("asking for a ride", () => {
     await act(async () => finish(ok(now)));
   });
 
+  test("nothing on the form changes while it's sent, so trying again after a lost answer can't ask twice", async () => {
+    now = overview({ people: [PARENT, CHILD], events: [PRACTICE] });
+    await askForm(/Band Practice/);
+    await choose("rider", "Test Child");
+    await press(t("addPickupTime"));
+    await type(t("pickupAddress"), "1 Test Way");
+    let lose!: () => void;
+    write = () => new Promise((_done, fail) => (lose = () => fail(new TypeError("Network request failed"))));
+    await press(t("askForRide"));
+
+    const fields = [t("pickupAddress"), t("pickupNote"), t("dropoffAddress"), t("dropoffNote")];
+    for (const label of fields) await type(label, "Changed");
+    await choose("rider", "Test Parent");
+    await choose("event", t("anotherTripNoEvent"));
+    await choose("direction", t("directionRoundTrip"));
+    await choose("seats", "3 Seats");
+    expect(picker().props.disabled).toBe(true);
+    await press(t("removePickupTime"));
+    const held = fields.map((label) => screen.getByLabelText(label).props.value);
+
+    await act(async () => lose());
+    expect(screen.getByText(t("youAreOffline"))).toBeTruthy();
+    write = answer({});
+    await press(t("askForRide"));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(held).toEqual(["1 Test Way", "", "", ""]);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(sent[1].body).toMatchObject({ passengerPersonId: "kid", eventId: "practice", direction: "to_event", seatsNeeded: 1 });
+  });
+
   test("keeps nothing that was typed once the screen closes", async () => {
     const app = await askForm();
     await type(t("pickupAddress"), "1 Test Way");

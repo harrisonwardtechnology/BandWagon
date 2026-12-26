@@ -351,6 +351,31 @@ describe("offering a ride", () => {
     await act(async () => finish(ok(now)));
   });
 
+  test("nothing on the form changes while it's sent, so trying again after a lost answer can't offer twice", async () => {
+    let lose!: () => void;
+    const works = write;
+    write = () => new Promise((_done, fail) => (lose = () => fail(new TypeError("Network request failed"))));
+    await offerForm();
+    await press(t("addPickupTime"));
+    await fireEvent.changeText(screen.getByLabelText(t("offerNote")), "Blue car");
+    await press(t("offerRide"));
+
+    await fireEvent.changeText(screen.getByLabelText(t("offerNote")), "Changed");
+    await press("2 Seats");
+    expect(picker().props.disabled).toBe(true);
+    await press(t("removePickupTime"));
+    const held = [screen.getByLabelText(t("offerNote")).props.value, seats()];
+
+    await act(async () => lose());
+    expect(screen.getByText(t("youAreOffline"))).toBeTruthy();
+    write = works;
+    await press(t("offerRide"));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(held).toEqual(["Blue car", ["4 Seats"]]);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(sent[1].body).toMatchObject({ note: "Blue car", seatsOffered: 4 });
+  });
+
   test("shows the server's words for a refusal, and the setup card once the driver isn't ready", async () => {
     write = () => {
       now = overview({ driver: { ready: false, seatCapacity: 4, setupUrl: SETUP_URL } });

@@ -60,6 +60,8 @@ function OfferForm({ id }: { id: string }) {
     if (worked && stillInFront()) router.dismissTo("/rides");
   };
 
+  // Every choice below is held while it's sent. A changed one would be sent as a new
+  // offer after a lost answer, when the first may have worked.
   return (
     <Screen testID="offer-scroll" top>
       {!overview ? (
@@ -79,9 +81,10 @@ function OfferForm({ id }: { id: string }) {
                 options={seatOptions()}
                 value={seats}
                 onChange={setPicked}
+                disabled={busy}
               />
-              <PickupTime {...time.field} />
-              <Field label={t("offerNote")} value={note} onChangeText={setNote} maxLength={500} />
+              <PickupTime {...time.field} disabled={busy} />
+              <Field label={t("offerNote")} value={note} onChangeText={setNote} editable={!busy} maxLength={500} />
             </>
           )}
         </>

@@ -9,7 +9,9 @@ type Person = RideOverview["people"][number];
 export const ridersToAskFor = (people: Person[]) =>
   people.filter((person) => !person.actingFor || person.mayDo.includes("request_rides"));
 
-export function PersonPicker({ riders, value, onChange }: { riders: Person[]; value: string | undefined; onChange: (id: string) => void }) {
+type Props = { riders: Person[]; value: string | undefined; onChange: (id: string) => void; disabled?: boolean };
+
+export function PersonPicker({ riders, value, onChange, disabled }: Props) {
   return (
     <Choices
       name="rider"
@@ -17,6 +19,7 @@ export function PersonPicker({ riders, value, onChange }: { riders: Person[]; va
       options={riders.map((person) => ({ value: person.id, label: person.displayName }))}
       value={value}
       onChange={onChange}
+      disabled={disabled}
     />
   );
 }
