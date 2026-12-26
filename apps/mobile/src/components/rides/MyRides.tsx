@@ -9,7 +9,7 @@ import { Body, Button } from "../ui";
 import { Heading } from "./Card";
 import { EventRow } from "./EventRow";
 import { RequestCard } from "./RequestCard";
-import { RideCard } from "./RideCard";
+import { openRide, RideCard } from "./RideCard";
 
 type Ride = RideOverview["rides"][number];
 
@@ -62,7 +62,7 @@ export function MyRides({ overview }: { overview: RideOverview }) {
         <RequestCard key={request.id} request={request} events={overview.events} onPress={() => open(request.id)} />
       ))}
       {inOrder(rides).map((ride) => (
-        <RideCard key={ride.id} ride={ride} />
+        <RideCard key={ride.id} ride={ride} onPress={() => openRide(ride.id)} />
       ))}
     </>
   );

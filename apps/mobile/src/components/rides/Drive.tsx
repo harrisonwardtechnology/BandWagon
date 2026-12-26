@@ -9,7 +9,7 @@ import { Heading } from "./Card";
 import { DriverSetupCard } from "./DriverSetupCard";
 import { OpenRequestRow } from "./OpenRequestRow";
 import { inOrder, isOver } from "./MyRides";
-import { RideCard } from "./RideCard";
+import { openRide, RideCard } from "./RideCard";
 
 export function Drive({ overview }: { overview: RideOverview }) {
   const { driver, openRequests } = overview;
@@ -23,7 +23,7 @@ export function Drive({ overview }: { overview: RideOverview }) {
           <Heading>{t("drivingTitle")}</Heading>
           {drives.length ? null : <Body>{t("noDrives")}</Body>}
           {drives.map((ride) => (
-            <RideCard key={ride.id} ride={ride} />
+            <RideCard key={ride.id} ride={ride} onPress={() => openRide(ride.id)} />
           ))}
         </>
       ) : null}

@@ -4,7 +4,7 @@ import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testi
 import { router } from "expo-router";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import { Pressable, ScrollView, Switch, Text, View, AppState } from "react-native";
+import { AppState, Linking, Pressable, ScrollView, Switch, Text, View } from "react-native";
 
 import { clearPending } from "../src/auth/code";
 import { endOffer } from "../src/auth/offer";
@@ -241,6 +241,7 @@ test("every route file is one the sweep knows about", () => {
       "(app)/rides/index.tsx",
       "(app)/rides/offer/[id].tsx",
       "(app)/rides/request/[id].tsx",
+      "(app)/rides/ride/[id].tsx",
       "(auth)/code.tsx",
       "(auth)/sign-in.tsx",
       "index.tsx",
@@ -452,11 +453,54 @@ test.each([
     ["/rides/ask", "ask-scroll"],
     ["/rides/offer/o", "offer-scroll"],
     ["/rides/request/q", "request-scroll"],
+    ["/rides/ride/d", "ride-scroll"],
   ]) {
     await go(path);
     await screen.findByTestId(testID);
     sweep();
   }
+});
+
+test("a ride on its day: the driver's, with its addresses, refusals and the website step", async () => {
+  const RIDE = ride("d", soon(), "arrived", {
+    role: "driver",
+    passengerNames: ["Test Child"],
+    pickupLocationId: "l1",
+    dropoffLocationId: "l2",
+    nextStatuses: ["picked_up", "no_show", "cancelled"],
+  });
+  jest.spyOn(Linking, "canOpenURL").mockResolvedValue(true);
+  routes["/api/v1/locations/l1/view"] = () => ok({ location: { label: "Home", address: "1 Test Way" } });
+  routes["/api/v1/locations/l2/view"] = refusal;
+  routes["/api/v1/rides/d/status"] = refusal;
+  await ridesTab(overview({ rides: [RIDE] }));
+  await go("/rides/ride/d");
+  await screen.findByRole("button", { name: t("stepPickedUp") });
+  sweep();
+  await press(t("showPickupAddress"));
+  await screen.findByRole("button", { name: t("openInGoogleMaps") });
+  await press(t("showDropoffAddress"));
+  await screen.findByText("Not You.");
+  await press(t("stepPickedUp"));
+  await screen.findByText(t("confirmOnWebsite"));
+  sweep();
+});
+
+test.each([
+  ["with seats to change", "driver", t("saveSeats")],
+  ["from the rider's side", "rider", t("riderConfirmed")],
+] as const)("a ride %s", async (_name, role, shows) => {
+  await ridesTab(overview({ rides: [ride("d", soon(), "confirmed", { role, nextStatuses: ["cancelled"] })] }));
+  await go("/rides/ride/d");
+  await screen.findByText(shows);
+  sweep();
+});
+
+test("a ride that's gone", async () => {
+  await ridesTab();
+  await go("/rides/ride/gone");
+  await screen.findByText(t("rideGone"));
+  sweep();
 });
 
 test("asking for a ride, for the family and for a helped child, and refused", async () => {

@@ -32,7 +32,11 @@ const config: ExpoConfig = {
     supportsTablet: false,
     associatedDomains: passkeyDomains(apiBaseUrl),
     entitlements: { "com.apple.developer.devicecheck.appattest-environment": "production" },
-    infoPlist: { NSFaceIDUsageDescription: "Use Face ID to Unlock BandWagon" },
+    infoPlist: {
+      NSFaceIDUsageDescription: "Use Face ID to Unlock BandWagon",
+      // Lets the app ask iOS whether Google Maps is there, to offer it for an address.
+      LSApplicationQueriesSchemes: ["comgooglemaps"],
+    },
     config: { usesNonExemptEncryption: false },
   },
   plugins: [

@@ -12,6 +12,7 @@ export default function RidesLayout() {
       <Stack.Screen name="ask" options={{ title: t("askForRide") }} />
       <Stack.Screen name="offer/[id]" options={{ title: t("offerRide") }} />
       <Stack.Screen name="request/[id]" options={{ title: t("rideRequest") }} />
+      <Stack.Screen name="ride/[id]" options={{ title: t("rideWithoutEvent") }} />
     </Stack>
   );
 }

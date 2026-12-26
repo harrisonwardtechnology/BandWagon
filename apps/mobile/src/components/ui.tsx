@@ -99,12 +99,14 @@ type ButtonProps = {
   onPress: () => void;
   disabled?: boolean;
   plain?: boolean;
+  /** For the one main step, easy to hit in a parked car. */
+  large?: boolean;
   /** For VoiceOver, when the words on the button don't say enough on their own. */
   accessibilityLabel?: string;
 };
 
 /** `plain` is the quieter text-only kind. */
-export function Button({ label, onPress, disabled = false, plain = false, accessibilityLabel = label }: ButtonProps) {
+export function Button({ label, onPress, disabled = false, plain = false, large = false, accessibilityLabel = label }: ButtonProps) {
   const colors = useColors();
   return (
     <Pressable
@@ -113,9 +115,9 @@ export function Button({ label, onPress, disabled = false, plain = false, access
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={[styles.button, !plain && { backgroundColor: colors.accent }, disabled && styles.disabled]}
+      style={[styles.button, large && styles.large, !plain && { backgroundColor: colors.accent }, disabled && styles.disabled]}
     >
-      <Text style={[styles.buttonText, { color: plain ? colors.title : colors.onAccent }, plain && styles.underlined]}>
+      <Text style={[styles.buttonText, { color: plain ? colors.title : colors.onAccent }, plain && styles.underlined, large && styles.largeText]}>
         {label}
       </Text>
     </Pressable>
@@ -154,6 +156,8 @@ const styles = StyleSheet.create({
   input: { minHeight: 44, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, fontSize: 17 },
   button: { minHeight: 44, minWidth: 44, borderRadius: 12, paddingHorizontal: 24, paddingVertical: 12, justifyContent: "center" },
   buttonText: { fontSize: 17, fontWeight: "600", textAlign: "center" },
+  large: { minHeight: 72 },
+  largeText: { fontSize: 24, fontWeight: "700" },
   underlined: { textDecorationLine: "underline" },
   disabled: { opacity: 0.5 },
   link: { minHeight: 44, minWidth: 44, justifyContent: "center" },

@@ -14,7 +14,7 @@ const KEY_CHARACTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123
  * Tells one tap from another. It isn't a credential: the server only looks at it
  * after the sign-in token and only for that account, so Math.random is enough.
  */
-const newKey = () =>
+export const newKey = () =>
   Array.from({ length: 32 }, () => KEY_CHARACTERS[Math.floor(Math.random() * KEY_CHARACTERS.length)]).join("");
 
 /** Enough to see that a body changed, without keeping an address or a note somebody typed. */
