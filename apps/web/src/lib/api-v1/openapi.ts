@@ -5,8 +5,8 @@ import { zodToJsonSchema } from "zod-to-json-schema";
 import type { V1Method } from "./route-methods.ts";
 import {
   accountResponse, attestChallengeResponse, attestRegisterRequest, clientErrorRequest, codeRequest, codeRequestResponse, codeVerifyRequest, codeVerifyResponse,
-  dashboardResponse, deletionRequest, deletionResponse, devicesResponse, exportResponse, okResponse, openApiResponse, passkeyOptionsResponse, passkeyRegisterRequest,
-  passkeyRegisterResponse, passkeyVerifyRequest, pingResponse, problem, rideApprovalRequest, rideOfferRequest, rideRequestRequest, sessionResponse,
+  dashboardResponse, deletionRequest, deletionResponse, devicesResponse, exportResponse, locationViewRequest, locationViewResponse, okResponse, openApiResponse, passkeyOptionsResponse, passkeyRegisterRequest,
+  passkeyRegisterResponse, passkeyVerifyRequest, pingResponse, problem, rideApprovalRequest, rideOfferRequest, rideRequestRequest, rideSeatsRequest, rideStatusRequest, sessionResponse,
 } from "./schemas.ts";
 
 type V1Route = {
@@ -47,6 +47,9 @@ export const v1Routes: V1Route[] = [
   { method: "POST", path: "/api/v1/ride-requests/{id}/approval", operationId: "approveRideRequest", summary: "Approve or decline a ride request that is waiting", auth: "session", organization: true, request: rideApprovalRequest, response: dashboardResponse },
   { method: "POST", path: "/api/v1/ride-requests/{id}/offers", operationId: "offerRide", summary: "Offer seats on another family's ride request", auth: "session", organization: true, request: rideOfferRequest, response: dashboardResponse },
   { method: "POST", path: "/api/v1/ride-requests/{id}/offers/{offerId}/accept", operationId: "acceptRideOffer", summary: "Accept a driver's offer", auth: "session", organization: true, response: dashboardResponse },
+  { method: "POST", path: "/api/v1/rides/{id}/status", operationId: "setRideStatus", summary: "Move a ride to its next status, or cancel it", auth: "session", organization: true, request: rideStatusRequest, response: dashboardResponse },
+  { method: "PUT", path: "/api/v1/rides/{id}/seats", operationId: "setRideSeats", summary: "Change how many seats a driver's ride has", auth: "session", organization: true, request: rideSeatsRequest, response: dashboardResponse },
+  { method: "POST", path: "/api/v1/locations/{id}/view", operationId: "viewLocation", summary: "See the exact address of a ride's pickup or drop-off place, which is recorded", auth: "session", organization: true, request: locationViewRequest, response: locationViewResponse },
   { method: "GET", path: "/api/v1/ping", operationId: "ping", summary: "Check a sign-in and a community", auth: "session", organization: true, response: pingResponse },
   { method: "POST", path: "/api/v1/client-errors", operationId: "reportProblem", summary: "Report a problem in the app", auth: "none", organization: false, optionalSignIn: true, request: clientErrorRequest, response: okResponse },
   { method: "GET", path: "/api/v1/openapi.json", operationId: "getOpenApiDocument", summary: "This document", auth: "none", organization: false, response: openApiResponse },

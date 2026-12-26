@@ -1,0 +1,31 @@
+import { badInput } from "@/lib/api-v1/policy";
+import { driverOnly } from "@/lib/api-v1/ride-errors";
+import { callersRow } from "@/lib/api-v1/ride-guards";
+import { rideRoute } from "@/lib/api-v1/ride-route";
+import { rideOverview } from "@/lib/api-v1/rides-overview";
+import { rideSeatsRequest } from "@/lib/api-v1/schemas";
+import { getDb } from "@/lib/db";
+import { updateRideSeatsAsCurrentUser } from "@/lib/product";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+/** The overview says how many seats are left, not how many there are. */
+async function alreadyHasSeats(rideId: string, seats: number) {
+  const result = await getDb()!.query("select 1 from rides where id=$1 and capacity_snapshot=$2", [rideId, seats]);
+  return result.rows.length > 0;
+}
+
+/** Changes how many seats the driver's ride has, as the website does, and answers with the overview. */
+export const PUT = rideRoute({ auth: "session", organization: true }, async ({ identity, organizationId, body, params }) => {
+  const input = rideSeatsRequest.safeParse(body);
+  if (!input.success) throw badInput();
+
+  const mine = await rideOverview(identity!, organizationId!);
+  const ride = callersRow(mine, "rides", params.id);
+  if (ride.role !== "driver") throw driverOnly();
+  if (await alreadyHasSeats(ride.id, input.data.seats)) return { dashboard: mine };
+
+  await updateRideSeatsAsCurrentUser(identity!, { rideId: ride.id, seats: input.data.seats, organizationScopeId: organizationId });
+  return { dashboard: await rideOverview(identity!, organizationId!) };
+});

@@ -2,7 +2,8 @@
 // before it calls the library. The library's refusals can't be told apart once
 // they're worded: some would say that an ID exists but isn't the caller's to act
 // on. Keep imports relative so tests can load this file.
-import { rideNotFound } from "./ride-errors.ts";
+import { canActorTransitionRide, canTransitionRide, type RideStatus } from "../ride-policy.ts";
+import { driverOnly, rideNotFound, wrongStep } from "./ride-errors.ts";
 import type { RideOverview } from "./ride-overview-map.ts";
 
 type ListName = Exclude<keyof RideOverview, "driver">;
@@ -27,4 +28,30 @@ export function callersOffer(request: RideOverview["requests"][number], id: stri
   const offer = request.offers.find((entry) => entry.id === wanted);
   if (!offer) throw rideNotFound();
   return offer;
+}
+
+/**
+ * Refuses a status the overview doesn't offer this person, with the answer the
+ * library's own refusal would get. The library says it in a different order, so
+ * it isn't asked.
+ */
+export function assertMayGoTo(ride: RideOverview["rides"][number], toStatus: RideStatus): void {
+  if (ride.nextStatuses.includes(toStatus)) return;
+  if (ride.role !== "driver" && !canActorTransitionRide({ actorIsDriver: false, actorManagesPrimary: true, toStatus })) throw driverOnly();
+  if (!canTransitionRide(ride.status, toStatus)) throw wrongStep();
+  // A family that shares the carpool can't cancel it for everyone.
+  throw rideNotFound();
+}
+
+/**
+ * The pickup or drop-off place with this ID on one of the caller's rides, or on
+ * the one ride they named, or the not_found answer. `rideId` is null when they
+ * didn't name one.
+ */
+export function callersLocation(overview: RideOverview, id: string, rideId?: string): { locationId: string; rideId: string | null } {
+  const wanted = id.toLowerCase();
+  const named = rideId === undefined ? null : callersRow(overview, "rides", rideId);
+  const found = (named ? [named] : overview.rides).some((ride) => ride.pickupLocationId === wanted || ride.dropoffLocationId === wanted);
+  if (!found) throw rideNotFound();
+  return { locationId: wanted, rideId: named?.id ?? null };
 }

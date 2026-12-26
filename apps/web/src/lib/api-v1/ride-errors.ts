@@ -20,6 +20,16 @@ const DRIVER_SETUP: Answer = ["not_allowed", "Finish Your Driver Setup on the We
 export const driverSetupNeeded = () => new V1Problem(...DRIVER_SETUP);
 const PICKUP_CHECK: Answer = ["not_allowed", "This Pickup Needs to Be Checked First"];
 const DRIVER_ONLY: Answer = ["not_allowed", "Only the Driver Can Do That"];
+/** For a rider who presses a driver's button on a ride of their own. */
+export const driverOnly = () => new V1Problem(...DRIVER_ONLY);
+const WRONG_STEP: Answer = ["bad_request", "This Ride Can't Change That Way Right Now"];
+/** For a status the ride can't go to from the one it has. */
+export const wrongStep = () => new V1Problem(...WRONG_STEP);
+const WRONG_STEP_PATTERN = /^Invalid ride transition: \w+ -> \w+$/;
+/** Whether the library refused a status because of the one the ride already has. */
+export const isWrongStep = (error: unknown) => error instanceof Error && WRONG_STEP_PATTERN.test(error.message);
+/** For someone on the ride whom the library doesn't show the exact address to. */
+export const addressNotShared = () => new V1Problem("not_allowed", "The Exact Address Isn't Available to You Yet");
 const NEEDS_GUARDIAN: Answer = ["not_allowed", "A Parent or Guardian Needs to Approve This Ride First"];
 const REQUEST_CLOSED: Answer = ["bad_request", "That Ride Request Isn't Open Anymore"];
 const DRIVER_CANNOT_DRIVE: Answer = ["bad_request", "That Driver Can't Drive Right Now. Choose Another Offer."];
@@ -136,7 +146,7 @@ const ANSWERS = new Map<string, Answer>(Object.entries({
 /** The messages with something filled in. Each is matched from start to end. */
 const FILLED_IN: readonly (readonly [RegExp, Answer])[] = [
   [/^Driver is not eligible for this organization: .+$/, DRIVER_SETUP],
-  [/^Invalid ride transition: \w+ -> \w+$/, ["bad_request", "This Ride Can't Change That Way Right Now"]],
+  [WRONG_STEP_PATTERN, WRONG_STEP],
   [/^This carpool already has \d+ seats taken or offered$/, ["bad_request", "Those Seats Are Already Taken or Offered"]],
   [/^This invitation was sent to .+\. Sign in with that (email|verified phone number) to accept it\.$/, WEBSITE_INVITE],
 ];

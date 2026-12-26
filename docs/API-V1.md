@@ -158,6 +158,7 @@ None of the API's answers may be cached. Each one carries `cache-control: no-sto
 - **Passkey sign-ins:** one registered key can start 20 an hour, when the gate is set to `enforce`.
 - **Adding a passkey:** 10 tries an hour for each account, shared with the website.
 - **Data exports:** 5 an hour for each account through the app.
+- **Exact addresses:** 30 views an hour for each account. If Redis is down, views are let through, because a driver needs the address on ride day, and each one is still recorded.
 - **Problem reports:** 20 an hour for each account, or for each registered key when nobody is signed in. With the gate off, reports with neither share 60 an hour. If Redis is down, reports are let through.
 - **Everyone together:** `APP_SIGNIN_DAILY_CAP` codes a day through the app, 2000 when it's blank. The first code past half of that each day sends one error report, "App sign-in codes passed half of the daily cap", with nothing personal in it.
 
@@ -190,6 +191,9 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 | POST | `/api/v1/ride-requests/{id}/approval` | Yes | Yes | Approves or declines a waiting request |
 | POST | `/api/v1/ride-requests/{id}/offers` | Yes | Yes | Offers seats on another family's request |
 | POST | `/api/v1/ride-requests/{id}/offers/{offerId}/accept` | Yes | Yes | Accepts a driver's offer |
+| POST | `/api/v1/rides/{id}/status` | Yes | Yes | Moves a ride to its next status, or cancels it |
+| PUT | `/api/v1/rides/{id}/seats` | Yes | Yes | Changes how many seats a driver's ride has |
+| POST | `/api/v1/locations/{id}/view` | Yes | Yes | Shows one exact address, and records it |
 | GET | `/api/v1/ping` | Yes | Yes | Checks a sign-in and a community |
 | POST | `/api/v1/client-errors` | No | No | Reports a problem in the app |
 | GET | `/api/v1/openapi.json` | No | No | The OpenAPI document |
@@ -211,7 +215,7 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 
 - **Events.** An event marked for a group or kept private isn't shown to anyone here, and neither are the open requests and carpools for it. Nothing on the website records which group an event is for yet. A family still sees its own requests and rides for such an event.
 - **Names.** `passengerNames` on a ride holds the family's own riders. The driver, and anyone else the website's Safety page names the rider to, also gets the ride's first rider while the ride is active. Families sharing a carpool don't see each other. `passengerName` on an open request is null, because the website doesn't name a rider to a driver before a match.
-- **Places.** A family's pickup and drop-off places are private, so answers hold a general area for them at most. `locationName` on an event is different: it's the event's own venue, in the words the website shows the same members, and it can be a street address. `pickupLocationId` and `dropoffLocationId` are IDs only, and are null when the place is another family's.
+- **Places.** A family's pickup and drop-off places are private, so the overview holds a general area for them at most. The exact address comes from [one route only](#seeing-an-exact-address). `locationName` on an event is different: it's the event's own venue, in the words the website shows the same members, and it can be a street address. `pickupLocationId` and `dropoffLocationId` are IDs only, and are null when the place is another family's.
 - **Buttons.** `nextStatuses` lists what this person may do next with a ride, from the same rules the server applies. The app shows those and no others. When `pickupVerificationRequired` is true, `picked_up` still needs the pickup check first.
 - **Driving.** `driver.ready` asks the same database function that refuses an offer from someone who isn't cleared to drive.
 
@@ -231,7 +235,7 @@ Both routes call what the website calls, and both answer `{ "dashboard": ... }`,
 | `pickupNote`, `dropoffNote` | No | One line of at most 500 characters |
 | `pickupAddress`, `dropoffAddress` | No | One line of at most 300 characters |
 
-- **Addresses and Notes.** They're trimmed, and control characters are refused, line breaks included. An address is looked up and stored privately, as on the website. No answer repeats an address or a note.
+- **Addresses and Notes.** They're trimmed, and control characters are refused, line breaks included. An address is looked up and stored privately, as on the website. This route never repeats an address or a note.
 - **Each Call Asks Again.** Sending the same ride twice makes two requests, as on the website, so the app should send it once.
 
 `POST /api/v1/ride-requests/{id}/approval` takes `{ "approve": true }` or `false` for a request whose `needsApproval` is true. Sending the same answer again changes nothing and answers 200. Any other request, and the opposite answer to one already given, is `not_found`.
@@ -253,6 +257,35 @@ Both routes call what the website calls and answer `{ "dashboard": ... }`.
 - **Offering Again.** As on the website, a second offer on the same request from the same driver replaces the first one's seats, note and time, and the family is told again.
 
 `POST /api/v1/ride-requests/{id}/offers/{offerId}/accept` takes no body. `{id}` is one of the overview's `requests` and `{offerId}` one of that request's `offers`. Accepting an offer that's already accepted changes nothing and answers 200, and two taps at once still make one ride. An offer that was passed over is no longer listed, so it's `not_found`. If the driver has stopped being cleared since offering, the answer is "That Driver Can't Drive Right Now. Choose Another Offer."
+
+## Ride Day
+
+Both routes call what the website calls and answer `{ "dashboard": ... }`. `{id}` is one of the overview's `rides`.
+
+`POST /api/v1/rides/{id}/status` is every ride day button.
+
+| Field | Needed | What It Takes |
+| --- | --- | --- |
+| `toStatus` | Yes | `driver_en_route`, `arrived`, `picked_up`, `completed`, `cancelled` or `no_show` |
+| `reason` | No | One line of at most 300 characters. No answer repeats it |
+
+- **Which Buttons.** Send only what the ride's `nextStatuses` lists. A driver's step sent by a rider is `not_allowed` with "Only the Driver Can Do That". A step that skips ahead or goes back is `bad_request` with "This Ride Can't Change That Way Right Now". A family that shares the carpool but didn't start it can't cancel it for everyone, and gets `not_found`.
+- **Two Taps.** Sending the status the ride already has answers 200, changes nothing and alerts no one. Two taps at once make one change and one set of alerts, and both answer 200.
+- **After Cancelling.** A ride the family cancelled leaves its overview. The same person cancelling it again still gets 200.
+- **Checked Pickups.** When the pickup has to be checked first, `picked_up` is `not_allowed` with "This Pickup Needs to Be Checked First".
+
+`PUT /api/v1/rides/{id}/seats` takes `{ "seats": 4 }`, from 1 to 8. It counts every seat for riders in the car, the taken ones included, while the overview's `remainingSeats` is what's left. Only the driver can change it, before leaving, and not below what's taken or offered. The number the ride already has answers 200 and changes nothing.
+
+## Seeing an Exact Address
+
+`POST /api/v1/locations/{id}/view` is the only route that returns the exact address of a family's pickup or drop-off place, and each view is recorded: who asked, for which place and ride, when, and whether it was shown. It calls what the website's View Pickup and View Drop-Off buttons call. The one other place an address appears is `GET /api/v1/account/export`, the person's own data download, which holds the places they saved themself.
+
+- `{id}` is a `pickupLocationId` or `dropoffLocationId` from the overview's `rides`. Any other ID is `not_found`, and nothing is recorded.
+- The body is `{ "rideId": "..." }`, or at least `{}`. A driver has to send `rideId`, and the place has to be on that ride. The person whose place it is can leave it out.
+- The answer is `{ "location": { "label", "address", "latitude", "longitude" } }`. The coordinates are left out when none are stored, and `label` can be null.
+- Someone on the ride who may not see the address gets `not_allowed` with "The Exact Address Isn't Available to You Yet". That try is recorded too.
+- An account can ask 30 times in a clock hour. Every try with a well formed body counts, refused ones too. After that the answer is `too_many_requests` with `retry-after`.
+- The app should ask only when the person taps to see the address, and not store or log it. The server doesn't put it in any log or error report.
 
 ## Ride Errors
 

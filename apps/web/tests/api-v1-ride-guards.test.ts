@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { callersRow } from "../src/lib/api-v1/ride-guards.ts";
+import { assertMayGoTo, callersLocation, callersRow } from "../src/lib/api-v1/ride-guards.ts";
 import { rideProblem } from "../src/lib/api-v1/ride-errors.ts";
+import { RIDE_STATUSES } from "../src/lib/ride-policy.ts";
 import type { RideOverview } from "../src/lib/api-v1/ride-overview-map.ts";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "a")}`;
@@ -41,4 +42,43 @@ test("any other ID is not found, in the words used for one that doesn't exist", 
   }
   // A carpool goes by its ride, and a place in line by its own ID.
   refused("waitlists", uuid(8));
+});
+
+type Ride = RideOverview["rides"][number];
+const refusal = (libraryMessage: string) => {
+  const { code, message } = rideProblem(new Error(libraryMessage))!;
+  return { name: "V1Problem", code, message };
+};
+
+test("a status the overview offers is let through", () => {
+  const ride = { status: "confirmed", role: "driver", nextStatuses: ["driver_en_route", "cancelled", "no_show"] } as unknown as Ride;
+  for (const toStatus of ride.nextStatuses) assert.doesNotThrow(() => assertMayGoTo(ride, toStatus));
+});
+
+test("any other status is refused in the words the library's own refusal gets", () => {
+  const driverOnly = refusal("Only the assigned driver can perform this ride update");
+  const wrongStep = refusal("Invalid ride transition: confirmed -> completed");
+  assert.deepEqual([driverOnly.code, wrongStep.code], ["not_allowed", "bad_request"]);
+
+  const rider = { status: "confirmed", role: "rider", nextStatuses: ["cancelled"] } as unknown as Ride;
+  for (const toStatus of RIDE_STATUSES.filter((status) => status !== "confirmed" && status !== "cancelled")) assert.throws(() => assertMayGoTo(rider, toStatus), driverOnly, toStatus);
+
+  const driver = { status: "confirmed", role: "driver", nextStatuses: ["driver_en_route", "cancelled", "no_show"] } as unknown as Ride;
+  for (const toStatus of ["arrived", "picked_up", "completed"] as const) assert.throws(() => assertMayGoTo(driver, toStatus), wrongStep, toStatus);
+  assert.throws(() => assertMayGoTo({ ...rider, status: "completed", nextStatuses: [] }, "cancelled"), wrongStep);
+
+  // Another family in a shared carpool, who can't cancel it for everyone.
+  assert.throws(() => assertMayGoTo({ ...rider, nextStatuses: [] }, "cancelled"), refusal("Person is not authorized to update this ride"));
+});
+
+test("a place is found only on the caller's own rides, and only on the ride that was named", () => {
+  const rides = [
+    { id: uuid(20), pickupLocationId: uuid(21), dropoffLocationId: uuid(22) },
+    { id: uuid(30), pickupLocationId: uuid(31), dropoffLocationId: null },
+  ];
+  const mine = { rides } as unknown as RideOverview;
+  assert.deepEqual(callersLocation(mine, uuid(21).toUpperCase()), { locationId: uuid(21), rideId: null });
+  assert.deepEqual(callersLocation(mine, uuid(22), uuid(20).toUpperCase()), { locationId: uuid(22), rideId: uuid(20) });
+  const missing = refusal("Location not found");
+  for (const [id, rideId] of [[uuid(99)], [uuid(20)], [""], ["null"], [uuid(31), uuid(20)], [uuid(21), uuid(99)]]) assert.throws(() => callersLocation(mine, id, rideId), missing, `${id} ${rideId}`);
 });

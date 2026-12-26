@@ -4,7 +4,7 @@ import test from "node:test";
 import ts from "typescript";
 import { buildOpenApiDocument, v1Routes } from "../src/lib/api-v1/openapi.ts";
 import { matchV1Route, v1Methods } from "../src/lib/api-v1/route-methods.ts";
-import { clientErrorRequest, codeRequest, codeVerifyRequest, passkeyRegisterRequest, passkeyVerifyRequest, rideApprovalRequest, rideRequestRequest } from "../src/lib/api-v1/schemas.ts";
+import { clientErrorRequest, codeRequest, codeVerifyRequest, passkeyRegisterRequest, passkeyVerifyRequest, locationViewRequest, locationViewResponse, rideApprovalRequest, rideRequestRequest, rideSeatsRequest, rideStatusRequest } from "../src/lib/api-v1/schemas.ts";
 
 const api = new URL("../src/app/api/v1/", import.meta.url);
 /** Answers every path that isn't a route, so it isn't in the document. */
@@ -115,7 +115,7 @@ test("IDs are marked as UUIDs", () => {
   assert.equal(code.properties.challengeId.format, "uuid");
   assert.equal(doc.paths["/api/v1/auth/code/request"].post.responses["200"].content["application/json"].schema.properties.challengeId.format, "uuid");
   const inPath = v1Routes.filter((route) => route.path.includes("{id}"));
-  assert.equal(inPath.length, 5);
+  assert.equal(inPath.length, 8);
   for (const route of inPath) {
     const parameters = doc.paths[route.path][route.method.toLowerCase()].parameters.filter((p: any) => p.in === "path");
     const names = route.path.includes("{offerId}") ? ["id", "offerId"] : ["id"];
@@ -232,4 +232,31 @@ test("approving a ride takes a yes or no and nothing else", () => {
   assert.equal(accepts({ approve: true }), true);
   assert.equal(accepts({ approve: false }), true);
   for (const wrong of [{}, null, { approve: "true" }, { approve: true, rideRequestId: "x" }]) assert.equal(accepts(wrong), false, JSON.stringify(wrong));
+});
+
+test("a ride day change takes only the listed fields, within their limits", () => {
+  const status = (value: unknown) => rideStatusRequest.safeParse(value).success;
+  for (const toStatus of ["driver_en_route", "arrived", "picked_up", "completed", "cancelled", "no_show"]) assert.equal(status({ toStatus, reason: "a".repeat(300) }), true, toStatus);
+  for (const wrong of [null, {}, { toStatus: "confirmed" }, { toStatus: "arrived", reason: "a".repeat(301) }, { toStatus: "arrived", reason: "one\ntwo" }, { toStatus: "arrived", rideId: "x" }]) {
+    assert.equal(status(wrong), false, JSON.stringify(wrong));
+  }
+  const seats = (value: unknown) => rideSeatsRequest.safeParse(value).success;
+  for (const count of [1, 8]) assert.equal(seats({ seats: count }), true);
+  for (const wrong of [null, {}, { seats: 0 }, { seats: 9 }, { seats: 1.5 }, { seats: "2" }, { seats: 2, rideId: "x" }]) assert.equal(seats(wrong), false, JSON.stringify(wrong));
+});
+
+test("only the location view's answer has a place for an address or coordinates", () => {
+  const rideId = "00000000-0000-4000-8000-000000000000";
+  assert.equal(locationViewRequest.safeParse({}).success, true);
+  assert.equal(locationViewRequest.safeParse({ rideId }).success, true);
+  for (const wrong of [null, { rideId: "x" }, { rideId, actorPersonId: rideId }]) assert.equal(locationViewRequest.safeParse(wrong).success, false);
+
+  const location = { label: "Pickup", address: "1 Test Way" };
+  assert.equal(locationViewResponse.safeParse({ location }).success, true);
+  assert.equal(locationViewResponse.safeParse({ location: { ...location, latitude: 33, longitude: -97 } }).success, true);
+  assert.equal(locationViewResponse.safeParse({ location: { ...location, generalizedArea: "Flower Mound, TX" } }).success, false);
+
+  const doc = buildOpenApiDocument() as any;
+  const withPlace = v1Routes.filter((route) => /"(address|latitude|longitude)":/.test(JSON.stringify(doc.paths[route.path][route.method.toLowerCase()].responses["200"])));
+  assert.deepEqual(withPlace.map((route) => route.path), ["/api/v1/locations/{id}/view"]);
 });

@@ -1,9 +1,11 @@
 import crypto from "node:crypto";
 import { test, expect, request, type APIRequestContext } from "@playwright/test";
 import { POST as askForRide } from "../src/app/api/v1/ride-requests/route";
+import { POST as setStatus } from "../src/app/api/v1/rides/[id]/status/route";
 import { V1Problem } from "../src/lib/api-v1/policy";
 import { rideRoute } from "../src/lib/api-v1/ride-route";
-import { dashboardResponse } from "../src/lib/api-v1/schemas";
+import { dashboardResponse, locationViewResponse } from "../src/lib/api-v1/schemas";
+import { encryptSensitive } from "../src/lib/data-security";
 import { bearer, createV1Seeds } from "./v1-seeds";
 
 // Request API only: these tests never open a browser page. They need a session
@@ -693,4 +695,329 @@ test("one community's request and offer IDs do nothing under the other's header"
   const wrongAccept = await accept(parentInBoth, asked, row.id, otherOrg);
   expect([wrongAccept.status, wrongAccept.text]).toEqual([404, madeUp.text]);
   expect(await matchState(asked)).toEqual(before);
+});
+
+// ---- Ride day ----
+
+const DRIVER_ONLY = { error: { code: "not_allowed", message: "Only the Driver Can Do That" } };
+const WRONG_STEP = { error: { code: "bad_request", message: "This Ride Can't Change That Way Right Now" } };
+
+const move = (person: Person, rideId: string, toStatus: string, more: Record<string, unknown> = {}, organizationId = org) =>
+  send(person, `/api/v1/rides/${rideId}/status`, { toStatus, ...more }, organizationId);
+
+async function setSeats(person: Person, rideId: string, data: Record<string, unknown>, organizationId = org) {
+  const res = await api.put(`/api/v1/rides/${rideId}/seats`, { headers: inCommunity(person.token, organizationId), data });
+  const text = await res.text();
+  return { status: res.status(), text, body: JSON.parse(text) };
+}
+
+/** A confirmed ride for one new child of this parent, with a driver of its own and three seats. */
+async function seedRideDay(who: string, guardian = parent) {
+  const wheel = await seedPerson(`${who} Driver`);
+  const request = await seedOpenRequest(`${who} Child`, guardian);
+  const id = await seedRide(org, event, request, wheel.account);
+  await pool.query("update rides set capacity_snapshot=3 where id=$1", [id]);
+  return { id, request, driver: wheel };
+}
+
+/** Everything a status or seat change writes to the ride. */
+const rideState = async (rideId: string) => (await pool.query(
+  `select r.status,r.capacity_snapshot as seats,r.updated_at,
+          (select count(*)::int from ride_status_events e where e.ride_id=r.id and e.event_type='ride_status_changed') as changes,
+          (select count(*)::int from ride_status_events e where e.ride_id=r.id and e.event_type='ride_capacity_changed') as seat_changes
+     from rides r where r.id=$1`,
+  [rideId],
+)).rows[0];
+
+const rideIn = (dashboard: { rides: { id: string }[] }, rideId: string) => dashboard.rides.find((r) => r.id === rideId);
+
+test("a driver takes a ride from On My Way to Complete, and the rider sees each step", async () => {
+  const day = await seedRideDay("Whole Day");
+  const steps = [["driver_en_route", ["arrived", "cancelled"]], ["arrived", ["picked_up", "cancelled", "no_show"]], ["picked_up", ["completed", "cancelled"]], ["completed", []]] as const;
+  for (const [index, [toStatus, next]] of steps.entries()) {
+    const answer = await move(day.driver, day.id.toUpperCase(), toStatus);
+    expect(answer.status).toBe(200);
+    expect(dashboardResponse.parse(answer.body)).toEqual(answer.body);
+    expect(rideIn(answer.body.dashboard, day.id)).toMatchObject({ status: toStatus, role: "driver", nextStatuses: next });
+    expect(rideIn(await overview(parent), day.id)).toMatchObject({ status: toStatus, role: "rider" });
+    const after = await rideState(day.id);
+    expect(after).toMatchObject({ status: toStatus, changes: index + 1 });
+
+    const again = await move(day.driver, day.id, toStatus);
+    expect([again.status, again.body]).toEqual([200, answer.body]);
+    expect(await rideState(day.id)).toEqual(after);
+  }
+});
+
+test("a rider can't press the driver's buttons, and no one can skip a step", async () => {
+  const day = await seedRideDay("Buttons");
+  const before = await rideState(day.id);
+  for (const toStatus of ["driver_en_route", "arrived", "picked_up", "completed", "no_show"]) {
+    const refused = await move(parent, day.id, toStatus, { reason: NOTE });
+    expect([refused.status, refused.body]).toEqual([403, DRIVER_ONLY]);
+  }
+  for (const toStatus of ["arrived", "picked_up", "completed"]) {
+    const refused = await move(day.driver, day.id, toStatus);
+    expect([refused.status, refused.body]).toEqual([400, WRONG_STEP]);
+  }
+  for (const body of [{ toStatus: "confirmed" }, { toStatus: "driver_en_route", reason: `${NOTE}${"x".repeat(300)}` }, { toStatus: "driver_en_route", actorPersonId: day.driver.id }]) {
+    const refused = await send(day.driver, `/api/v1/rides/${day.id}/status`, body);
+    expect([refused.status, refused.body.error.message]).toEqual([400, "Check what you entered and try again."]);
+  }
+  expect(await rideState(day.id)).toEqual(before);
+});
+
+test("a family sharing a carpool can't cancel it for everyone", async () => {
+  const day = await seedRideDay("Shared");
+  await seatInRide(day.id, await seedOpenRequest("Shares A Seat", neighbor));
+  const before = await rideState(day.id);
+  const refused = await move(neighbor, day.id, "cancelled");
+  expect([refused.status, refused.body]).toEqual([404, NOT_FOUND]);
+  // And the driver can't end it as a no show for everyone.
+  const noShow = await move(day.driver, day.id, "no_show");
+  expect([noShow.status, noShow.body.error.message]).toEqual([400, "This Carpool Has More Than One Rider, So It Can't End as a No Show"]);
+  expect(await rideState(day.id)).toEqual(before);
+});
+
+test("a pickup that needs checking can't be marked picked up before it is", async () => {
+  const day = await seedRideDay("Checked");
+  await pool.query("update guardian_relationships set require_verified_pickup=true where minor_person_id=(select passenger_person_id from ride_requests where id=$1)", [day.request]);
+  await move(day.driver, day.id, "driver_en_route");
+  const here = await move(day.driver, day.id, "arrived");
+  expect(rideIn(here.body.dashboard, day.id)).toMatchObject({ pickupVerificationRequired: true });
+  const before = await rideState(day.id);
+  const refused = await move(day.driver, day.id, "picked_up");
+  expect([refused.status, refused.body]).toEqual([403, { error: { code: "not_allowed", message: "This Pickup Needs to Be Checked First" } }]);
+  expect(await rideState(day.id)).toEqual(before);
+
+  await pool.query(
+    `insert into ride_pickup_handshakes(ride_id,organization_id,driver_person_id,passenger_person_id,initiated_by_person_id,token_hash,fallback_code_hash,phrase_color,phrase_word,phrase_icon,status,verified_at,expires_at)
+     select $1,organization_id,$2,passenger_person_id,$2,$3,'x','teal','kite','star','verified',now(),now()+interval '1 hour' from ride_requests where id=$4`,
+    [day.id, day.driver.id, `e2e-${crypto.randomUUID()}`, day.request],
+  );
+  expect((await move(day.driver, day.id, "picked_up")).status).toBe(200);
+});
+
+/**
+ * Fires the same status twice in this process, with the ride's row held until both
+ * calls have passed the route's checks and wait in the library. Notifications go to
+ * the job table here, so they can be counted and none is sent.
+ */
+async function raceStatus(person: Person, rideId: string, toStatus: string) {
+  const realDelivery = process.env.NOTIFICATION_DELIVERY;
+  process.env.NOTIFICATION_DELIVERY = "queue";
+  const tap = async () => {
+    const res = await setStatus(new Request(`${baseURL}/api/v1/rides/${rideId}/status`, { method: "POST", headers: inCommunity(person.token), body: JSON.stringify({ toStatus }) }), { params: Promise.resolve({ id: rideId }) });
+    return { status: res.status, body: await res.json() };
+  };
+  const lock = await pool.connect();
+  try {
+    let both;
+    try {
+      await lock.query("begin");
+      await lock.query("select 1 from rides where id=$1 for update", [rideId]);
+      both = Promise.all([tap(), tap()]);
+      await expect.poll(async () => (await pool.query(
+        "select count(*)::int as count from pg_stat_activity where datname=current_database() and wait_event_type='Lock' and query like 'select r.*,rr.requester_person_id%for update'",
+      )).rows[0].count, { timeout: 30_000 }).toBe(2);
+    } finally {
+      await lock.query("rollback");
+      lock.release();
+    }
+    return await both;
+  } finally {
+    if (realDelivery === undefined) delete process.env.NOTIFICATION_DELIVERY;
+    else process.env.NOTIFICATION_DELIVERY = realDelivery;
+  }
+}
+
+/** Takes the notifications waiting for these people out of the job table. */
+const takeAlerts = async (personIds: string[]) =>
+  (await pool.query("delete from background_jobs where kind='notification.deliver' and payload->>'personId'=any($1::text[]) returning payload->>'personId' as person,payload->>'body' as body", [personIds])).rows;
+
+test("two taps on On My Way change the ride once, alert once, and are both answered", async () => {
+  const family = await seedPerson("Raced Family");
+  const day = await seedRideDay("Raced Day", family);
+  const answers = await raceStatus(day.driver, day.id, "driver_en_route");
+  expect(answers.map((answer) => answer.status)).toEqual([200, 200]);
+  for (const answer of answers) expect(rideIn(answer.body.dashboard, day.id)).toMatchObject({ status: "driver_en_route" });
+  expect(await rideState(day.id)).toMatchObject({ status: "driver_en_route", changes: 1 });
+  expect(await takeAlerts([family.id, day.driver.id])).toEqual([{ person: family.id, body: "Your driver is on the way." }]);
+});
+
+test("a family cancels a ride once, however often they tap", async () => {
+  const family = await seedPerson("Cancelling Family");
+  const day = await seedRideDay("Cancelled Once", family);
+  const yes = await move(family, day.id, "cancelled", { reason: NOTE });
+  expect(yes.status).toBe(200);
+  expect((await pool.query("select cancellation_reason from rides where id=$1", [day.id])).rows[0].cancellation_reason).toBe(NOTE);
+  const after = await rideState(day.id);
+  expect(after).toMatchObject({ status: "cancelled", changes: 1 });
+  // A cancelled ride leaves the family's overview, and the same tap again is still not an error.
+  expect(rideIn(yes.body.dashboard, day.id)).toBeUndefined();
+  const again = await move(family, day.id, "cancelled", { reason: NOTE });
+  expect([again.status, again.body]).toEqual([200, yes.body]);
+  expect((await move(neighbor, day.id, "cancelled")).body).toEqual(NOT_FOUND);
+  expect((await move(family, day.id, "driver_en_route")).body).toEqual(NOT_FOUND);
+  expect(await rideState(day.id)).toEqual(after);
+
+  const raced = await seedRideDay("Cancelled Together", family);
+  expect((await raceStatus(family, raced.id, "cancelled")).map((answer) => answer.status)).toEqual([200, 200]);
+  expect(await rideState(raced.id)).toMatchObject({ status: "cancelled", changes: 1 });
+  expect((await takeAlerts([family.id, raced.driver.id])).map((alert) => alert.person).sort()).toEqual([family.id, raced.driver.id].sort());
+});
+
+test("a driver changes the seats, and the same number again changes nothing", async () => {
+  const day = await seedRideDay("Seats");
+  const answer = await setSeats(day.driver, day.id.toUpperCase(), { seats: 5 });
+  expect(answer.status).toBe(200);
+  expect(dashboardResponse.parse(answer.body)).toEqual(answer.body);
+  expect(rideIn(answer.body.dashboard, day.id)).toMatchObject({ remainingSeats: 4 });
+  const after = await rideState(day.id);
+  expect(after).toMatchObject({ seats: 5, seat_changes: 1 });
+  const again = await setSeats(day.driver, day.id, { seats: 5 });
+  expect([again.status, again.body]).toEqual([200, answer.body]);
+
+  const rider = await setSeats(parent, day.id, { seats: 2 });
+  expect([rider.status, rider.body]).toEqual([403, DRIVER_ONLY]);
+  for (const body of [{ seats: 0 }, { seats: 9 }, { seats: "2" }, { seats: 2, rideId: day.id }]) expect((await setSeats(day.driver, day.id, body)).status).toBe(400);
+  expect(await rideState(day.id)).toEqual(after);
+
+  await seatInRide(day.id, await seedOpenRequest("Second Seat", neighbor));
+  await pool.query("update rides set seats_reserved=2 where id=$1", [day.id]);
+  const taken = await setSeats(day.driver, day.id, { seats: 1 });
+  expect([taken.status, taken.body.error.message]).toEqual([400, "Those Seats Are Already Taken or Offered"]);
+  await move(day.driver, day.id, "driver_en_route");
+  const late = await setSeats(day.driver, day.id, { seats: 4 });
+  expect([late.status, late.body.error.message]).toEqual([400, "Seats Can Only Change Before the Driver Leaves"]);
+  expect(await rideState(day.id)).toMatchObject({ seats: 5, seat_changes: 1 });
+});
+
+// ---- The one answer that holds an exact address ----
+
+async function view(person: Person, locationId: string, data: Record<string, unknown> = {}, organizationId = org) {
+  const res = await api.post(`/api/v1/locations/${locationId}/view`, { headers: inCommunity(person.token, organizationId), data });
+  expect(res.headers()["cache-control"]).toBe("no-store, private");
+  expect(res.headers()["x-robots-tag"]).toBe("noindex, nofollow");
+  const text = await res.text();
+  if (res.status() !== 200) for (const secret of [ADDRESS, SECRET, "33.0146", "-97.0969"]) expect(text).not.toContain(secret);
+  return { status: res.status(), text, body: JSON.parse(text), retryAfter: Number(res.headers()["retry-after"]) };
+}
+
+const viewsOf = async (locationId: string) =>
+  (await pool.query("select ride_id,actor_person_id,access_type,granted,metadata from location_access_events where private_location_id=$1 order by id", [locationId])).rows;
+
+/** A ride with a pickup place that has coordinates, and a drop-off place that has none. */
+async function seedPlaces(who: string) {
+  const day = await seedRideDay(who);
+  const place = async (label: string, latitude: string | null, longitude: string | null) => (await pool.query(
+    `insert into private_locations(organization_id,owner_person_id,label,address_ciphertext,latitude_ciphertext,longitude_ciphertext,generalized_area) values($1,$2,$3,$4,$5,$6,'Flower Mound, TX') returning id`,
+    [org, parent.id, label, encryptSensitive(`${label} ${ADDRESS}`), latitude && encryptSensitive(latitude), longitude && encryptSensitive(longitude)],
+  )).rows[0].id as string;
+  const pickup = await place("Pickup", "33.0146", "-97.0969");
+  const dropoff = await place("Drop-off", null, null);
+  await pool.query("update ride_requests set pickup_location_id=$2,dropoff_location_id=$3 where id=$1", [day.request, pickup, dropoff]);
+  return { ...day, pickup, dropoff };
+}
+
+test("the driver sees the exact address, with only the listed fields, and each view is recorded", async () => {
+  const day = await seedPlaces("Viewed");
+  const seen = await view(day.driver, day.pickup.toUpperCase(), { rideId: day.id.toUpperCase() });
+  expect(seen.status).toBe(200);
+  expect(locationViewResponse.parse(seen.body)).toEqual(seen.body);
+  expect(seen.body).toEqual({ location: { label: "Pickup", address: `Pickup ${ADDRESS}`, latitude: 33.0146, longitude: -97.0969 } });
+  expect(await viewsOf(day.pickup)).toEqual([{ ride_id: day.id, actor_person_id: day.driver.id, access_type: "exact_address", granted: true, metadata: { reason: "matched_driver" } }]);
+
+  const other = await view(day.driver, day.dropoff, { rideId: day.id });
+  expect([other.status, other.body]).toEqual([200, { location: { label: "Drop-off", address: `Drop-off ${ADDRESS}` } }]);
+  // It's the family's own place, so they don't have to say which ride it's for.
+  expect((await view(parent, day.pickup)).status).toBe(200);
+  expect(await viewsOf(day.pickup)).toHaveLength(2);
+  // The overview still has only the general area and the IDs.
+  for (const person of [parent, day.driver]) expect((await overview(person)).text).not.toContain(ADDRESS);
+});
+
+test("someone with no tie to the ride gets the answer for a made-up place, and nothing is recorded", async () => {
+  const day = await seedPlaces("Not Viewed");
+  const another = await seedPlaces("Another Ride");
+  await seatInRide(day.id, await seedOpenRequest("Rides Along", neighbor));
+  const madeUp = await view(neighbor, crypto.randomUUID(), { rideId: day.id });
+  expect([madeUp.status, madeUp.body]).toEqual([404, NOT_FOUND]);
+  const refusals = [
+    await view(groupMember, day.pickup, { rideId: day.id }),
+    await view(groupMember, day.pickup),
+    // In the same carpool, but it's another family's place.
+    await view(neighbor, day.pickup, { rideId: day.id }),
+    await view(another.driver, day.pickup, { rideId: another.id }),
+    await view(day.driver, day.pickup, { rideId: another.id }),
+    await view(day.driver, day.pickup, { rideId: crypto.randomUUID() }),
+  ];
+  for (const refused of refusals) expect([refused.status, refused.text]).toEqual([404, madeUp.text]);
+  for (const body of [{ rideId: "x" }, { rideId: day.id, actorPersonId: day.driver.id }]) expect((await view(day.driver, day.pickup, body)).status).toBe(400);
+  expect(await viewsOf(day.pickup)).toEqual([]);
+});
+
+test("a person on the ride whom the library doesn't let see the address is told so, and the try is recorded", async () => {
+  const day = await seedPlaces("Kept Private");
+  const words = { error: { code: "not_allowed", message: "The Exact Address Isn't Available to You Yet" } };
+  // As on the website, the driver has to say which ride it's for.
+  const noRide = await view(day.driver, day.pickup);
+  expect([noRide.status, noRide.body]).toEqual([403, words]);
+  await pool.query("update private_locations set reveal_policy='never' where id=$1", [day.pickup]);
+  const never = await view(day.driver, day.pickup, { rideId: day.id });
+  expect([never.status, never.body]).toEqual([403, words]);
+  expect((await viewsOf(day.pickup)).map((row) => [row.granted, row.metadata.reason])).toEqual([[false, "ride_required"], [false, "policy_never"]]);
+});
+
+test("a stored address that can't be opened is reported without anything from it", async () => {
+  // Seeded with plain text where the encrypted address belongs.
+  const answer = await view(driver, rideLocation, { rideId: ride });
+  expect([answer.status, answer.body]).toEqual([500, { error: { code: "server_problem", message: "Something went wrong. Try again." } }]);
+  const reports = (await pool.query("delete from application_errors where route_path='/api/v1/locations/[id]/view' returning *")).rows;
+  expect(reports).toHaveLength(1);
+  for (const secret of [SECRET, rideLocation, ride, driver.id]) expect(JSON.stringify(reports)).not.toContain(secret);
+});
+
+test("the 31st location view in an hour is refused, and other people's go on", async () => {
+  test.skip(!process.env.REDIS_URL, "needs Redis");
+  test.setTimeout(150_000);
+  // The limit counts by clock hour. Don't start in the last minute of one.
+  const secondsLeft = 3600 - (Date.now() / 1000) % 3600;
+  if (secondsLeft < 60) await new Promise((resolve) => setTimeout(resolve, (secondsLeft + 0.5) * 1000));
+  const day = await seedPlaces("Viewed Often");
+  for (let i = 0; i < 30; i++) expect((await view(day.driver, day.pickup, { rideId: day.id })).status).toBe(200);
+  const refused = await view(day.driver, day.pickup, { rideId: day.id });
+  expect([refused.status, refused.body.error.code]).toEqual([429, "too_many_requests"]);
+  expect(refused.retryAfter).toBeGreaterThan(0);
+  expect(await viewsOf(day.pickup)).toHaveLength(30);
+  // Its own count: the driver's other buttons still work.
+  expect((await move(day.driver, day.id, "driver_en_route")).status).toBe(200);
+  expect((await view(parent, day.pickup)).status).toBe(200);
+});
+
+test("a stranger, and the other community's header, get the same answer for a real ride as for a made-up one", async () => {
+  const both = await seedPerson("Rides Both");
+  await pool.query("insert into memberships(organization_id,person_id,role,status,membership_source) values($1,$2,'member','active','e2e')", [otherOrg, both.id]);
+  const theirs = await seedOpenRequest("Rides Both Child", parent);
+  const mine = await seedRide(org, event, theirs, both.account);
+  await pool.query("update ride_requests set pickup_location_id=$2 where id=$1", [theirs, rideLocation]);
+  const before = await rideState(mine);
+  const viewsBefore = await viewsOf(rideLocation);
+  for (const [person, organizationId] of [[neighbor, org], [both, otherOrg]] as const) {
+    const madeUp = await move(person, crypto.randomUUID(), "driver_en_route", {}, organizationId);
+    expect([madeUp.status, madeUp.body]).toEqual([404, NOT_FOUND]);
+    const refusals = [
+      // A step the ride could take, one it couldn't, and one a rider could.
+      ...await Promise.all(["driver_en_route", "completed", "cancelled"].map((toStatus) => move(person, mine, toStatus, {}, organizationId))),
+      await move(person, "not-an-id", "cancelled", {}, organizationId),
+      await setSeats(person, mine, { seats: 2 }, organizationId),
+      await setSeats(person, crypto.randomUUID(), { seats: 2 }, organizationId),
+      await view(person, rideLocation, { rideId: mine }, organizationId),
+    ];
+    for (const refused of refusals) expect([refused.status, refused.text]).toEqual([404, madeUp.text]);
+  }
+  expect(await rideState(mine)).toEqual(before);
+  expect(await viewsOf(rideLocation)).toEqual(viewsBefore);
+  // Under the right header the same person is the driver.
+  expect((await move(both, mine, "driver_en_route")).status).toBe(200);
 });

@@ -79,6 +79,19 @@ export const rideOfferRequest = z.object({
   proposedPickupAt: moment.optional(),
 }).strict();
 
+export const rideStatusRequest = z.object({
+  toStatus: z.enum(RIDE_STATUSES).exclude(["confirmed"]).describe("One of the ride's nextStatuses. The status it already has changes nothing."),
+  reason: typed(300).optional().describe("Kept with the ride. No answer repeats it."),
+}).strict();
+
+export const rideSeatsRequest = z.object({
+  seats: z.number().int().min(1).max(8).describe("Every seat for riders in the car, the taken ones included."),
+}).strict();
+
+export const locationViewRequest = z.object({
+  rideId: id.optional().describe("The ride the place is for. A driver has to send it."),
+}).strict();
+
 // ---- Answers ----
 
 export const pingResponse = z.object({ ok: z.literal(true), organizationId: id }).strict();
@@ -249,6 +262,16 @@ export const rideOverviewSchema = z.object({
 }).strict();
 
 export const dashboardResponse = z.object({ dashboard: rideOverviewSchema }).strict();
+
+/** The only ride answer that holds an exact address. Each view is recorded. */
+export const locationViewResponse = z.object({
+  location: z.object({
+    label: z.string().nullable(),
+    address: z.string().describe("The exact address. Show it when asked, and don't store or log it."),
+    latitude: z.number().optional(),
+    longitude: z.number().optional(),
+  }).strict(),
+}).strict();
 
 export const openApiResponse = z.record(z.unknown());
 

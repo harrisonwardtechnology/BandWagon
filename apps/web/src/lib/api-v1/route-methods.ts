@@ -3,7 +3,7 @@
 // path. A unit test keeps it the same as the table in openapi.ts, which is too
 // big to load in the middleware. No imports, so tests can load this file directly.
 
-export type V1Method = "GET" | "POST" | "DELETE";
+export type V1Method = "GET" | "POST" | "PUT" | "DELETE";
 
 export const v1Methods: Record<string, readonly V1Method[]> = {
   "/api/v1/account": ["GET"],
@@ -20,6 +20,7 @@ export const v1Methods: Record<string, readonly V1Method[]> = {
   "/api/v1/dashboard": ["GET"],
   "/api/v1/devices": ["GET"],
   "/api/v1/devices/[id]": ["DELETE"],
+  "/api/v1/locations/[id]/view": ["POST"],
   "/api/v1/openapi.json": ["GET"],
   "/api/v1/passkeys/options": ["POST"],
   "/api/v1/passkeys/verify": ["POST"],
@@ -28,6 +29,8 @@ export const v1Methods: Record<string, readonly V1Method[]> = {
   "/api/v1/ride-requests/[id]/approval": ["POST"],
   "/api/v1/ride-requests/[id]/offers": ["POST"],
   "/api/v1/ride-requests/[id]/offers/[offerId]/accept": ["POST"],
+  "/api/v1/rides/[id]/seats": ["PUT"],
+  "/api/v1/rides/[id]/status": ["POST"],
   "/api/v1/session": ["GET", "DELETE"],
 };
 
