@@ -12,6 +12,12 @@
 - **New notification type** `rider_checked_in` (important: push, then email, with a text only for people who chose texts for more than critical alerts).
 - **New dependency:** `jsqr` 1.4.0 (Apache-2.0, no dependencies of its own), loaded only when the camera opens.
 
+### Bills and Renewals Check
+
+- **New private health route: `GET /api/health/upkeep`.** Checks the renewal date of the `APP_URL` domain and any in `WATCH_DOMAINS` (public RDAP), and whether GitHub actually ran the last build on `GITHUB_BRANCH` (read-only `GITHUB_STATUS_TOKEN`). Names billing in plain words when GitHub never started the jobs. 200 when all is well, 503 when something is red, cached 6 hours. A plain 404 unless the request carries `Authorization: Bearer <UPKEEP_TOKEN>` (24+ characters, constant-time compare). `apps/web/src/lib/upkeep.ts`.
+- **Settings.** `UPKEEP_TOKEN`, `GITHUB_STATUS_TOKEN`, `GITHUB_REPO`, `GITHUB_BRANCH` and `WATCH_DOMAINS` in the compose examples, `config/env.schema.example.ts` and `docs/COOLIFY.md`. Uptime Kuma setup in `docs/operations/UPTIME-KUMA-PLAYBOOK.md`.
+- **Tests.** `tests/upkeep.test.ts` (all network mocked).
+
 ### BandWagon for iPhone: API Foundation
 
 - **App Sessions and Devices.** Migration `063_app_devices.sql` adds an `app_devices` table and marks every session as website, iPhone, or Android. A website session never works as an app session, an app session never works as the site's cookie, and removing a device ends its sessions. Website and passkey sign-in work as before.
