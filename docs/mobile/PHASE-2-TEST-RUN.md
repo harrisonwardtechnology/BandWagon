@@ -10,7 +10,7 @@ Menu names on Expo, Apple and Coolify move around. If a name here does not match
 
 - Your Windows PC
 - Your iPhone, with Face ID and a passcode set up
-- Bags 1 to 3 of the [Setup Guide](SETUP-GUIDE.md), and steps 1 to 4 of its Bag 4, so the Expo project ID is in the repo
+- All five bags of the [Setup Guide](SETUP-GUIDE.md), so the Mobile Build workflow can build and TestFlight is on your iPhone
 - Access to Coolify
 - An email address of your own for test sign-ins, and a second one for Bag 13
 - The Phase 2 app code merged and running on staging
@@ -51,25 +51,16 @@ This could not be run where the app was built, so it is run here.
 
 ## Bag 3: Build and Install
 
-This bag installs straight from Expo, not through TestFlight. A `preview` build is the one that talks to staging, and Apple's TestFlight does not take that kind of build. The **Mobile Build** workflow makes `production` builds, which talk to bandwagon.club, so do not use it for this run.
+The `staging` build talks to the staging server and installs from TestFlight.
 
-1. In PowerShell, in `apps\mobile`, register your iPhone:
+1. On GitHub, open the BandWagon repo, then **Actions**, then **Mobile Build**.
+2. Tap **Run Workflow**. Leave the branch on `main`, set the profile to **staging**, and tap **Run Workflow** again.
+3. Open the run and check it did not say **iPhone build skipped**.
+4. On expo.dev, wait for the build to show **Finished**. About 15 to 30 minutes is normal.
+5. In App Store Connect, open BandWagon, then **TestFlight**, and wait for the build to finish processing.
+6. On your iPhone, open **TestFlight** and tap **Install** or **Update** beside BandWagon. Note the build number.
 
-   ```powershell
-   eas device:create
-   ```
-
-2. Choose the website option. Open the link it gives you on your iPhone and install the profile it offers. The iPhone may ask you to finish in **Settings**.
-3. Back in PowerShell, start the build:
-
-   ```powershell
-   eas build --platform ios --profile preview
-   ```
-
-4. Sign in to Apple when it asks, and let Expo create the certificate and profile. Pick your iPhone if it asks which devices to include.
-5. Wait for the build to finish. About 15 to 30 minutes is normal. A newly registered iPhone on a new Apple membership can take a day or more before a build will include it.
-6. On your iPhone, open the build's install link and tap **Install**.
-7. If the iPhone asks for Developer Mode, open **Settings**, **Privacy & Security**, **Developer Mode**, turn it on and restart.
+This staging build shares the app record with production builds, so offer only one of them to outside testers at a time, and never pick a staging build for an App Store release.
 
 **Check:** BandWagon opens and shows **Sign In**. There is no sign of a crash or a blank screen.
 
@@ -185,14 +176,16 @@ If you see **Sort These Out First** instead, that account still has something th
 
 ## Bag 14: Delete the App, Reinstall, Sign In Again
 
-The iPhone can keep an app's saved sign-in even after the app is deleted, so sign out first. Deleting the app does destroy its security key, and this bag proves the app makes a new one.
+The iPhone keeps an app's saved sign-in after the app is deleted. BandWagon clears it the first time it opens after an install, and this bag proves it.
 
-1. Open **Account** and tap **Sign Out**.
+1. Open **Account** and check you are signed in. Turn on **Face ID Lock**. Do not sign out.
 2. Delete BandWagon from your iPhone.
-3. Open the install link from Bag 3 again and install it.
-4. Open BandWagon and sign in with a code.
+3. Open **TestFlight** and install BandWagon again.
+4. Open BandWagon. Look at what it shows.
+5. Sign in with a code, then open **Account**.
+6. Under **Your Phones**, you may see the old install still listed. Tap **Remove** beside the one that does not say **This iPhone**.
 
-**Check:** Sign-in worked the first time you tried, with no "This Copy of BandWagon Can't Be Checked" message. If **Face ID Lock** was on, it may still be on.
+**Check:** Step 4 showed **Sign In**, with no Face ID question and no lock. Sign-in worked the first time, with no "This Copy of BandWagon Can't Be Checked" message, and **Face ID Lock** was off.
 
 ## Bag 15: Try to Get a Code Without an iPhone
 

@@ -4,10 +4,10 @@
 import * as SecureStore from "expo-secure-store";
 
 import type { CodeRequestResponse, CodeVerifyResponse } from "../api/types";
+import { KEYS } from "../session/keys";
 import { signInDevice } from "./device";
 import { signedPost } from "./signed";
 
-const PENDING = "bandwagon.pendingCode";
 /** How long the server takes a code. */
 export const CODE_LIFE_MS = 10 * 60_000;
 
@@ -36,12 +36,12 @@ export async function clearPending(): Promise<void> {
   pending = null;
   address = null;
   // A challenge left behind stops working by itself.
-  await SecureStore.deleteItemAsync(PENDING).catch(() => {});
+  await SecureStore.deleteItemAsync(KEYS.pendingCode).catch(() => {});
 }
 
 /** The code still waiting to be typed, or null. */
 export async function readPending(): Promise<PendingCode | null> {
-  const found = pending ?? parsePending(await SecureStore.getItemAsync(PENDING).catch(() => null));
+  const found = pending ?? parsePending(await SecureStore.getItemAsync(KEYS.pendingCode).catch(() => null));
   if (found && stillGood(found)) return (pending = found);
   await clearPending();
   return null;
@@ -52,7 +52,7 @@ export async function requestCode(identifier: string): Promise<{ challengeId: st
   pending = { challengeId, issuedAt: Date.now() };
   address = identifier;
   // The code is already on its way, so a Keychain that fails only loses the reopen.
-  await SecureStore.setItemAsync(PENDING, JSON.stringify(pending), {
+  await SecureStore.setItemAsync(KEYS.pendingCode, JSON.stringify(pending), {
     keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
   }).catch(() => {});
   return { challengeId };

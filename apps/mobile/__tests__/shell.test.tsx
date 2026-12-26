@@ -12,6 +12,8 @@ jest.mock("expo-secure-store", () => ({
   setItemAsync: jest.fn(async (key: string, value: string) => void mockStore.set(key, value)),
   deleteItemAsync: jest.fn(async (key: string) => void mockStore.delete(key)),
 }));
+// This phone has run the app before. A first start is fresh-install.test.tsx's job.
+jest.mock("../src/session/freshInstall", () => ({ clearIfFreshInstall: async () => {} }));
 jest.mock("../src/config", () => ({ apiBaseUrl: () => "https://bandwagon.club" }));
 jest.mock("react-native-passkeys", () => ({}));
 // Sign In only offers its buttons on an iPhone that can pass the app check.

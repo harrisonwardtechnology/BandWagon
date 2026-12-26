@@ -90,9 +90,44 @@ test("the iPhone build starts by hand only and skips cleanly without a token", a
   assert.doesNotMatch(wf, /pull_request|pull_request_target|push:|schedule:/);
   assert.doesNotMatch(wf, /macos/);
   assert.match(wf, /::notice title=iPhone build skipped::.*EXPO_TOKEN/);
-  assert.match(wf, /eas build --platform ios --profile production --non-interactive --no-wait --auto-submit/);
+  assert.match(wf, /eas build --platform ios --profile "\$BUILD_PROFILE" --non-interactive --no-wait --auto-submit/);
   assert.match(wf, /permissions:\s+contents: read/);
   assert.match(wf, /^\s+if: steps\.config\.outputs\.configured == 'true'$/m);
+});
+
+/** The shell of the step that starts the build, without the YAML indentation. */
+async function buildStepScript() {
+  const workflow = await readFile(new URL("../../../.github/workflows/mobile-build.yml", import.meta.url), "utf8");
+  const step = workflow.slice(workflow.indexOf("- name: Start the iPhone build"));
+  const run = step.slice(step.indexOf("run: |") + "run: |".length);
+  return { workflow, step, script: run.split("\n").map((line) => line.replace(/^ {10}/, "")).join("\n") };
+}
+
+test("the iPhone build offers production or staging, and the choice never enters the script unchecked", async () => {
+  const { workflow, step } = await buildStepScript();
+  assert.match(
+    workflow,
+    /workflow_dispatch:\s+inputs:\s+profile:\s+description: .+\s+type: choice\s+options:\s+- production\s+- staging\s+default: production\s/,
+  );
+  assert.match(step, /BUILD_PROFILE: \$\{\{ inputs\.profile \}\}/);
+  // The only place the input appears is that env: line.
+  assert.equal(workflow.match(/inputs\./g)?.length, 1);
+});
+
+test("only the two known profiles reach eas build", { skip: noBash }, async () => {
+  const { script } = await buildStepScript();
+  // eas is replaced by a function that prints what it was asked for.
+  const run = (profile: string) =>
+    execFileSync("bash", ["-e", "-c", `eas() { echo "eas $*"; }\n${script}`], {
+      env: { ...process.env, BUILD_PROFILE: profile },
+      encoding: "utf8",
+    });
+  for (const profile of ["production", "staging"]) {
+    assert.equal(run(profile).trim(), `eas build --platform ios --profile ${profile} --non-interactive --no-wait --auto-submit`);
+  }
+  for (const profile of ["", "preview", "Staging", "staging production", "production|staging", "$(echo staging)", "staging; echo no"]) {
+    assert.throws(() => run(profile), (error: { stdout: string }) => !/^eas /m.test(error.stdout), profile);
+  }
 });
 
 test("mobile checks also run when the build workflow or the mobile docs change, and run the guard tests", async () => {

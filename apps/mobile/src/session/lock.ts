@@ -3,10 +3,8 @@ import * as LocalAuthentication from "expo-local-authentication";
 import * as SecureStore from "expo-secure-store";
 
 import { t } from "../strings";
+import { KEYS } from "./keys";
 import { withSystemSheet } from "./sheets";
-
-/** One of the two plain settings kept on the phone. */
-const SETTING = "bandwagon.faceIdLock";
 
 /** With the lock on, the app locks when the person comes back after this long. */
 export const LOCK_AFTER_MS = 60_000;
@@ -18,7 +16,7 @@ export const lockIsOn = () => on;
 
 export async function lockEnabled(): Promise<boolean> {
   try {
-    on = (await SecureStore.getItemAsync(SETTING)) === "on";
+    on = (await SecureStore.getItemAsync(KEYS.faceIdLock)) === "on";
   } catch (error) {
     // Unknown counts as on, so the account is never shown by mistake.
     on = true;
@@ -41,9 +39,9 @@ export async function setLockEnabled(enable: boolean): Promise<LockChange> {
     const ready = (await LocalAuthentication.hasHardwareAsync()) && (await LocalAuthentication.isEnrolledAsync());
     if (!ready) return "noFaceId";
     if (!(await unlock())) return "refused";
-    await SecureStore.setItemAsync(SETTING, "on", { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
+    await SecureStore.setItemAsync(KEYS.faceIdLock, "on", { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
   } else {
-    await SecureStore.deleteItemAsync(SETTING);
+    await SecureStore.deleteItemAsync(KEYS.faceIdLock);
   }
   on = enable;
   return "done";

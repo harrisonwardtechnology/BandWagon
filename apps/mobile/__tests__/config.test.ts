@@ -64,6 +64,27 @@ test("new packages are pinned exactly", () => {
   }
 });
 
+test("the staging profile is a store build, for TestFlight, that talks to staging", () => {
+  const { staging, production } = eas.build;
+  // The same as production apart from the server: no "distribution", so it can go to TestFlight.
+  expect(staging).toEqual({ ...production, env: { EXPO_PUBLIC_API_BASE_URL: "https://staging.bandwagon.club" } });
+  expect(staging).not.toHaveProperty("distribution");
+  // --auto-submit looks for a submit profile with the build profile's name.
+  expect(eas.submit.staging).toEqual({ extends: "production" });
+
+  const before = process.env.EXPO_PUBLIC_API_BASE_URL;
+  process.env.EXPO_PUBLIC_API_BASE_URL = staging.env.EXPO_PUBLIC_API_BASE_URL;
+  try {
+    jest.isolateModules(() => {
+      const fresh = jest.requireActual<{ default: typeof config }>("../app.config").default;
+      expect(fresh.ios?.associatedDomains).toContain("webcredentials:staging.bandwagon.club");
+    });
+  } finally {
+    if (before === undefined) delete process.env.EXPO_PUBLIC_API_BASE_URL;
+    else process.env.EXPO_PUBLIC_API_BASE_URL = before;
+  }
+});
+
 const PRODUCT = "webcredentials:bandwagon.club";
 
 test.each([

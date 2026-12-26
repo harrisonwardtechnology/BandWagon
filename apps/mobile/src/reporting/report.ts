@@ -6,6 +6,7 @@ import { request } from "../api/client";
 import { ApiError } from "../api/problem";
 import { deviceInfo } from "../auth/device";
 import { storedKeyId } from "../integrity/attest";
+import { clearIfFreshInstall } from "../session/freshInstall";
 import { readToken } from "../session/store";
 import { scrub } from "./scrub";
 
@@ -32,6 +33,8 @@ async function send(error: unknown, screen: string) {
   if (error instanceof ApiError && EXPECTED.includes(error.problem.code)) return;
   if (!underTheLimit()) return;
 
+  // A report can come before the session has started.
+  await clearIfFreshInstall();
   const token = await readToken().catch(() => null);
   const headers: Record<string, string> = {};
   if (!token) {

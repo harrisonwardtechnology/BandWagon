@@ -56,7 +56,9 @@ Make signed-in requests with `authedRequest()` from `src/session/store.ts`. It a
 
 Before something slow or left waiting, such as a download or an alert with a destructive button, take `sessionPass()` from the same file, and check it before going on. It turns false once the app locks or signs out.
 
-The Keychain holds the token, the ID of the last community picked and whether the Face ID lock is on (plus a pending sign-in code's challenge, below).
+The Keychain holds the token, the ID of the last community picked and whether the Face ID lock is on (plus a pending sign-in code's challenge, below, and the App Attest key's ID). `src/session/keys.ts` lists every key, and a test fails when one is used that isn't listed.
+
+The Keychain outlives deleting the app. `clearIfFreshInstall()` in `src/session/freshInstall.ts` wipes every listed key on the first start after an install, which it knows by a missing empty file in the documents folder. Await it before reading the Keychain at start. If that file can't be read or written, nothing is wiped.
 
 ## Signing In
 
@@ -116,6 +118,9 @@ The screens are in `src/app/(app)/account/`, under the iPhone's own header with 
 | --- | --- |
 | `preview` | `https://staging.bandwagon.club` |
 | `production` | `https://bandwagon.club` |
+| `staging` | `https://staging.bandwagon.club` |
+
+`staging` is a store build like `production`, so it goes to TestFlight. It shares the app record with production builds, so offer only one of them to outside testers at a time. `preview` installs from Expo's link instead.
 
 Each profile in `eas.json` sets `EXPO_PUBLIC_API_BASE_URL`. With nothing set, as in local tests, the app uses production. An address that doesn't start with `https://` stops the app at startup.
 
@@ -135,8 +140,8 @@ node --experimental-strip-types -e "import('./src/lib/api-v1/openapi.ts').then(m
 There is no Mac in the loop. Builds run on Expo's build service and land in TestFlight.
 
 - **First build:** follow the [Setup Guide](../../docs/mobile/SETUP-GUIDE.md).
-- **Trying it on staging:** follow the [Phase 2 Test Run](../../docs/mobile/PHASE-2-TEST-RUN.md). It uses a `preview` build, installed from Expo's link.
-- **Every build after that:** on GitHub, open **Actions**, pick **Mobile Build**, then **Run Workflow**.
+- **Trying it on staging:** follow the [Phase 2 Test Run](../../docs/mobile/PHASE-2-TEST-RUN.md). It uses a `staging` build, installed from TestFlight.
+- **Every build after that:** on GitHub, open **Actions**, pick **Mobile Build**, then **Run Workflow**. Pick the `production` or `staging` profile.
 
 ## House Rules
 

@@ -11,9 +11,14 @@
     "production": {
       "autoIncrement": true,
       "env": { "EXPO_PUBLIC_API_BASE_URL": "https://bandwagon.club" }
+    },
+    "staging": {
+      "autoIncrement": true,
+      "env": { "EXPO_PUBLIC_API_BASE_URL": "https://staging.bandwagon.club" }
     }
   },
   "submit": {
-    "production": {}
+    "production": {},
+    "staging": { "extends": "production" }
   }
 }

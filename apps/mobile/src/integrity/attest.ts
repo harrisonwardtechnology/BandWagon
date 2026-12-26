@@ -10,13 +10,9 @@ import * as SecureStore from "expo-secure-store";
 
 import { request } from "../api/client";
 import { ApiError, serverProblem } from "../api/problem";
+import { KEYS, type KeychainKey } from "../session/keys";
 import { t } from "../strings";
 import { signedPayload } from "./payload";
-
-/** The key the server has registered. */
-const KEY = "bandwagon.attestKeyId";
-/** A key still waiting to be attested, kept while Apple or the server can't be reached. */
-const PENDING_KEY = "bandwagon.attestPendingKeyId";
 
 const SERVER_UNAVAILABLE = "ERR_APP_INTEGRITY_SERVER_UNAVAILABLE";
 /** Signing failures that mean the phone no longer holds the key, as after a reinstall. */
@@ -28,7 +24,7 @@ const KEY_GONE = ["ERR_APP_INTEGRITY_INVALID_KEY", "ERR_APP_INTEGRITY_INVALID_IN
  */
 const APPLE_TIMEOUT_MS = 60_000;
 
-const save = (name: string, keyId: string) =>
+const save = (name: KeychainKey, keyId: string) =>
   SecureStore.setItemAsync(name, keyId, { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
 
 const errorCode = (error: unknown) => (error as { code?: unknown } | null)?.code;
@@ -63,12 +59,12 @@ function requireSupport() {
 
 /** The registered key's ID, or null. Never makes one. */
 export function storedKeyId(): Promise<string | null> {
-  return SecureStore.getItemAsync(KEY);
+  return SecureStore.getItemAsync(KEYS.attestKey);
 }
 
 /** Forgets this key, unless a newer one has already taken its place. */
 async function forgetKey(keyId: string) {
-  if ((await storedKeyId()) === keyId) await SecureStore.deleteItemAsync(KEY);
+  if ((await storedKeyId()) === keyId) await SecureStore.deleteItemAsync(KEYS.attestKey);
 }
 
 async function newChallenge(): Promise<string> {
@@ -77,12 +73,13 @@ async function newChallenge(): Promise<string> {
 }
 
 async function registerNewKey(): Promise<string> {
-  let keyId = await SecureStore.getItemAsync(PENDING_KEY);
+  // A key still waiting to be attested is kept while Apple or the server can't be reached.
+  let keyId = await SecureStore.getItemAsync(KEYS.attestPendingKey);
   if (!keyId) {
     keyId = await withTimeout(AppIntegrity.generateKeyAsync()).catch((error) => {
       throw appleProblem(error);
     });
-    await save(PENDING_KEY, keyId);
+    await save(KEYS.attestPendingKey, keyId);
   }
 
   const challenge = await newChallenge();
@@ -91,13 +88,13 @@ async function registerNewKey(): Promise<string> {
     attestation = await withTimeout(AppIntegrity.attestKeyAsync(keyId, challenge));
   } catch (error) {
     const problem = appleProblem(error);
-    if (problem.problem.code !== "unavailable") await SecureStore.deleteItemAsync(PENDING_KEY);
+    if (problem.problem.code !== "unavailable") await SecureStore.deleteItemAsync(KEYS.attestPendingKey);
     throw problem;
   }
   // Apple attests a key only once, so from here a failure means starting over with a new one.
-  await SecureStore.deleteItemAsync(PENDING_KEY);
+  await SecureStore.deleteItemAsync(KEYS.attestPendingKey);
   await request("/api/v1/attest/register", { method: "POST", body: { keyId, attestation, challenge } });
-  await save(KEY, keyId);
+  await save(KEYS.attestKey, keyId);
   return keyId;
 }
 

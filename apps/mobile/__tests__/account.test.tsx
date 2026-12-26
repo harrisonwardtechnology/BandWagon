@@ -41,6 +41,8 @@ jest.mock("expo-local-authentication", () => ({
 }));
 jest.mock("react-native-passkeys", () => ({ create: jest.fn() }));
 jest.mock("expo-application", () => ({ nativeApplicationVersion: "1.0.0", nativeBuildVersion: "7" }));
+// This phone has run the app before. A first start is fresh-install.test.tsx's job.
+jest.mock("../src/session/freshInstall", () => ({ clearIfFreshInstall: async () => {} }));
 jest.mock("../src/config", () => ({ apiBaseUrl: () => "https://bandwagon.club" }));
 jest.mock("@expo/app-integrity", () => ({ isSupported: true }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));

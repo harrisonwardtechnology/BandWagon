@@ -5,9 +5,7 @@ import * as SecureStore from "expo-secure-store";
 import { request, type RequestOptions } from "../api/client";
 import { ApiError } from "../api/problem";
 import { t } from "../strings";
-
-const TOKEN = "bandwagon.sessionToken";
-const LAST_COMMUNITY = "bandwagon.lastCommunityId";
+import { KEYS, type KeychainKey } from "./keys";
 
 let lastAccess: Promise<unknown> = Promise.resolve();
 
@@ -18,7 +16,7 @@ function inTurn<T>(work: () => Promise<T>): Promise<T> {
   return result;
 }
 
-const save = (name: string, value: string) =>
+const save = (name: KeychainKey, value: string) =>
   inTurn(() =>
     SecureStore.setItemAsync(name, value, { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY }),
   );
@@ -28,29 +26,29 @@ const save = (name: string, value: string) =>
  * no token. Throws only if the Keychain refuses all three. Call inside inTurn().
  */
 async function removeToken() {
-  const remove = () => SecureStore.deleteItemAsync(TOKEN);
+  const remove = () => SecureStore.deleteItemAsync(KEYS.sessionToken);
   await remove()
     .catch(remove)
     .catch(() =>
-      SecureStore.setItemAsync(TOKEN, "", { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY }),
+      SecureStore.setItemAsync(KEYS.sessionToken, "", { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY }),
     );
 }
 
-export const saveToken = (token: string) => save(TOKEN, token);
-export const readToken = () => inTurn(() => SecureStore.getItemAsync(TOKEN));
+export const saveToken = (token: string) => save(KEYS.sessionToken, token);
+export const readToken = () => inTurn(() => SecureStore.getItemAsync(KEYS.sessionToken));
 export const clearToken = () => inTurn(removeToken);
 
 /** Clears the token unless a newer one has taken its place. True means this call cleared it. */
 export function clearTokenIfCurrent(token: string): Promise<boolean> {
   return inTurn(async () => {
-    if ((await SecureStore.getItemAsync(TOKEN)) !== token) return false;
+    if ((await SecureStore.getItemAsync(KEYS.sessionToken)) !== token) return false;
     await removeToken();
     return true;
   });
 }
 
-export const saveLastCommunity = (id: string) => save(LAST_COMMUNITY, id);
-export const readLastCommunity = () => inTurn(() => SecureStore.getItemAsync(LAST_COMMUNITY));
+export const saveLastCommunity = (id: string) => save(KEYS.lastCommunity, id);
+export const readLastCommunity = () => inTurn(() => SecureStore.getItemAsync(KEYS.lastCommunity));
 
 let passesEnded = 0;
 

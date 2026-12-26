@@ -5,6 +5,7 @@ import { AppState } from "react-native";
 import { removeExport } from "../account/export";
 import { ApiError } from "../api/problem";
 import type { Account, Community, SessionResponse } from "../api/types";
+import { clearIfFreshInstall } from "./freshInstall";
 import { LOCK_AFTER_MS, lockEnabled, lockIsOn, unlock as askToUnlock } from "./lock";
 import {
   authedRequest,
@@ -103,6 +104,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const stopListening = onSignedOut(showSignedOut);
     const start = async () => {
       const mine = ++latest.current;
+      // A reinstall starts clean, before anything is read.
+      await clearIfFreshInstall();
       try {
         removeExport();
       } catch {
