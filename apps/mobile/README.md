@@ -15,6 +15,7 @@ The native iPhone app for BandWagon, for parents, kids and drivers. Community ad
 | `src/app/` | Screens. Every file is a route. |
 | `src/config.ts` | The server this build talks to |
 | `src/api/` | The API client, its problems and the answer types |
+| `src/integrity/` | App Attest: the phone's registered key and the headers that sign a request |
 | `src/strings/en.ts` | Every label the app shows |
 | `src/strings/index.ts` | `t(key)`, the one way screens read a label |
 | `__tests__/` | Unit tests |
@@ -28,6 +29,16 @@ npm install
 npm run typecheck
 npm test
 ```
+
+## App Attest
+
+The server only takes sign-in requests from a real copy of the app. Wrap each one in `withAttestRetry` from `src/integrity/attest.ts`, and send the same body text that was signed:
+
+```ts
+withAttestRetry((headers) => request(path, { method: "POST", bodyText, headers }), "POST", path, bodyText);
+```
+
+It registers a key the first time, signs a fresh challenge for every request, sends signed requests one at a time, and tries once more with a new key if the server answers `not_allowed`. The key's ID is kept in the Keychain. Tests mock Apple's side, so signing is only proven by a run on a real iPhone.
 
 ## Which Server a Build Uses
 
