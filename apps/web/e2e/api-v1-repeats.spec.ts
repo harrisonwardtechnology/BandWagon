@@ -204,12 +204,20 @@ test("inviting twice with one key sends one email, and its link still works", as
       expect(trustedAdultInviteResponse.parse(answer.body)).toEqual(answer.body);
     }
     expect(again.body).toEqual(first.body);
+    const rows = await pool.query("select id from household_delegate_invitations where normalized_email=$1", [invitation("gail").contact]);
+    expect(first.body.invitationId).toBe(rows.rows[0].id);
+    expect(first.body.invitations.map((row: { id: string }) => row.id)).toContain(first.body.invitationId);
     expect(sent.map((email) => email.to)).toEqual([[invitation("gail").contact]]);
     const token = sent[0].text_body.match(/\/household-invite\/([A-Za-z0-9_-]+)/)![1];
     expect((await previewDelegateInvitation(token))?.state).toBe("active");
 
     // A new tap has a new key. It replaces the first invitation, as on the website.
-    await send(inviteAdult, guardian, invitation("gail"), inviting(newKey()));
+    const replaced = await send(inviteAdult, guardian, invitation("gail"), inviting(newKey()));
+    expect(replaced.body.invitationId).not.toBe(first.body.invitationId);
+    // The first tap's repeat still names the first one, which is no longer waiting.
+    const late = await send(inviteAdult, guardian, invitation("gail"), inviting(key));
+    expect(late.body.invitationId).toBe(first.body.invitationId);
+    expect(late.body.invitations.map((row: { id: string }) => row.id)).not.toContain(first.body.invitationId);
     expect(sent).toHaveLength(2);
     expect((await previewDelegateInvitation(token))?.state).not.toBe("active");
   });
@@ -269,6 +277,7 @@ test("an invitation whose answer couldn't be read isn't sent again by a repeat",
     const again = await send(inviteAdult, guardian, invitation("unread"), sending);
     expect([again.status, again.body.emailSent]).toEqual([200, true]);
     expect(trustedAdultInviteResponse.parse(again.body)).toEqual(again.body);
+    expect(again.body.invitationId).toBe((await pool.query("select id from household_delegate_invitations where normalized_email=$1", [invitation("unread").contact])).rows[0].id);
     expect(sent).toHaveLength(1);
     expect((await pool.query("select count(*)::int as count from household_delegate_invitations where normalized_email=$1", [invitation("unread").contact])).rows[0].count).toBe(1);
     const token = sent[0].text_body.match(/\/household-invite\/([A-Za-z0-9_-]+)/)![1];
@@ -344,10 +353,13 @@ test("what's kept in Redis lasts 15 minutes and holds nothing about anyone", asy
     await withEmail(async () => { await send(inviteAdult, guardian, invitation("private"), inviting(key)); });
   });
   expect(stored).toHaveLength(2);
+  // The one ID kept is the new invitation's, a random number that names nobody.
+  const made = (await pool.query("select id from household_delegate_invitations where normalized_email=$1", [contact])).rows[0].id;
+  expect(stored.map(({ value }) => JSON.parse(value).kept.invitationId).filter(Boolean)).toEqual([made]);
   for (const { name: storedName, value, secondsLeft } of stored) {
     expect(secondsLeft).toBeGreaterThan(880);
     expect(secondsLeft).toBeLessThanOrEqual(900);
-    expect(value).toMatch(/^\{"body":"[0-9a-f]{64}","status":200,"kept":\{("emailSent":true)?\}\}$/);
+    expect(value).toMatch(/^\{"body":"[0-9a-f]{64}","status":200,"kept":\{("emailSent":true,"invitationId":"[0-9a-f-]{36}")?\}\}$/);
     expect(storedName).toMatch(/^v1:repeat:[0-9a-f]{64}$/);
     for (const secret of [runId, NOTE, contact, "example.org", key, guardian.id, guardian.account, guardian.token, child, org, event]) expect(storedName + value).not.toContain(secret);
   }

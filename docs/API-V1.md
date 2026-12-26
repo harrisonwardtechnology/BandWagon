@@ -124,12 +124,12 @@ Send JSON, no larger than 16 KB, or 8 KB for a problem report. The sign-in, App 
 Every ride and trusted adult route that isn't a `GET` takes an optional `Idempotency-Key` header, so the app can try again after a lost answer without doing something twice. Make up a new key for each tap, like a UUID, and send the same key and the same body when trying that tap again.
 
 - **The Key.** 16 to 64 letters, digits, `-` and `_`. Anything else is `bad_request` before any work. It counts for one account, community, method and path, on any of that account's phones.
-- **A Repeat.** Within 15 minutes, the same key with the same body writes nothing, sends no alert or email, and answers 200 with a fresh read of the same lists. A repeated invitation says the same `emailSent` as the first.
+- **A Repeat.** Within 15 minutes, the same key with the same body writes nothing, sends no alert or email, and answers 200 with a fresh read of the same lists. A repeated invitation says the same `emailSent` and `invitationId` as the first.
 - **A Changed Body.** The same key with another body is `bad_request` with "That was already sent with something else in it. Start again."
 - **While the First Still Runs.** The repeat waits up to 5 seconds for it. After that it's `unavailable`, so try again with the same key.
 - **After a Problem.** When the write wasn't made, because it was refused or failed, the key is given back and the next try with it runs. When the write was made and only reading its answer failed, the first try answers `server_problem` and the key stays used: the next try writes nothing and answers 200 with a fresh read. If the server stops halfway through a write, or Redis fails just after one, the key answers `unavailable` until its 15 minutes are over, because nobody can say whether the write was made. Look at the overview before using a new key.
 - **Exact Addresses.** A repeat of `POST /api/v1/locations/{id}/view` is one more look at the address, so it's checked, counted and recorded like the first.
-- **What's Kept.** Redis holds a keyed hash of the body, the status and, for an invitation, whether the email went out. It never holds a name, an address, an ID, the key or anything else that was sent.
+- **What's Kept.** Redis holds a keyed hash of the body, the status and, for an invitation, whether the email went out and the new invitation's ID, a random number that names nobody. It never holds a name, an address, any other ID, the key or anything else that was sent.
 - **When Redis Is Down.** The write goes ahead as if there were no key, the same as the limits below, and the outage is part of the same one report.
 - **Without a Key.** Nothing changes. The repeats each route already recognizes still answer 200.
 
@@ -344,6 +344,7 @@ A trusted adult is someone outside the household whom a guardian lets help with 
 | `relationshipLabel` | No | One line of at most 80 characters |
 | `endsAt` | No | An ISO date and time in UTC when their access ends |
 
+- **Which Invitation.** `invitationId` is the `id` of the invitation this call made, as in `invitations`. A repeat with the same [`Idempotency-Key`](#sending-a-write-again) gives the same one, whatever was sent since. When it isn't in `invitations`, that one is no longer waiting: it was accepted, cancelled, replaced or has expired. It's null only when the ID isn't known, on a repeat of an invitation that an earlier version of the server sent. Don't guess it from the list, which can hold another guardian's invitations.
 - **The Link Is Never Sent.** An invitation's link holds its token, so no answer has it. `emailSent` says whether the email went out. When it's false nobody has been told. Inviting the same person again on the website replaces the invitation and gives a link to share.
 - **By Email Only.** `phone` as the `contactType` is `bad_request` with "Invite by Email Here, or Use the Website to Invite by Phone Number". BandWagon never texts an invitation, so one made here would reach nobody. This try doesn't count toward the limit.
 - **Whose Child.** Every child named has to be one this person is a guardian of, in the header's community. Any other is `not_found`.

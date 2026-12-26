@@ -29,9 +29,9 @@ async function areTheirChildren(personId: string, organizationId: string, childI
   return result.rows.length === childIds.length;
 }
 
-/** Whether the email went out is only known when it's sent, so it's kept. */
+/** Whether the email went out, and which invitation was made, are only known when it's sent, so they're kept. */
 const invitedAgain: Repeat = {
-  again: async ({ identity }, { emailSent }) => ({ ...(await trustedAdults(identity!)), emailSent }),
+  again: async ({ identity }, { emailSent, invitationId = null }) => ({ ...(await trustedAdults(identity!)), emailSent, invitationId }),
 };
 
 /** Invites a trusted adult by email, as the website does. The invitation's link holds a token, so it isn't sent: only whether an email went out. */
@@ -47,9 +47,10 @@ export const POST = rideRoute({ auth: "session", organization: true, repeat: inv
   if (!(await areTheirChildren(identity!.personId, organizationId!, childIds))) throw rideNotFound();
 
   try {
-    const { emailSent } = await createDelegateInvitation(identity!, { ...input.data, childIds });
-    await wrote({ emailSent });
-    return { ...(await trustedAdults(identity!)), emailSent };
+    const { emailSent, invitation } = await createDelegateInvitation(identity!, { ...input.data, childIds });
+    const made = { emailSent, invitationId: invitation.id as string };
+    await wrote(made);
+    return { ...(await trustedAdults(identity!)), ...made };
   } catch (error) {
     // It counts the last hour and day, and doesn't say when either ends.
     if (isInviteLimit(error)) throw new TooManyRequestsError(INVITE_LIMIT_WORDS, HOUR);

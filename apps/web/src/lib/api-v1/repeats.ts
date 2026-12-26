@@ -19,8 +19,11 @@ export function parseIdempotencyKey(header: string | null): string | null {
   return header;
 }
 
-/** What a repeat can't read again from the database. Yes or no only, so nothing about a person fits. */
-export type Kept = Record<string, boolean>;
+/**
+ * What a repeat can't read again from the database. Each field is listed, so nothing
+ * about a person fits: a yes or no, and an invitation's random ID, which names nobody.
+ */
+export type Kept = { emailSent?: boolean; invitationId?: string };
 
 /** A route calls this as soon as its write is made, with what can't be read again. It never throws. */
 export type Wrote = (kept?: Kept) => Promise<void>;
