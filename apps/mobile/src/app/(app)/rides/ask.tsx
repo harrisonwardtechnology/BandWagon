@@ -1,6 +1,6 @@
 // Asking for a ride. What's typed lives in this screen only, so it's gone when the
 // screen closes, the app locks or another community is picked.
-import { router, useLocalSearchParams, useNavigation } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { StyleSheet, Text } from "react-native";
 
@@ -16,6 +16,7 @@ import { directionLabel } from "../../../rides/format";
 import { startingPickup } from "../../../rides/pickupTime";
 import { useRides } from "../../../rides/store";
 import { useRideAction } from "../../../rides/useRideAction";
+import { useStillInFront } from "../../../rides/useStillInFront";
 import { useSession } from "../../../session/SessionProvider";
 import { t } from "../../../strings";
 
@@ -30,7 +31,7 @@ function Private() {
 }
 
 function AskForm({ startEventId }: { startEventId: string | null }) {
-  const navigation = useNavigation();
+  const stillInFront = useStillInFront();
   const { overview, state, refresh } = useRides();
   const { run, busy, words } = useRideAction();
   // Undefined until the riders are listed. A null `id` is nobody, and `again` says
@@ -80,7 +81,7 @@ function AskForm({ startEventId }: { startEventId: string | null }) {
     };
     const worked = await run("ask", input, (key, communityId) => askForRide(input, key, communityId));
     // Someone who has already left the screen isn't moved again.
-    if (worked && navigation.isFocused()) router.dismissTo("/rides");
+    if (worked && stillInFront()) router.dismissTo("/rides");
   };
 
   return (

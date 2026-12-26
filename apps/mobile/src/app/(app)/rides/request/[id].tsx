@@ -1,5 +1,5 @@
 // One ride request: its offers, and a guardian's yes or no while it waits for one.
-import { router, useLocalSearchParams, useNavigation } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { Alert } from "react-native";
 
 import { Heading } from "../../../../components/rides/Card";
@@ -10,12 +10,13 @@ import { Body, Busy, Button, ErrorText, Screen } from "../../../../components/ui
 import { acceptOffer, decideRequest } from "../../../../rides/api";
 import { useRides } from "../../../../rides/store";
 import { useRideAction } from "../../../../rides/useRideAction";
+import { useStillInFront } from "../../../../rides/useStillInFront";
 import { sessionPass } from "../../../../session/store";
 import { t } from "../../../../strings";
 
 export default function RideRequest() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const navigation = useNavigation();
+  const stillInFront = useStillInFront();
   const { overview, state, refresh } = useRides();
   const { run, busy, words } = useRideAction();
   const request = overview?.requests.find((one) => one.id === id);
@@ -24,7 +25,7 @@ export default function RideRequest() {
   const mayAccept = !rider?.actingFor || rider.mayDo.includes("request_rides");
 
   const backToList = (worked: boolean) => {
-    if (worked && navigation.isFocused()) router.dismissTo("/rides");
+    if (worked && stillInFront()) router.dismissTo("/rides");
   };
 
   const accept = async (offerId: string) =>

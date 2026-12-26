@@ -9,7 +9,7 @@ import { rideDayAndTime } from "../src/rides/format";
 import { appleMapsUrl, googleMapsUrl } from "../src/rides/maps";
 import { refreshRides } from "../src/rides/store";
 import { t } from "../src/strings";
-import { overview, ride, type Part } from "../test-support/rides";
+import { openRequest, overview, request, ride, type Part } from "../test-support/rides";
 import { flat } from "../test-support/tree";
 
 const mockStore = new Map<string, string>();
@@ -65,6 +65,8 @@ type Sent = { path: string; method: string; body: unknown; key?: string; communi
 type Reply = { status: number; body: unknown };
 let sent: Sent[] = [];
 let reads = 0;
+/** The dashboard fails like a phone with no signal. */
+let offline = false;
 let now: RideOverview;
 let write: (call: Sent) => Reply | Promise<Reply>;
 let listeners: Set<(state: string) => void>;
@@ -91,6 +93,7 @@ beforeEach(() => {
   mockStore.set("bandwagon.sessionToken", "token-1");
   sent = [];
   reads = 0;
+  offline = false;
   now = overview({ rides: [CONFIRMED] });
   write = ({ path }) => (path.startsWith("/api/v1/locations/") ? place(path.includes("l2") ? DROPOFF : ADDRESS) : ok(now));
   listeners = new Set();
@@ -110,6 +113,7 @@ beforeEach(() => {
       reply = { status: 200, body: { person: { id: "me", displayName: "Test Parent", type: "adult" }, householdId: null, communities } };
     } else if (path === "/api/v1/dashboard") {
       reads += 1;
+      if (offline) throw new TypeError("Network request failed");
       reply = ok(now);
     } else {
       const call = {
@@ -274,6 +278,59 @@ describe("the ride day buttons", () => {
     expect(day().queryByText("This Pickup Needs to Be Checked First")).toBeNull();
     expect(day().queryByText(t("confirmOnWebsite"))).toBeNull();
     noButton(t("openRidesOnWebsite"));
+  });
+
+  test("a refusal that has gone stays gone, through a failed read and once the ride leaves", async () => {
+    const WORDS = "This Pickup Needs to Be Checked First";
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
+    write = refused("not_allowed", WORDS);
+    await open(ARRIVED);
+    await press("Picked Up");
+    await day().findByText(WORDS);
+    const read = () => act(async () => void (await refreshRides("north")));
+    now = overview({ rides: [drive("picked_up", ["completed"])] });
+    await read();
+    expect(day().queryByText(WORDS)).toBeNull();
+    offline = true;
+    await read();
+    expect(day().getByRole("header", { name: t("youAreOffline") })).toBeTruthy();
+    expect(day().queryByText(WORDS)).toBeNull();
+    offline = false;
+    now = overview();
+    await read();
+    expect(day().getByText(t("rideGone"))).toBeTruthy();
+    expect(day().queryByText(WORDS)).toBeNull();
+    expect(announce.mock.calls.filter(([said]) => said === WORDS)).toHaveLength(1);
+  });
+
+  test("a refusal still shows once the ride has gone, since it may say why", async () => {
+    await open();
+    write = () => {
+      now = overview();
+      return refused("not_found", "That Ride Isn't Available")();
+    };
+    await press("On My Way");
+    expect(await day().findByText(t("rideGone"))).toBeTruthy();
+    expect(day().getByText("That Ride Isn't Available")).toBeTruthy();
+  });
+
+  test.each([
+    ["while the alert is up", true],
+    ["while it's being sent", false],
+  ])("a refused cancel is shown when the ride moved on %s", async (_name, before) => {
+    const alert = alerts();
+    await open();
+    await press("Cancel Ride");
+    const finish = later();
+    const moveOn = async () => {
+      now = overview({ rides: [ON_THE_WAY] });
+      await act(async () => void (await refreshRides("north")));
+    };
+    if (before) await moveOn();
+    await choose(alert, "Cancel Ride");
+    if (!before) await moveOn();
+    await finish(refused("bad_request", "Too Late to Cancel")());
+    expect(await day().findByText("Too Late to Cancel")).toBeTruthy();
   });
 
   test.each([
@@ -685,6 +742,16 @@ describe("changing seats", () => {
     expect(disabled(save())).toBe(true);
   });
 
+  test("follows a new total once it's back where it started", async () => {
+    await open(TEN);
+    await press(t("moreSeats"));
+    await press(t("fewerSeats"));
+    now = overview({ rides: [{ ...TEN, seatsTotal: 6 }] });
+    await act(async () => void (await refreshRides("north")));
+    count("6");
+    expect(disabled(save())).toBe(true);
+  });
+
   test("stays from 1 to 12", async () => {
     await open({ ...TEN, seatsTotal: 2 });
     await press(t("fewerSeats"));
@@ -713,5 +780,32 @@ describe("changing seats", () => {
     noButton(t("saveSeats"));
     noButton(t("moreSeats"));
     expect(day().queryByText(/Seats Still Open/)).toBeNull();
+  });
+});
+
+describe("an action that finishes after the community changed moves nobody", () => {
+  const ME: Part<"people"> = { id: "me", displayName: "Test Parent", isSelf: true, actingFor: false, mayDo: [] };
+  const OFFER = { id: "f1", driverName: "Dana Driver", status: "offered" as const, seatsOffered: 2, proposedPickupAt: null };
+
+  test.each([
+    ["asking", "/rides/ask", "ask-scroll", t("askForRide")],
+    ["offering", "/rides/offer/o1", "offer-scroll", t("offerRide")],
+    ["accepting", "/rides/request/q1", "request-scroll", "Accept the Offer From Dana Driver"],
+  ])("%s", async (_name, path, scroll, name) => {
+    now = overview({
+      people: [ME],
+      requests: [request("q1", "open", { passengerPersonId: "me", offers: [OFFER] })],
+      openRequests: [openRequest("o1")],
+      driver: { ready: true, seatCapacity: 4 },
+    });
+    const app = await renderRouter("./src/app");
+    await screen.findByTestId("home-scroll");
+    await go(path);
+    const finish = later();
+    await fireEvent.press(await within(await screen.findByTestId(scroll)).findByRole("button", { name }));
+    expect(sent).toHaveLength(1);
+    await act(async () => mockPick("south"));
+    await finish(ok(now));
+    expect(app.getPathname()).toBe(path);
   });
 });

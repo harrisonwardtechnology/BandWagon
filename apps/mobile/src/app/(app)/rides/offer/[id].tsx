@@ -1,6 +1,6 @@
 // Offering seats on another family's request. What's typed lives in this screen
 // only, so it's gone when the screen closes, the app locks or another community is picked.
-import { router, useLocalSearchParams, useNavigation } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 
 import { ApiError } from "../../../../api/problem";
@@ -16,6 +16,7 @@ import { offerSeats, type OfferSeatsInput } from "../../../../rides/api";
 import { startingPickup } from "../../../../rides/pickupTime";
 import { useRides } from "../../../../rides/store";
 import { useRideAction } from "../../../../rides/useRideAction";
+import { useStillInFront } from "../../../../rides/useStillInFront";
 import { useSession } from "../../../../session/SessionProvider";
 import { t } from "../../../../strings";
 
@@ -27,7 +28,7 @@ function startFor(request: RideOverview["openRequests"][number] | undefined) {
 }
 
 function OfferForm({ id }: { id: string }) {
-  const navigation = useNavigation();
+  const stillInFront = useStillInFront();
   const { overview, state, refresh } = useRides();
   const { run, busy, words } = useRideAction();
   const request = overview?.openRequests.find((one) => one.id === id);
@@ -56,7 +57,7 @@ function OfferForm({ id }: { id: string }) {
     // The overview said this could be offered on, so something has changed since.
     if (refused) void refresh();
     // Someone who has already left the screen isn't moved again.
-    if (worked && navigation.isFocused()) router.dismissTo("/rides");
+    if (worked && stillInFront()) router.dismissTo("/rides");
   };
 
   return (

@@ -1,11 +1,11 @@
 // One ride on its day: how it's going, the buttons the server allows, the exact
 // addresses behind a tap, and the seats for its driver.
-import { router, useLocalSearchParams, useNavigation } from "expo-router";
-import { useEffect, useRef, useState } from "react";
+import { router, useLocalSearchParams } from "expo-router";
+import { useRef, useState } from "react";
 import { Alert, Linking, RefreshControl } from "react-native";
 
 import { ApiError } from "../../../../api/problem";
-import type { DashboardResponse } from "../../../../api/types";
+import type { DashboardResponse, RideOverview } from "../../../../api/types";
 import { AddressReveal } from "../../../../components/rides/AddressReveal";
 import { RideCard } from "../../../../components/rides/RideCard";
 import { RideDayButtons, type NextStatus } from "../../../../components/rides/RideDayButtons";
@@ -17,8 +17,11 @@ import { useFailureWords } from "../../../../reporting/useFailureWords";
 import { setRideSeats, setRideStatus } from "../../../../rides/api";
 import { useRides } from "../../../../rides/store";
 import { useRideAction } from "../../../../rides/useRideAction";
+import { useStillInFront } from "../../../../rides/useStillInFront";
 import { useSession } from "../../../../session/SessionProvider";
 import { t } from "../../../../strings";
+
+type Status = RideOverview["rides"][number]["status"];
 
 /** Refusals that mean the ride has changed since the overview was read. */
 const OUT_OF_DATE = ["bad_request", "not_allowed", "not_found"];
@@ -38,25 +41,21 @@ function WebsiteStep() {
 
 function RideDay({ id }: { id: string }) {
   const colors = useColors();
-  const navigation = useNavigation();
+  const stillInFront = useStillInFront();
   const { overview, state, refresh } = useRides();
   const { run, busy, words } = useRideAction();
-  /** The ride's status when the last action was sent. Its refusal is only worth reading until that changes. */
-  const [sentIn, setSentIn] = useState<string | null>(null);
+  /** The ride's status when the last action failed. Null once the words for it are out of date. */
+  const [failedIn, setFailedIn] = useState<Status | null>(null);
   const [pickupNotAllowed, setPickupNotAllowed] = useState(false);
   const [pulled, setPulled] = useState(false);
   const ride = overview?.rides.find((one) => one.id === id);
-  // Still read once the ride has gone, since it may say why.
-  const refusal = !ride || ride.status === sentIn ? words : null;
-
-  // Another community draws this afresh, and then navigation can't tell that this one has gone.
-  const drawn = useRef(true);
-  useEffect(() => {
-    drawn.current = true;
-    return () => {
-      drawn.current = false;
-    };
-  }, []);
+  /** The last one seen, for an action that ends after the ride has moved on or gone. */
+  const lastStatus = useRef<Status | null>(null);
+  if (ride) lastStatus.current = ride.status;
+  // A new status ends the words for good, so a later read that fails can't bring them
+  // back. A ride that has gone keeps them, since they may say why.
+  if (ride && failedIn !== null && ride.status !== failedIn) setFailedIn(null);
+  const refusal = failedIn === null ? null : words;
 
   const pull = async () => {
     setPulled(true);
@@ -73,10 +72,11 @@ function RideDay({ id }: { id: string }) {
   ) => {
     let code: string | null = null;
     setPickupNotAllowed(false);
-    setSentIn(ride?.status ?? null);
+    setFailedIn(null);
     const worked = await run(action, body, (key, communityId) =>
       call(key, communityId).catch((error) => {
         if (error instanceof ApiError) code = error.problem.code;
+        setFailedIn(lastStatus.current);
         throw error;
       }),
     );
@@ -95,7 +95,7 @@ function RideDay({ id }: { id: string }) {
       (code) => setPickupNotAllowed(toStatus === "picked_up" && code === "not_allowed"),
     );
     // A cancelled ride is over, and it leaves the family's overview.
-    if (worked && toStatus === "cancelled" && drawn.current && navigation.isFocused()) router.dismissTo("/rides");
+    if (worked && toStatus === "cancelled" && stillInFront()) router.dismissTo("/rides");
     return worked;
   };
 

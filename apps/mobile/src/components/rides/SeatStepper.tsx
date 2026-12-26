@@ -21,12 +21,12 @@ type Props = {
 
 export function SeatStepper({ seatsTotal, remainingSeats, busy, onSave }: Props) {
   const colors = useColors();
-  /** Null until the driver changes it, and again once it's saved. */
+  /** Null while it's the total the ride has. */
   const [picked, setPicked] = useState<number | null>(null);
   const seats = picked ?? seatsTotal;
 
   const change = (to: number) => {
-    setPicked(to);
+    setPicked(to === seatsTotal ? null : to);
     AccessibilityInfo.announceForAccessibility(seatsText(to));
   };
   const save = async () => {
