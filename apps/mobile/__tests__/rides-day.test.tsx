@@ -2,11 +2,12 @@
 // is only ever on screen while somebody is looking at it.
 import { act, fireEvent, renderRouter, screen, waitFor, within } from "expo-router/testing-library";
 import { router } from "expo-router";
-import { Alert, AppState, Linking, type AlertButton } from "react-native";
+import { AccessibilityInfo, Alert, AppState, Linking, type AlertButton } from "react-native";
 
 import type { RideOverview } from "../src/api/types";
 import { rideDayAndTime } from "../src/rides/format";
 import { appleMapsUrl, googleMapsUrl } from "../src/rides/maps";
+import { refreshRides } from "../src/rides/store";
 import { t } from "../src/strings";
 import { overview, ride, type Part } from "../test-support/rides";
 import { flat } from "../test-support/tree";
@@ -265,25 +266,56 @@ describe("the ride day buttons", () => {
     expect(day().getByText("Confirm the Pickup on the Website for Now")).toBeTruthy();
     await press(t("openRidesOnWebsite"));
     expect(openUrl).toHaveBeenCalledWith("https://bandwagon.club/app/rides");
-    // Checked on the website by now.
-    write = answer(drive("picked_up", ["completed"]));
-    await press("Picked Up");
+    // Confirming it on the website moves the ride on by itself.
+    await appState("background");
+    now = overview({ rides: [drive("picked_up", ["completed"], { pickupVerificationRequired: true })] });
+    await appState("active");
     await day().findByRole("button", { name: "Complete Ride" });
+    expect(day().queryByText("This Pickup Needs to Be Checked First")).toBeNull();
     expect(day().queryByText(t("confirmOnWebsite"))).toBeNull();
+    noButton(t("openRidesOnWebsite"));
   });
 
-  test("another refusal shows its words, no website step, and what's true now", async () => {
+  test.each([
+    ["not allowed for another reason", "not_allowed", false],
+    ["refused another way", "bad_request", true],
+  ])("Picked Up that's %s shows the server's words alone", async (_name, code, pickupVerificationRequired) => {
+    write = refused(code, "Not Right Now");
+    await open({ ...ARRIVED, pickupVerificationRequired });
+    await press("Picked Up");
+    expect(await day().findByText("Not Right Now")).toBeTruthy();
+    expect(day().queryByText(t("confirmOnWebsite"))).toBeNull();
+    noButton(t("openRidesOnWebsite"));
+  });
+
+  test("a pull reads the ride again and shows its new step", async () => {
+    await open({ ...RIDING });
+    const before = reads;
+    now = overview({ rides: [drive("arrived", ["cancelled"], { role: "rider" })] });
+    const control = () => screen.getByTestId("ride-scroll").props.refreshControl.props;
+    await act(async () => control().onRefresh());
+    expect(await day().findByText("Your Driver Has Arrived")).toBeTruthy();
+    expect(reads).toBe(before + 1);
+    expect(control().refreshing).toBe(false);
+  });
+
+  test("another refusal shows its words, then what's true now in their place", async () => {
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
+    const WORDS = "This Ride Can't Change That Way Right Now";
     await open();
     const before = reads;
+    write = refused("bad_request", WORDS);
+    await press("On My Way");
+    expect(await day().findByText(WORDS)).toBeTruthy();
+    expect(announce).toHaveBeenCalledWith(WORDS);
+    expect(reads).toBe(before + 1);
     write = () => {
       now = overview({ rides: [ON_THE_WAY] });
-      return refused("bad_request", "This Ride Can't Change That Way Right Now")();
+      return refused("bad_request", WORDS)();
     };
     await press("On My Way");
-    expect(await day().findByText("This Ride Can't Change That Way Right Now")).toBeTruthy();
-    expect(day().queryByText(t("confirmOnWebsite"))).toBeNull();
     expect(await day().findByRole("button", { name: "I Have Arrived" })).toBeTruthy();
-    expect(reads).toBe(before + 1);
+    expect(day().queryByText(WORDS)).toBeNull();
   });
 });
 
@@ -323,6 +355,28 @@ describe("cancelling and no-shows", () => {
     await press("I Have Arrived");
     expect(sent.map(({ body }) => body)).toEqual([{ toStatus: "arrived" }]);
     expect(day().queryByLabelText(t("cancelReason"))).toBeNull();
+  });
+
+  test("a typed reason goes when its field does", async () => {
+    await open(RIDING);
+    await fireEvent.changeText(day().getByLabelText(t("cancelReason")), "Practice moved");
+    now = overview({ rides: [{ ...RIDING, nextStatuses: [] }] });
+    await act(async () => void (await refreshRides("north")));
+    expect(day().queryByLabelText(t("cancelReason"))).toBeNull();
+    now = overview({ rides: [RIDING] });
+    await act(async () => void (await refreshRides("north")));
+    expect(day().getByLabelText(t("cancelReason")).props.value).toBe("");
+  });
+
+  test("a cancel that finishes after the community changed moves nobody", async () => {
+    const alert = alerts();
+    const app = await open(RIDING);
+    const finish = later();
+    await press("Cancel Ride");
+    await choose(alert, "Cancel Ride");
+    await act(async () => mockPick("south"));
+    await finish(ok(overview()));
+    expect(app.getPathname()).toBe("/rides/ride/r1");
   });
 
   test("Mark No-Show asks first too, and sends no reason", async () => {
@@ -383,14 +437,24 @@ describe("an exact address", () => {
   }
 
   test("is asked for once, only on the tap, with the ride it's for", async () => {
+    const focus = jest.mocked(AccessibilityInfo.sendAccessibilityEvent).mockClear();
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
     await open();
     addressGone();
     expect(sent).toHaveLength(0);
     const finish = later();
     await press(SHOW_PICKUP);
     expect(button(SHOW_PICKUP).props.accessibilityState).toMatchObject({ disabled: true });
+    expect(day().getByLabelText(t("loading"))).toBeTruthy();
     await press(SHOW_PICKUP);
+    expect(focus).not.toHaveBeenCalled();
     await finish(place(ADDRESS, "Band Hall"));
+    expect(day().queryByLabelText(t("loading"))).toBeNull();
+    // VoiceOver goes to the title. The address is never said out loud by itself.
+    expect(focus.mock.calls.map(([to, what]) => [(to as unknown as { props: object }).props, what])).toEqual([
+      [expect.objectContaining({ children: "Pickup Address" }), "focus"],
+    ]);
+    expect(announce).not.toHaveBeenCalled();
     expect(day().getByText(ADDRESS)).toBeTruthy();
     expect(day().getByText("Band Hall")).toBeTruthy();
     expect(sent).toEqual([
@@ -591,41 +655,48 @@ describe("maps", () => {
 });
 
 describe("changing seats", () => {
+  const TEN = { ...CONFIRMED, seatsTotal: 10, remainingSeats: 7 };
   const save = () => button(t("saveSeats"));
+  const count = (seats: string) => expect(day().getByTestId("seat-count")).toHaveTextContent(seats);
+  const disabled = (one: { props: Record<string, any> }) => one.props.accessibilityState.disabled;
 
-  test("sends the whole number of rider seats", async () => {
-    await open();
-    expect(day().getByText("Seats Still Open: 2")).toBeTruthy();
-    expect(day().getByText(t("totalSeatsText"))).toBeTruthy();
-    // Nothing is sent until the driver has set a number.
-    expect(save().props.accessibilityState).toMatchObject({ disabled: true });
+  test("starts from every seat in the car and sends the new number", async () => {
+    await open(TEN);
+    expect(day().getByText("Seats Still Open: 7")).toBeTruthy();
+    count("10");
+    expect(disabled(save())).toBe(true);
     await press(t("moreSeats"));
-    await press(t("moreSeats"));
-    await press(t("fewerSeats"));
-    await press(t("moreSeats"));
-    expect(day().getByTestId("seat-count")).toHaveTextContent("4");
-    write = answer({ ...CONFIRMED, remainingSeats: 3 });
+    count("11");
+    expect(disabled(save())).toBe(false);
+    write = answer({ ...TEN, seatsTotal: 11, remainingSeats: 8 });
     await fireEvent.press(save());
     expect(sent).toEqual([
-      expect.objectContaining({ method: "PUT", path: "/api/v1/rides/r1/seats", body: { seats: 4 }, community: "north" }),
+      expect.objectContaining({ method: "PUT", path: "/api/v1/rides/r1/seats", body: { seats: 11 }, community: "north" }),
     ]);
-    expect(await day().findByText("Seats Still Open: 3")).toBeTruthy();
-    // The total that was saved, and not what's left of it.
-    expect(day().getByTestId("seat-count")).toHaveTextContent("4");
-    expect(save().props.accessibilityState).toMatchObject({ disabled: true });
+    expect(await day().findByText("Seats Still Open: 8")).toBeTruthy();
+    count("11");
+    expect(disabled(save())).toBe(true);
   });
 
-  test("stays from 1 to 8", async () => {
-    await open({ ...CONFIRMED, remainingSeats: 0 });
-    expect(day().getByTestId("seat-count")).toHaveTextContent("1");
-    expect(button(t("fewerSeats")).props.accessibilityState).toMatchObject({ disabled: true });
-    for (let i = 0; i < 9; i++) await press(t("moreSeats"));
-    expect(day().getByTestId("seat-count")).toHaveTextContent("8");
-    expect(button(t("moreSeats")).props.accessibilityState).toMatchObject({ disabled: true });
+  test("can't be saved at the number it already is", async () => {
+    await open(TEN);
+    await press(t("moreSeats"));
+    await press(t("fewerSeats"));
+    expect(disabled(save())).toBe(true);
+  });
+
+  test("stays from 1 to 12", async () => {
+    await open({ ...TEN, seatsTotal: 2 });
+    await press(t("fewerSeats"));
+    count("1");
+    expect(disabled(button(t("fewerSeats")))).toBe(true);
+    for (let i = 0; i < 12; i++) await press(t("moreSeats"));
+    count("12");
+    expect(disabled(button(t("moreSeats")))).toBe(true);
   });
 
   test("shows the server's words when it's below what's taken", async () => {
-    await open();
+    await open(TEN);
     write = refused("bad_request", "Those Seats Are Taken");
     await press(t("fewerSeats"));
     await fireEvent.press(save());
@@ -634,9 +705,9 @@ describe("changing seats", () => {
   });
 
   test.each([
-    ["a rider", RIDING],
-    ["a driver who has left", ON_THE_WAY],
-    ["a helped child's ride", drive("confirmed", [], { remainingSeats: null })],
+    ["a rider", { ...RIDING, seatsTotal: 4 }],
+    ["a driver who has left", { ...ON_THE_WAY, seatsTotal: 4 }],
+    ["a ride with no total", CONFIRMED],
   ])("isn't there for %s", async (_name, one) => {
     await open(one);
     noButton(t("saveSeats"));

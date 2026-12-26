@@ -1,6 +1,6 @@
 // A ride request. For a child the person helps, the server leaves most of it out.
 import type { RideOverview } from "../../api/types";
-import { directionLabel, rideDayAndTime, rideWhen, statusLabel } from "../../rides/format";
+import { directionLabel, rideWhen, statusLabel } from "../../rides/format";
 import { t } from "../../strings";
 import { Card } from "./Card";
 
@@ -12,20 +12,18 @@ export const seatsText = (seats: number) =>
 /** The numbers of seats to pick from, for asking and for offering. */
 export const seatOptions = () => [1, 2, 3, 4, 5, 6, 7, 8].map((value) => ({ value, label: String(value), spoken: seatsText(value) }));
 
-/** A request carries no event time of its own, so it comes from the overview's events. */
-function requestWhen(request: Request, events: RideOverview["events"]): string | null {
-  const { requestedPickupAt, eventId, eventTitle, publicRef } = request;
-  if (requestedPickupAt) return t("pickupAt").replace("{when}", rideDayAndTime(requestedPickupAt));
-  const event = events.find((one) => one.id === eventId);
-  if (event) return rideWhen({ eventStartsAt: event.startsAt, eventAllDay: event.allDay });
-  // For a helped child, or an event that isn't listed, the time is unknown here and not unset.
-  return eventTitle === null && publicRef !== null ? rideWhen({}) : null;
+function requestWhen(request: Request): string | null {
+  const { requestedPickupAt, eventStartsAt, eventTitle, publicRef } = request;
+  if (requestedPickupAt) return t("pickupAt").replace("{when}", rideWhen(request));
+  // For a helped child, or an event the person may not see, the time is unknown here and not unset.
+  const unknown = eventStartsAt === null && (eventTitle !== null || publicRef === null);
+  return unknown ? null : rideWhen(request);
 }
 
-type Props = { request: Request; events: RideOverview["events"]; onPress?: () => void };
+type Props = { request: Request; onPress?: () => void };
 
 /** With `onPress`, the short view for the list, which names who has offered. */
-export function RequestCard({ request, events, onPress }: Props) {
+export function RequestCard({ request, onPress }: Props) {
   const { passengerName, status, direction, seatsNeeded, pickupArea, dropoffArea, offers } = request;
   return (
     <Card
@@ -35,7 +33,7 @@ export function RequestCard({ request, events, onPress }: Props) {
         statusLabel(status),
         direction && directionLabel(direction),
         seatsNeeded === null ? null : seatsText(seatsNeeded),
-        requestWhen(request, events),
+        requestWhen(request),
         pickupArea && t("pickupAreaLine").replace("{area}", () => pickupArea),
         dropoffArea && t("dropoffAreaLine").replace("{area}", () => dropoffArea),
         ...(onPress ? offers.map((offer) => t("offerFrom").replace("{name}", () => offer.driverName)) : []),

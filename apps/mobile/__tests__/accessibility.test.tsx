@@ -465,6 +465,7 @@ test("a ride on its day: the driver's, with its addresses, refusals and the webs
   const RIDE = ride("d", soon(), "arrived", {
     role: "driver",
     passengerNames: ["Test Child"],
+    pickupVerificationRequired: true,
     pickupLocationId: "l1",
     dropoffLocationId: "l2",
     nextStatuses: ["picked_up", "no_show", "cancelled"],
@@ -490,7 +491,7 @@ test.each([
   ["with seats to change", "driver", t("saveSeats")],
   ["from the rider's side", "rider", t("riderConfirmed")],
 ] as const)("a ride %s", async (_name, role, shows) => {
-  await ridesTab(overview({ rides: [ride("d", soon(), "confirmed", { role, nextStatuses: ["cancelled"] })] }));
+  await ridesTab(overview({ rides: [ride("d", soon(), "confirmed", { role, seatsTotal: role === "driver" ? 4 : null, nextStatuses: ["cancelled"] })] }));
   await go("/rides/ride/d");
   await screen.findByText(shows);
   sweep();

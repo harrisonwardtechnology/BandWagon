@@ -1,8 +1,8 @@
 // One ride on its day: how it's going, the buttons the server allows, the exact
 // addresses behind a tap, and the seats for its driver.
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
-import { useState } from "react";
-import { Alert, Linking } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Alert, Linking, RefreshControl } from "react-native";
 
 import { ApiError } from "../../../../api/problem";
 import type { DashboardResponse } from "../../../../api/types";
@@ -11,7 +11,7 @@ import { RideCard } from "../../../../components/rides/RideCard";
 import { RideDayButtons, type NextStatus } from "../../../../components/rides/RideDayButtons";
 import { RidesProblem } from "../../../../components/rides/RidesProblem";
 import { SeatStepper } from "../../../../components/rides/SeatStepper";
-import { Body, Busy, Button, ErrorText, Screen } from "../../../../components/ui";
+import { Body, Busy, Button, ErrorText, Screen, useColors } from "../../../../components/ui";
 import { apiBaseUrl } from "../../../../config";
 import { useFailureWords } from "../../../../reporting/useFailureWords";
 import { setRideSeats, setRideStatus } from "../../../../rides/api";
@@ -37,11 +37,32 @@ function WebsiteStep() {
 }
 
 function RideDay({ id }: { id: string }) {
+  const colors = useColors();
   const navigation = useNavigation();
   const { overview, state, refresh } = useRides();
   const { run, busy, words } = useRideAction();
-  const [needsCheck, setNeedsCheck] = useState(false);
+  /** The ride's status when the last action was sent. Its refusal is only worth reading until that changes. */
+  const [sentIn, setSentIn] = useState<string | null>(null);
+  const [pickupNotAllowed, setPickupNotAllowed] = useState(false);
+  const [pulled, setPulled] = useState(false);
   const ride = overview?.rides.find((one) => one.id === id);
+  // Still read once the ride has gone, since it may say why.
+  const refusal = !ride || ride.status === sentIn ? words : null;
+
+  // Another community draws this afresh, and then navigation can't tell that this one has gone.
+  const drawn = useRef(true);
+  useEffect(() => {
+    drawn.current = true;
+    return () => {
+      drawn.current = false;
+    };
+  }, []);
+
+  const pull = async () => {
+    setPulled(true);
+    await refresh();
+    setPulled(false);
+  };
 
   /** Sends it, and after a refusal reads what is true now. Gives the refusal's code to `refused`. */
   const send = async (
@@ -51,7 +72,8 @@ function RideDay({ id }: { id: string }) {
     refused?: (code: string) => void,
   ) => {
     let code: string | null = null;
-    setNeedsCheck(false);
+    setPickupNotAllowed(false);
+    setSentIn(ride?.status ?? null);
     const worked = await run(action, body, (key, communityId) =>
       call(key, communityId).catch((error) => {
         if (error instanceof ApiError) code = error.problem.code;
@@ -70,27 +92,27 @@ function RideDay({ id }: { id: string }) {
       `status:${id}`,
       { toStatus, reason },
       (key, communityId) => setRideStatus(id, toStatus, reason, key, communityId),
-      // The only thing that stops a driver who was given this button.
-      (code) => setNeedsCheck(toStatus === "picked_up" && code === "not_allowed"),
+      (code) => setPickupNotAllowed(toStatus === "picked_up" && code === "not_allowed"),
     );
     // A cancelled ride is over, and it leaves the family's overview.
-    if (worked && toStatus === "cancelled" && navigation.isFocused()) router.dismissTo("/rides");
+    if (worked && toStatus === "cancelled" && drawn.current && navigation.isFocused()) router.dismissTo("/rides");
     return worked;
   };
 
   const saveSeats = (seats: number) =>
     send(`seats:${id}`, { seats }, (key, communityId) => setRideSeats(id, seats, key, communityId));
 
-  const mayChangeSeats = ride?.role === "driver" && ride.status === "confirmed";
-
   return (
-    <Screen testID="ride-scroll" top>
+    <Screen
+      testID="ride-scroll"
+      top
+      refreshControl={<RefreshControl refreshing={pulled} onRefresh={() => void pull()} tintColor={colors.title} />}
+    >
       {!overview ? <RidesProblem state={state} onRetry={() => void refresh()} /> : null}
       {overview && !ride ? <Body>{t("rideGone")}</Body> : null}
       {ride ? <RideCard ride={ride} /> : null}
-      {/* Outside the ride, so a refusal is still read once the ride has gone. */}
-      <ErrorText message={words} />
-      {words && needsCheck ? <WebsiteStep /> : null}
+      <ErrorText message={refusal} />
+      {refusal && pickupNotAllowed && ride?.pickupVerificationRequired ? <WebsiteStep /> : null}
       <Busy busy={busy} />
       {ride?.pickupLocationId ? (
         <AddressReveal key={`pickup:${ride.pickupLocationId}`} place="pickup" locationId={ride.pickupLocationId} rideId={id} />
@@ -99,15 +121,16 @@ function RideDay({ id }: { id: string }) {
         <AddressReveal key={`dropoff:${ride.dropoffLocationId}`} place="dropoff" locationId={ride.dropoffLocationId} rideId={id} />
       ) : null}
       {ride ? <RideDayButtons ride={ride} busy={busy} onStep={step} /> : null}
-      {mayChangeSeats && ride.remainingSeats !== null ? (
-        <SeatStepper remainingSeats={ride.remainingSeats} busy={busy} onSave={saveSeats} />
+      {ride?.role === "driver" && ride.status === "confirmed" && ride.seatsTotal !== null ? (
+        <SeatStepper seatsTotal={ride.seatsTotal} remainingSeats={ride.remainingSeats} busy={busy} onSave={saveSeats} />
       ) : null}
     </Screen>
   );
 }
 
 // Drawn only while signed in, and afresh for each community and ride, so a lock or
-// another community leaves nothing behind.
+// another community leaves nothing behind, whatever the store does.
+// __tests__/rides-day-guards.test.tsx holds both in place.
 export default function Ride() {
   const { status, communityId } = useSession();
   const { id } = useLocalSearchParams<{ id: string }>();

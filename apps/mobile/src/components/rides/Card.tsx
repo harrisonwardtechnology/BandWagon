@@ -1,6 +1,6 @@
 // The box each event, request, offer and ride is drawn in.
-import type { ReactNode } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import type { ReactNode, Ref } from "react";
+import { Pressable, StyleSheet, Text, View, type HostInstance } from "react-native";
 
 import { useColors } from "../ui";
 
@@ -11,14 +11,16 @@ type Props = {
   /** Makes the whole card one button. */
   onPress?: () => void;
   children?: ReactNode;
+  /** To move VoiceOver to the title. */
+  titleRef?: Ref<HostInstance>;
 };
 
-export function Card({ title, lines, onPress, children }: Props) {
+export function Card({ title, lines, onPress, children, titleRef }: Props) {
   const colors = useColors();
   const shown = lines.filter((line): line is string => Boolean(line));
   const inside = (
     <>
-      <Text accessibilityRole="header" style={[styles.title, { color: colors.title }]}>
+      <Text ref={titleRef} accessibilityRole="header" style={[styles.title, { color: colors.title }]}>
         {title}
       </Text>
       {shown.map((line, index) => (

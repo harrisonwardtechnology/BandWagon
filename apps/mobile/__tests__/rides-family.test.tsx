@@ -180,9 +180,10 @@ describe("My Rides", () => {
     const stored = new Date(Date.UTC(day.getFullYear(), day.getMonth(), day.getDate())).toISOString();
     now = overview({
       people: [PARENT],
-      events: [event("Contest Day", stored, { id: "contest", allDay: true })],
+      // The contest isn't among the events, so the request's own day has to do.
       requests: [
-        request("q1", "open", { eventId: "contest", eventTitle: "Contest Day" }),
+        request("q1", "open", { eventId: "contest", eventTitle: "Contest Day", eventStartsAt: stored, eventAllDay: true }),
+        request("q4", "open", { eventId: "gone", eventTitle: "Past Night", eventStartsAt: noon(-1).toISOString() }),
         request("q2", "open"),
         // Not this person's to see: the event and its time are left out.
         request("q3", "open", { publicRef: null, eventTitle: "Their Night" }),
@@ -195,12 +196,15 @@ describe("My Rides", () => {
     await rides();
     const card = (title: RegExp) => list().getByRole("button", { name: title }).props.accessibilityLabel as string;
     expect(card(/^Contest Day, Test Child/)).toContain(rideDay(day.toISOString()));
+    expect(card(/^Past Night/)).toContain(rideDayAndTime(noon(-1).toISOString()));
     expect(card(/^Ride, /)).toContain("Time Not Set");
     expect(card(/^Their Night/)).not.toContain("Time Not Set");
-    // The contest ride's day and the event row.
+    // The contest ride's day and its request's.
     expect(list().getAllByText(rideDay(day.toISOString())).length).toBeGreaterThan(1);
     // The loose ride and the request with no event.
     expect(list().getAllByText("Time Not Set")).toHaveLength(2);
+    await fireEvent.press(list().getByRole("button", { name: /^Contest Day, Test Child/ }));
+    expect(within(await screen.findByTestId("request-scroll")).getByText(rideDay(day.toISOString()))).toBeTruthy();
   });
 
   test("shows a helped child's matched request with the rides, when that's all there is of it", async () => {

@@ -5,7 +5,7 @@
 // so a lock or another community drops it too.
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, AppState, Linking } from "react-native";
+import { AccessibilityInfo, Alert, AppState, Linking, type HostInstance } from "react-native";
 
 import { actionMessage } from "../../account/message";
 import type { LocationViewResponse } from "../../api/types";
@@ -16,7 +16,7 @@ import { newKey } from "../../rides/useKeyedAction";
 import { useSession } from "../../session/SessionProvider";
 import { sessionPass } from "../../session/store";
 import { t } from "../../strings";
-import { Button, ErrorText } from "../ui";
+import { Busy, Button, ErrorText } from "../ui";
 import { Card } from "./Card";
 
 async function openMap(link: (address: string) => string, address: string) {
@@ -54,6 +54,19 @@ const PLACES = {
   pickup: { show: "showPickupAddress", title: "pickupAddress" },
   dropoff: { show: "showDropoffAddress", title: "dropoffAddress" },
 } as const;
+
+/** VoiceOver moves to the title, since the button it was on has gone. The address is only read if the person moves on to it. */
+function ShownAddress({ title, location }: { title: string; location: LocationViewResponse["location"] }) {
+  const heading = useRef<HostInstance>(null);
+  useEffect(() => {
+    if (heading.current) AccessibilityInfo.sendAccessibilityEvent(heading.current, "focus");
+  }, []);
+  return (
+    <Card title={title} titleRef={heading} lines={[location.label, location.address]}>
+      <MapButtons address={location.address} />
+    </Card>
+  );
+}
 
 type Props = { place: keyof typeof PLACES; locationId: string; rideId: string };
 
@@ -103,16 +116,11 @@ export function AddressReveal({ place, locationId, rideId }: Props) {
     }
   };
 
-  if (shown) {
-    return (
-      <Card title={t(PLACES[place].title)} lines={[shown.label, shown.address]}>
-        <MapButtons address={shown.address} />
-      </Card>
-    );
-  }
+  if (shown) return <ShownAddress title={t(PLACES[place].title)} location={shown} />;
   return (
     <>
       <Button label={t(PLACES[place].show)} onPress={() => void reveal()} disabled={asking} plain />
+      <Busy busy={asking} />
       <ErrorText message={words} />
     </>
   );

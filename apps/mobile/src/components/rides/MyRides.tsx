@@ -53,13 +53,13 @@ export function MyRides({ overview }: { overview: RideOverview }) {
       <Heading>{t("requestsTitle")}</Heading>
       {requests.length ? null : <Body>{t("noRequests")}</Body>}
       {requests.map((request) => (
-        <RequestCard key={request.id} request={request} events={overview.events} onPress={() => open(request.id)} />
+        <RequestCard key={request.id} request={request} onPress={() => open(request.id)} />
       ))}
 
       <Heading>{t("ridesTitle")}</Heading>
       {rides.length || matched.length ? null : <Body>{t("noRides")}</Body>}
       {matched.map((request) => (
-        <RequestCard key={request.id} request={request} events={overview.events} onPress={() => open(request.id)} />
+        <RequestCard key={request.id} request={request} onPress={() => open(request.id)} />
       ))}
       {inOrder(rides).map((ride) => (
         <RideCard key={ride.id} ride={ride} onPress={() => openRide(ride.id)} />

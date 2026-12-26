@@ -2065,6 +2065,22 @@
                                   "null"
                                 ]
                               },
+                              "eventStartsAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When the event starts. Null without an event, for one the person may not see, and for a child the person helps."
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "passengerPersonId": {
                                 "type": "string",
                                 "format": "uuid"
@@ -2200,6 +2216,8 @@
                               "publicRef",
                               "eventId",
                               "eventTitle",
+                              "eventStartsAt",
+                              "eventAllDay",
                               "passengerPersonId",
                               "passengerName",
                               "direction",
@@ -2296,6 +2314,17 @@
                                   }
                                 ],
                                 "description": "Null on a ride that's only there for a child the person helps."
+                              },
+                              "seatsTotal": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "Every seat for riders in the car, the taken ones included. What to start a seat change from. Only on rides the person drives."
                               },
                               "pickupVerificationRequired": {
                                 "type": [
@@ -2407,6 +2436,7 @@
                               "driverName",
                               "passengerNames",
                               "remainingSeats",
+                              "seatsTotal",
                               "pickupVerificationRequired",
                               "pickupLocationId",
                               "dropoffLocationId",
@@ -3086,6 +3116,22 @@
                                   "null"
                                 ]
                               },
+                              "eventStartsAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When the event starts. Null without an event, for one the person may not see, and for a child the person helps."
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "passengerPersonId": {
                                 "type": "string",
                                 "format": "uuid"
@@ -3221,6 +3267,8 @@
                               "publicRef",
                               "eventId",
                               "eventTitle",
+                              "eventStartsAt",
+                              "eventAllDay",
                               "passengerPersonId",
                               "passengerName",
                               "direction",
@@ -3317,6 +3365,17 @@
                                   }
                                 ],
                                 "description": "Null on a ride that's only there for a child the person helps."
+                              },
+                              "seatsTotal": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "Every seat for riders in the car, the taken ones included. What to start a seat change from. Only on rides the person drives."
                               },
                               "pickupVerificationRequired": {
                                 "type": [
@@ -3428,6 +3487,7 @@
                               "driverName",
                               "passengerNames",
                               "remainingSeats",
+                              "seatsTotal",
                               "pickupVerificationRequired",
                               "pickupLocationId",
                               "dropoffLocationId",
@@ -4068,6 +4128,22 @@
                                   "null"
                                 ]
                               },
+                              "eventStartsAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When the event starts. Null without an event, for one the person may not see, and for a child the person helps."
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "passengerPersonId": {
                                 "type": "string",
                                 "format": "uuid"
@@ -4203,6 +4279,8 @@
                               "publicRef",
                               "eventId",
                               "eventTitle",
+                              "eventStartsAt",
+                              "eventAllDay",
                               "passengerPersonId",
                               "passengerName",
                               "direction",
@@ -4299,6 +4377,17 @@
                                   }
                                 ],
                                 "description": "Null on a ride that's only there for a child the person helps."
+                              },
+                              "seatsTotal": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "Every seat for riders in the car, the taken ones included. What to start a seat change from. Only on rides the person drives."
                               },
                               "pickupVerificationRequired": {
                                 "type": [
@@ -4410,6 +4499,7 @@
                               "driverName",
                               "passengerNames",
                               "remainingSeats",
+                              "seatsTotal",
                               "pickupVerificationRequired",
                               "pickupLocationId",
                               "dropoffLocationId",
@@ -5059,6 +5149,22 @@
                                   "null"
                                 ]
                               },
+                              "eventStartsAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When the event starts. Null without an event, for one the person may not see, and for a child the person helps."
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "passengerPersonId": {
                                 "type": "string",
                                 "format": "uuid"
@@ -5194,6 +5300,8 @@
                               "publicRef",
                               "eventId",
                               "eventTitle",
+                              "eventStartsAt",
+                              "eventAllDay",
                               "passengerPersonId",
                               "passengerName",
                               "direction",
@@ -5290,6 +5398,17 @@
                                   }
                                 ],
                                 "description": "Null on a ride that's only there for a child the person helps."
+                              },
+                              "seatsTotal": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "Every seat for riders in the car, the taken ones included. What to start a seat change from. Only on rides the person drives."
                               },
                               "pickupVerificationRequired": {
                                 "type": [
@@ -5401,6 +5520,7 @@
                               "driverName",
                               "passengerNames",
                               "remainingSeats",
+                              "seatsTotal",
                               "pickupVerificationRequired",
                               "pickupLocationId",
                               "dropoffLocationId",
@@ -6030,6 +6150,22 @@
                                   "null"
                                 ]
                               },
+                              "eventStartsAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When the event starts. Null without an event, for one the person may not see, and for a child the person helps."
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "passengerPersonId": {
                                 "type": "string",
                                 "format": "uuid"
@@ -6165,6 +6301,8 @@
                               "publicRef",
                               "eventId",
                               "eventTitle",
+                              "eventStartsAt",
+                              "eventAllDay",
                               "passengerPersonId",
                               "passengerName",
                               "direction",
@@ -6261,6 +6399,17 @@
                                   }
                                 ],
                                 "description": "Null on a ride that's only there for a child the person helps."
+                              },
+                              "seatsTotal": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "Every seat for riders in the car, the taken ones included. What to start a seat change from. Only on rides the person drives."
                               },
                               "pickupVerificationRequired": {
                                 "type": [
@@ -6372,6 +6521,7 @@
                               "driverName",
                               "passengerNames",
                               "remainingSeats",
+                              "seatsTotal",
                               "pickupVerificationRequired",
                               "pickupLocationId",
                               "dropoffLocationId",
@@ -7026,6 +7176,22 @@
                                   "null"
                                 ]
                               },
+                              "eventStartsAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When the event starts. Null without an event, for one the person may not see, and for a child the person helps."
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "passengerPersonId": {
                                 "type": "string",
                                 "format": "uuid"
@@ -7161,6 +7327,8 @@
                               "publicRef",
                               "eventId",
                               "eventTitle",
+                              "eventStartsAt",
+                              "eventAllDay",
                               "passengerPersonId",
                               "passengerName",
                               "direction",
@@ -7257,6 +7425,17 @@
                                   }
                                 ],
                                 "description": "Null on a ride that's only there for a child the person helps."
+                              },
+                              "seatsTotal": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "Every seat for riders in the car, the taken ones included. What to start a seat change from. Only on rides the person drives."
                               },
                               "pickupVerificationRequired": {
                                 "type": [
@@ -7368,6 +7547,7 @@
                               "driverName",
                               "passengerNames",
                               "remainingSeats",
+                              "seatsTotal",
                               "pickupVerificationRequired",
                               "pickupLocationId",
                               "dropoffLocationId",
@@ -7853,7 +8033,7 @@
                   "seats": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 8,
+                    "maximum": 12,
                     "description": "Every seat for riders in the car, the taken ones included."
                   }
                 },
@@ -8010,6 +8190,22 @@
                                   "null"
                                 ]
                               },
+                              "eventStartsAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When the event starts. Null without an event, for one the person may not see, and for a child the person helps."
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "passengerPersonId": {
                                 "type": "string",
                                 "format": "uuid"
@@ -8145,6 +8341,8 @@
                               "publicRef",
                               "eventId",
                               "eventTitle",
+                              "eventStartsAt",
+                              "eventAllDay",
                               "passengerPersonId",
                               "passengerName",
                               "direction",
@@ -8241,6 +8439,17 @@
                                   }
                                 ],
                                 "description": "Null on a ride that's only there for a child the person helps."
+                              },
+                              "seatsTotal": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "Every seat for riders in the car, the taken ones included. What to start a seat change from. Only on rides the person drives."
                               },
                               "pickupVerificationRequired": {
                                 "type": [
@@ -8352,6 +8561,7 @@
                               "driverName",
                               "passengerNames",
                               "remainingSeats",
+                              "seatsTotal",
                               "pickupVerificationRequired",
                               "pickupLocationId",
                               "dropoffLocationId",
@@ -8993,6 +9203,22 @@
                                   "null"
                                 ]
                               },
+                              "eventStartsAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When the event starts. Null without an event, for one the person may not see, and for a child the person helps."
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "passengerPersonId": {
                                 "type": "string",
                                 "format": "uuid"
@@ -9128,6 +9354,8 @@
                               "publicRef",
                               "eventId",
                               "eventTitle",
+                              "eventStartsAt",
+                              "eventAllDay",
                               "passengerPersonId",
                               "passengerName",
                               "direction",
@@ -9224,6 +9452,17 @@
                                   }
                                 ],
                                 "description": "Null on a ride that's only there for a child the person helps."
+                              },
+                              "seatsTotal": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "Every seat for riders in the car, the taken ones included. What to start a seat change from. Only on rides the person drives."
                               },
                               "pickupVerificationRequired": {
                                 "type": [
@@ -9335,6 +9574,7 @@
                               "driverName",
                               "passengerNames",
                               "remainingSeats",
+                              "seatsTotal",
                               "pickupVerificationRequired",
                               "pickupLocationId",
                               "dropoffLocationId",
@@ -9955,6 +10195,22 @@
                                   "null"
                                 ]
                               },
+                              "eventStartsAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When the event starts. Null without an event, for one the person may not see, and for a child the person helps."
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "passengerPersonId": {
                                 "type": "string",
                                 "format": "uuid"
@@ -10090,6 +10346,8 @@
                               "publicRef",
                               "eventId",
                               "eventTitle",
+                              "eventStartsAt",
+                              "eventAllDay",
                               "passengerPersonId",
                               "passengerName",
                               "direction",
@@ -10186,6 +10444,17 @@
                                   }
                                 ],
                                 "description": "Null on a ride that's only there for a child the person helps."
+                              },
+                              "seatsTotal": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "Every seat for riders in the car, the taken ones included. What to start a seat change from. Only on rides the person drives."
                               },
                               "pickupVerificationRequired": {
                                 "type": [
@@ -10297,6 +10566,7 @@
                               "driverName",
                               "passengerNames",
                               "remainingSeats",
+                              "seatsTotal",
                               "pickupVerificationRequired",
                               "pickupLocationId",
                               "dropoffLocationId",
@@ -10937,6 +11207,22 @@
                                   "null"
                                 ]
                               },
+                              "eventStartsAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When the event starts. Null without an event, for one the person may not see, and for a child the person helps."
+                              },
+                              "eventAllDay": {
+                                "type": "boolean",
+                                "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
+                              },
                               "passengerPersonId": {
                                 "type": "string",
                                 "format": "uuid"
@@ -11072,6 +11358,8 @@
                               "publicRef",
                               "eventId",
                               "eventTitle",
+                              "eventStartsAt",
+                              "eventAllDay",
                               "passengerPersonId",
                               "passengerName",
                               "direction",
@@ -11168,6 +11456,17 @@
                                   }
                                 ],
                                 "description": "Null on a ride that's only there for a child the person helps."
+                              },
+                              "seatsTotal": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "Every seat for riders in the car, the taken ones included. What to start a seat change from. Only on rides the person drives."
                               },
                               "pickupVerificationRequired": {
                                 "type": [
@@ -11279,6 +11578,7 @@
                               "driverName",
                               "passengerNames",
                               "remainingSeats",
+                              "seatsTotal",
                               "pickupVerificationRequired",
                               "pickupLocationId",
                               "dropoffLocationId",

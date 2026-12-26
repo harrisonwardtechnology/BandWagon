@@ -1,7 +1,4 @@
-// How many seats a driver's car has for riders. The server takes the whole number,
-// the taken seats included, but the overview only says how many are left. So this
-// starts from what's left, says that it counts all of them, and sends nothing until
-// the driver has set a number.
+// How many seats a driver's car has for riders, the taken ones included.
 import { useState } from "react";
 import { AccessibilityInfo, StyleSheet, Text, View } from "react-native";
 
@@ -10,36 +7,36 @@ import { Body, Button, useColors } from "../ui";
 import { Heading } from "./Card";
 import { seatsText } from "./RequestCard";
 
+/** What the server takes. */
 const FEWEST = 1;
-const MOST = 8;
+const MOST = 12;
 
 type Props = {
-  remainingSeats: number;
+  seatsTotal: number;
+  remainingSeats: number | null;
   busy: boolean;
-  /** Sends the whole number of rider seats. True means it worked. */
+  /** Sends the new total. True means it worked. */
   onSave: (seats: number) => Promise<boolean>;
 };
 
-export function SeatStepper({ remainingSeats, busy, onSave }: Props) {
+export function SeatStepper({ seatsTotal, remainingSeats, busy, onSave }: Props) {
   const colors = useColors();
-  /** Null until the driver sets one. */
+  /** Null until the driver changes it, and again once it's saved. */
   const [picked, setPicked] = useState<number | null>(null);
-  const [saved, setSaved] = useState<number | null>(null);
-  const seats = picked ?? Math.min(MOST, Math.max(FEWEST, remainingSeats));
+  const seats = picked ?? seatsTotal;
 
   const change = (to: number) => {
     setPicked(to);
     AccessibilityInfo.announceForAccessibility(seatsText(to));
   };
   const save = async () => {
-    if (await onSave(seats)) setSaved(seats);
+    if (await onSave(seats)) setPicked(null);
   };
 
   return (
     <>
       <Heading>{t("totalSeats")}</Heading>
-      <Body>{t("seatsStillOpen").replace("{count}", String(remainingSeats))}</Body>
-      <Body>{t("totalSeatsText")}</Body>
+      {remainingSeats === null ? null : <Body>{t("seatsStillOpen").replace("{count}", String(remainingSeats))}</Body>}
       <View style={styles.row}>
         <Button
           label={t("minus")}
@@ -57,7 +54,7 @@ export function SeatStepper({ remainingSeats, busy, onSave }: Props) {
           disabled={busy || seats >= MOST}
         />
       </View>
-      <Button label={t("saveSeats")} onPress={() => void save()} disabled={busy || picked === null || picked === saved} plain />
+      <Button label={t("saveSeats")} onPress={() => void save()} disabled={busy || seats === seatsTotal} plain />
     </>
   );
 }

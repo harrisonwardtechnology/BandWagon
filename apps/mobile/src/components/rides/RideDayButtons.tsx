@@ -21,38 +21,53 @@ const STEPS: [NextStatus, StringKey][] = [
 /** The server takes one line of this many characters. */
 const MAX_REASON = 300;
 
+/** For the two that end the ride, with no taking them back in the app. */
+function askFirst(title: StringKey, label: StringKey, send: () => Promise<unknown>) {
+  // An alert stays up through a lock, and then its button must do nothing.
+  const stillOpen = sessionPass();
+  Alert.alert(t(title), undefined, [
+    { text: t("keepRide"), style: "cancel" },
+    {
+      text: t(label),
+      style: "destructive",
+      onPress: () => {
+        if (stillOpen()) void send();
+      },
+    },
+  ]);
+}
+
+type OnStep = (toStatus: NextStatus, reason?: string) => Promise<boolean>;
+
+/** On its own, so what was typed goes when the field does. */
+function CancelRide({ busy, onStep }: { busy: boolean; onStep: OnStep }) {
+  /** Here only until it's sent. */
+  const [reason, setReason] = useState("");
+  const cancel = async () => {
+    if (await onStep("cancelled", reason.trim() || undefined)) setReason("");
+  };
+  return (
+    <>
+      <Field label={t("cancelReason")} value={reason} onChangeText={setReason} maxLength={MAX_REASON} />
+      <Button
+        label={t("cancelRide")}
+        onPress={() => askFirst("cancelRideTitle", "cancelRide", cancel)}
+        disabled={busy}
+        plain
+      />
+    </>
+  );
+}
+
 type Props = {
   ride: Ride;
   busy: boolean;
   /** Sends it. True means it worked. */
-  onStep: (toStatus: NextStatus, reason?: string) => Promise<boolean>;
+  onStep: OnStep;
 };
 
 export function RideDayButtons({ ride, busy, onStep }: Props) {
-  /** Here only until it's sent. */
-  const [reason, setReason] = useState("");
   const may = (status: NextStatus) => ride.nextStatuses.includes(status);
-
-  const cancel = async () => {
-    if (await onStep("cancelled", reason.trim() || undefined)) setReason("");
-  };
-
-  /** For the two that end the ride, with no taking them back in the app. */
-  const askFirst = (title: StringKey, label: StringKey, send: () => Promise<unknown>) => {
-    // An alert stays up through a lock, and then its button must do nothing.
-    const stillOpen = sessionPass();
-    Alert.alert(t(title), undefined, [
-      { text: t("keepRide"), style: "cancel" },
-      {
-        text: t(label),
-        style: "destructive",
-        onPress: () => {
-          if (stillOpen()) void send();
-        },
-      },
-    ]);
-  };
-
   return (
     <>
       {STEPS.filter(([status]) => may(status)).map(([status, label]) => (
@@ -66,17 +81,7 @@ export function RideDayButtons({ ride, busy, onStep }: Props) {
           plain
         />
       ) : null}
-      {may("cancelled") ? (
-        <>
-          <Field label={t("cancelReason")} value={reason} onChangeText={setReason} maxLength={MAX_REASON} />
-          <Button
-            label={t("cancelRide")}
-            onPress={() => askFirst("cancelRideTitle", "cancelRide", cancel)}
-            disabled={busy}
-            plain
-          />
-        </>
-      ) : null}
+      {may("cancelled") ? <CancelRide busy={busy} onStep={onStep} /> : null}
     </>
   );
 }

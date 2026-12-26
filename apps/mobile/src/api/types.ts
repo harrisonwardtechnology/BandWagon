@@ -75,6 +75,9 @@ export type RideOverview = {
     /** Null for a helped child, and for a ride that isn't for an event. */
     eventId: string | null;
     eventTitle: string | null;
+    /** Null without an event, for one the person may not see, and for a helped child. */
+    eventStartsAt: string | null;
+    eventAllDay: boolean;
     passengerPersonId: string;
     passengerName: string;
     /** Null for a helped child. */
@@ -110,6 +113,8 @@ export type RideOverview = {
     passengerNames: string[];
     /** Null for a helped child. */
     remainingSeats: number | null;
+    /** Every seat for riders, the taken ones included. Null on a ride the person doesn't drive. */
+    seatsTotal: number | null;
     /** Null for a helped child. */
     pickupVerificationRequired: boolean | null;
     /** What to send to see the exact address. Null when this person can't. */

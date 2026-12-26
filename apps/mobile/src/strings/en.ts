@@ -162,7 +162,6 @@ export const strings = {
   openInAppleMaps: "Open in Apple Maps",
   openInGoogleMaps: "Open in Google Maps",
   totalSeats: "Seats in Your Car for Riders",
-  totalSeatsText: "Set the whole number, counting the seats already taken.",
   seatsStillOpen: "Seats Still Open: {count}",
   minus: "−",
   plus: "+",
