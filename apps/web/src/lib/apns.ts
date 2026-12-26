@@ -5,13 +5,16 @@
  * Keep static imports relative so unit tests can load this file.
  */
 import crypto from "node:crypto";
-import http2, { type ClientHttp2Session } from "node:http2";
+import http2, { type ClientHttp2Session, type ClientHttp2Stream } from "node:http2";
 import { buildAppleAppSiteAssociation } from "./apple-app-site-association.ts";
+import { ALERT_WORDS, alertWords } from "./apns-copy.ts";
 import { isUuid } from "./error-monitoring-policy.ts";
+import { isPushToken } from "./push-token-rule.ts";
 
 export type ApnsEnvironment = "production" | "sandbox";
 export type ApnsTarget = { deviceId: string; token: string; environment: ApnsEnvironment };
-export type ApnsAlert = { title: string; body: string; type: string; organizationId: string | null; urgency: "routine" | "important" | "critical"; correlationId: string };
+/** callerBody is what the caller would say. It goes no further unless it is one of the safe sentences in apns-copy.ts. */
+export type ApnsAlert = { type: string; callerBody: string; organizationId: string | null; urgency: "routine" | "important" | "critical"; correlationId: string };
 /** gone: the phone's token is dead. busy: Apple can't take it now. refused: our key or settings are wrong. off: Apple push is not turned on for this server. */
 export type ApnsOutcome = { ok: true; apnsId: string | null } | { ok: false; reason: "gone" | "busy" | "refused" | "unreachable" | "off"; status?: number };
 /** Only unit tests pass these. */
@@ -27,6 +30,9 @@ const HOSTS: Record<ApnsEnvironment, string> = { production: "api.push.apple.com
 const TIMEOUTS = { connectMs: 5_000, answerMs: 10_000 };
 /** Apple refuses a provider token older than an hour, and slows down anyone who makes them too often. */
 const PROVIDER_TOKEN_MS = 50 * 60_000;
+/** Signing again at once after a refusal would be one new provider token for each alert. */
+const AFTER_REFUSAL_MS = 60_000;
+const REPORT_EVERY_MS = 60 * 60_000;
 const HOUR_SECONDS = 60 * 60;
 const KEY_ID = /^[A-Z0-9]{10}$/;
 
@@ -74,22 +80,34 @@ export function apnsMode(env: ApnsEnv = process.env): "on" | "off" {
 
 // The provider token
 
-let cachedProviderToken: { jwt: string; madeAt: number; config: Config } | null = null;
+type ProviderToken = { config: Config; jwt: string; madeAt: number } | { config: Config; jwt: null; refusedAt: number };
+/** One for each host, because a key can be good in one of Apple's environments and refused in the other. */
+const providerTokens = new Map<string, ProviderToken>();
 
-function providerToken(config: Config, now: number): string {
-  const cached = cachedProviderToken;
-  if (cached && now - cached.madeAt < PROVIDER_TOKEN_MS && cached.config.keyId === config.keyId && cached.config.teamId === config.teamId && cached.config.key.equals(config.key)) return cached.jwt;
+const sameKey = (one: Config, other: Config) => one.keyId === other.keyId && one.teamId === other.teamId && one.key.equals(other.key);
+/** A clock that was set back doesn't count as within. */
+const within = (since: number, now: number, ms: number) => now >= since && now - since < ms;
+
+/** The token to send with, made when it's needed. Null for a minute after Apple refused the last one. */
+function providerToken(host: string, config: Config, now: number): string | null {
+  const last = providerTokens.get(host);
+  if (last && sameKey(last.config, config)) {
+    if (last.jwt === null) {
+      if (within(last.refusedAt, now, AFTER_REFUSAL_MS)) return null;
+    } else if (within(last.madeAt, now, PROVIDER_TOKEN_MS)) return last.jwt;
+  }
   const encode = (part: object) => Buffer.from(JSON.stringify(part)).toString("base64url");
   const unsigned = `${encode({ alg: "ES256", kid: config.keyId })}.${encode({ iss: config.teamId, iat: Math.floor(now / 1000) })}`;
   const signature = crypto.sign("sha256", Buffer.from(unsigned), { key: config.key, dsaEncoding: "ieee-p1363" }).toString("base64url");
   const jwt = `${unsigned}.${signature}`;
-  cachedProviderToken = { jwt, madeAt: now, config };
+  providerTokens.set(host, { config, jwt, madeAt: now });
   return jwt;
 }
 
 // The connection
 
-type Connection = { session: ClientHttp2Session; ready: Promise<boolean> };
+type Waiting = { stream: ClientHttp2Stream; giveUp: () => void };
+type Connection = { session: ClientHttp2Session; ready: Promise<boolean>; waiting: Set<Waiting> };
 const connections = new Map<string, Connection>();
 
 /** The open connection to a host, or a new one. `ready` is false when it didn't open in time. */
@@ -105,11 +123,16 @@ function connectionTo(host: string, connect: (host: string) => ClientHttp2Sessio
     session.once("error", () => opened(false));
     session.once("close", () => opened(false));
   });
-  const connection = { session, ready };
+  const connection: Connection = { session, ready, waiting: new Set() };
   const forget = () => { if (connections.get(host) === connection) connections.delete(host); };
   session.on("error", forget);
   session.on("close", forget);
-  session.on("goaway", () => { forget(); session.close(); });
+  session.on("goaway", (_code: number, lastStreamId: number) => {
+    forget();
+    // Apple never looked at the ones after this, so no answer is coming.
+    for (const { stream, giveUp } of [...connection.waiting]) if (stream.id === undefined || stream.id > lastStreamId) giveUp();
+    session.close();
+  });
   // A connection that's only waiting must not keep the server running when it wants to stop.
   session.unref();
   connections.set(host, connection);
@@ -136,7 +159,7 @@ function reasonIn(body: string): string | null {
 }
 
 /** One request. Null when no answer came. */
-function ask(session: ClientHttp2Session, headers: http2.OutgoingHttpHeaders, body: string, answerMs: number, timedOut: () => void): Promise<Answer | null> {
+function ask({ session, waiting }: Connection, headers: http2.OutgoingHttpHeaders, body: string, answerMs: number, timedOut: () => void): Promise<Answer | null> {
   return new Promise((resolve) => {
     const stream = session.request(headers);
     let status: number | null = null;
@@ -144,13 +167,16 @@ function ask(session: ClientHttp2Session, headers: http2.OutgoingHttpHeaders, bo
     let text = "";
     const settle = () => {
       clearTimeout(timer);
+      waiting.delete(entry);
       resolve(status === null ? null : { status, reason: reasonIn(text), apnsId });
     };
-    const timer = setTimeout(() => {
+    const giveUp = () => {
       settle();
       stream.close(http2.constants.NGHTTP2_CANCEL);
-      timedOut();
-    }, answerMs);
+    };
+    const entry = { stream, giveUp };
+    waiting.add(entry);
+    const timer = setTimeout(() => { giveUp(); timedOut(); }, answerMs);
     stream.setEncoding("utf8");
     stream.on("response", (answered) => {
       status = Number(answered[":status"]);
@@ -166,19 +192,20 @@ function ask(session: ClientHttp2Session, headers: http2.OutgoingHttpHeaders, bo
 
 // Reporting
 
-/** Hosts whose last word was a refusal. It's reported once, and not again until that host has accepted an alert. */
-const refusing = new Set<string>();
+/** When each host and reason was last reported. An alert Apple accepts doesn't clear it, or one bad phone among good ones would report every time. */
+const reportedAt = new Map<string, number>();
 
 async function reportToMonitoring(error: Error) {
   const { recordApplicationError } = await import("@/lib/error-monitoring");
   await recordApplicationError(error, { routePath: "apns" });
 }
 
-function noteRefusal(host: string, { status, reason }: Answer, report: (error: Error) => Promise<void>) {
-  if (refusing.has(host)) return;
-  refusing.add(host);
+function noteRefusal(host: string, { status, reason }: Answer, now: number, report: (error: Error) => Promise<void>) {
   // Apple's reasons are one plain word. Anything else could quote what we sent, so it isn't repeated.
   const why = reason !== null && /^[A-Za-z]{1,40}$/.test(reason) ? reason : `status ${status}`;
+  const last = reportedAt.get(`${host} ${why}`);
+  if (last !== undefined && within(last, now, REPORT_EVERY_MS)) return;
+  reportedAt.set(`${host} ${why}`, now);
   // Not waited for. A report must never slow down or change an answer.
   void report(new Error(`Apple refused an alert (${why}). Check the APNS settings, APPLE_TEAM_ID and IOS_BUNDLE_ID.`)).catch(() => {});
 }
@@ -195,12 +222,18 @@ export async function sendApns(target: ApnsTarget, alert: ApnsAlert, options: Ap
   const { connect = (host) => http2.connect(`https://${host}`), now = Date.now, timeouts = TIMEOUTS, report = reportToMonitoring } = options;
   const { config } = readConfig(process.env);
   if (!config) return { ok: false, reason: "off" };
+  // These could never be delivered, and a token goes into the address of the request, so nothing odd gets that far.
+  if (!Object.hasOwn(HOSTS, target.environment) || !isPushToken(target.token)) return { ok: false, reason: "gone" };
   // A token only works in the environment it came from. In the other one Apple calls it bad, like a dead one.
   const host = HOSTS[target.environment];
   try {
+    // Before connecting, so that waiting out a refusal doesn't open a connection.
+    if (!providerToken(host, config, now())) return { ok: false, reason: "refused" };
     const connection = connectionTo(host, connect, timeouts.connectMs);
     if (!(await connection.ready)) return { ok: false, reason: "unreachable" };
-    const jwt = providerToken(config, now());
+    // Again, because another alert may have been refused while this one waited to connect.
+    const jwt = providerToken(host, config, now());
+    if (!jwt) return { ok: false, reason: "refused" };
     const headers = {
       ":method": "POST",
       ":path": `/3/device/${target.token}`,
@@ -211,15 +244,18 @@ export async function sendApns(target: ApnsTarget, alert: ApnsAlert, options: Ap
       "apns-expiration": String(Math.floor(now() / 1000) + (alert.urgency === "routine" ? 24 : 1) * HOUR_SECONDS),
       ...(isUuid(alert.correlationId) ? { "apns-id": alert.correlationId } : {}),
     };
-    const body = JSON.stringify({ aps: { alert: { title: alert.title, body: alert.body }, sound: "default" }, t: alert.type, o: alert.organizationId });
-    const answer = await ask(connection.session, headers, body, timeouts.answerMs, () => retire(host, connection, timeouts.answerMs));
+    // Everything from the caller is checked against a list or a shape here, so none of it can be about somebody.
+    const { title, body: words } = alertWords(alert.type, alert.callerBody);
+    const type = Object.hasOwn(ALERT_WORDS, alert.type) ? alert.type : "other";
+    const organizationId = alert.organizationId !== null && isUuid(alert.organizationId) ? alert.organizationId : null;
+    const body = JSON.stringify({ aps: { alert: { title, body: words }, sound: "default" }, t: type, o: organizationId });
+    const answer = await ask(connection, headers, body, timeouts.answerMs, () => retire(host, connection, timeouts.answerMs));
     if (!answer) return { ok: false, reason: "unreachable" };
     const outcome = meaningOf(answer);
-    if (outcome.ok) refusing.delete(host);
-    else if (outcome.reason === "refused") {
+    if (!outcome.ok && outcome.reason === "refused") {
       // Only the token that was refused. Another alert may have made a newer one since.
-      if (answer.status === 403 && cachedProviderToken?.jwt === jwt) cachedProviderToken = null;
-      noteRefusal(host, answer, report);
+      if (answer.status === 403 && providerTokens.get(host)?.jwt === jwt) providerTokens.set(host, { config, jwt: null, refusedAt: now() });
+      noteRefusal(host, answer, now(), report);
     }
     return outcome;
   } catch {

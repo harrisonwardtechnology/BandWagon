@@ -10,14 +10,14 @@ const TEAM = "ABCDE12345";
 const KEY_ID = "KEY1234567";
 const BUNDLE = "club.bandwagon.app";
 const DEVICE_TOKEN = "0123456789abcdef".repeat(4);
-const NOW = Date.UTC(2026, 0, 1, 12);
+/** Each test gets a day of its own, so what the sender remembers by the clock from one test can't reach another. */
+let nextDay = Date.UTC(2026, 0, 1, 12);
 const MINUTE = 60_000;
 
 const target = { deviceId: "00000000-0000-4000-8000-000000000001", token: DEVICE_TOKEN, environment: "production" as const };
 const alert: ApnsAlert = {
-  title: "Driver Update",
-  body: "Your driver has arrived.",
   type: "driver_arriving",
+  callerBody: "Your driver has arrived.",
   organizationId: "00000000-0000-4000-8000-000000000002",
   urgency: "critical",
   correlationId: "00000000-0000-4000-8000-000000000003",
@@ -39,7 +39,7 @@ const answer = (status: number, reason?: string): Reply => (stream) => {
 };
 
 /** Stands in for Apple, with the settings on. Afterwards nothing is left open, and no output held a secret. */
-async function fakeApple(t: TestContext, extra: Record<string, string> = {}) {
+async function fakeApple(t: TestContext, extra: Record<string, string> = {}, serverSettings: http2.Settings = {}) {
   const key = makeKey();
   const savedEnv = { ...process.env };
   Object.assign(process.env, settings(key.pem), extra);
@@ -54,8 +54,10 @@ async function fakeApple(t: TestContext, extra: Record<string, string> = {}) {
   const reports: Error[] = [];
   const clients: http2.ClientHttp2Session[] = [];
   const serverSessions: http2.ServerHttp2Session[] = [];
-  const state = { now: NOW, reply: answer(200) };
-  const server = http2.createServer();
+  const start = nextDay;
+  nextDay += 24 * 60 * MINUTE;
+  const state = { now: start, reply: answer(200) };
+  const server = http2.createServer({ settings: serverSettings });
   server.on("session", (session) => { serverSessions.push(session); session.on("error", () => {}); });
   server.on("stream", (stream, headers) => {
     let body = "";
@@ -91,7 +93,7 @@ async function fakeApple(t: TestContext, extra: Record<string, string> = {}) {
     // Node prints its own warnings, about loading a test file, through console too.
     assert.deepEqual(output.filter((line) => !/^["'`]?\(node:\d+\)/.test(line)), [], "the sender writes nothing to the log");
   });
-  return { key, seen, hosts, reports, state, options, send, serverSessions };
+  return { key, start, seen, hosts, reports, state, options, send, serverSessions };
 }
 
 const jwtOf = (seen: Seen) => String(seen.headers.authorization).replace("bearer ", "");
@@ -141,17 +143,17 @@ test("an alert is one request with exactly these headers and this body", async (
     "apns-topic": BUNDLE,
     "apns-push-type": "alert",
     "apns-priority": "10",
-    "apns-expiration": String(NOW / 1000 + 3600),
+    "apns-expiration": String(apple.start / 1000 + 3600),
     "apns-id": alert.correlationId,
   });
-  assert.equal(body, JSON.stringify({ aps: { alert: { title: alert.title, body: alert.body }, sound: "default" }, t: alert.type, o: alert.organizationId }));
+  assert.equal(body, JSON.stringify({ aps: { alert: { title: "Driver Update", body: "Your driver has arrived." }, sound: "default" }, t: alert.type, o: alert.organizationId }));
 });
 
 test("a routine alert waits a day for the phone, the others an hour", async (t) => {
   const apple = await fakeApple(t);
-  apple.state.now = NOW + 999;
+  apple.state.now = apple.start + 999;
   for (const urgency of ["routine", "important", "critical"] as const) await apple.send({ urgency });
-  assert.deepEqual(apple.seen.map(({ headers }) => Number(headers["apns-expiration"]) - NOW / 1000), [24 * 3600, 3600, 3600]);
+  assert.deepEqual(apple.seen.map(({ headers }) => Number(headers["apns-expiration"]) - apple.start / 1000), [24 * 3600, 3600, 3600]);
 });
 
 test("a correlation ID that isn't a UUID is left out, and an alert can have no community", async (t) => {
@@ -166,20 +168,20 @@ test("the provider token is an ES256 JWT that our key signed", async (t) => {
   await apple.send();
   const [header, claims, signature] = jwtOf(apple.seen[0]).split(".");
   assert.deepEqual(decoded(header), { alg: "ES256", kid: KEY_ID });
-  assert.deepEqual(decoded(claims), { iss: TEAM, iat: NOW / 1000 });
+  assert.deepEqual(decoded(claims), { iss: TEAM, iat: apple.start / 1000 });
   assert.ok(crypto.verify("sha256", Buffer.from(`${header}.${claims}`), { key: apple.key.publicKey, dsaEncoding: "ieee-p1363" }, Buffer.from(signature, "base64url")));
 });
 
 test("one provider token is used for 50 minutes, over one connection", async (t) => {
   const apple = await fakeApple(t);
   await Promise.all([apple.send(), apple.send()]);
-  apple.state.now = NOW + 50 * MINUTE - 1;
+  apple.state.now = apple.start + 50 * MINUTE - 1;
   await apple.send();
   assert.equal(new Set(apple.seen.map(jwtOf)).size, 1);
-  apple.state.now = NOW + 50 * MINUTE;
+  apple.state.now = apple.start + 50 * MINUTE;
   await apple.send();
   assert.notEqual(jwtOf(apple.seen[3]), jwtOf(apple.seen[0]));
-  assert.equal(decoded(jwtOf(apple.seen[3]).split(".")[1]).iat, NOW / 1000 + 3000);
+  assert.equal(decoded(jwtOf(apple.seen[3]).split(".")[1]).iat, apple.start / 1000 + 3000);
   assert.equal(apple.hosts.length, 1);
 });
 
@@ -200,7 +202,6 @@ test("each of Apple's answers has one meaning", async (t) => {
     [400, "BadExpirationDate", "refused"],
     [400, "PayloadTooLarge", "refused"],
     [413, "PayloadTooLarge", "refused"],
-    [403, "BadDeviceToken", "refused"],
   ];
   for (const [status, reason, meaning] of meanings) {
     apple.state.reply = answer(status, reason);
@@ -212,31 +213,62 @@ test("each of Apple's answers has one meaning", async (t) => {
   await apple.send();
 });
 
-test("a 403 drops the provider token, and one outage is one report", async (t) => {
+test("after a 403 a new provider token waits 60 seconds, and Apple isn't asked before then", async (t) => {
   const apple = await fakeApple(t);
+  await apple.send();
+  apple.state.now += 1000;
   apple.state.reply = answer(403, "ExpiredProviderToken");
   assert.deepEqual(await apple.send(), { ok: false, reason: "refused", status: 403 });
-  // The clock moves, or the new token would have the same claims.
-  apple.state.now += 1000;
-  await apple.send();
-  assert.notEqual(jwtOf(apple.seen[1]), jwtOf(apple.seen[0]));
+  const refusedAt = apple.state.now;
+  apple.state.reply = answer(200);
+  for (const later of [0, 1000, 59_999]) {
+    apple.state.now = refusedAt + later;
+    assert.deepEqual(await apple.send(), { ok: false, reason: "refused" }, `${later}`);
+  }
+  assert.equal(apple.seen.length, 2);
+  apple.state.now = refusedAt + 60_000;
+  assert.equal((await apple.send()).ok, true);
+  assert.notEqual(jwtOf(apple.seen[2]), jwtOf(apple.seen[1]));
   assert.equal(apple.reports.length, 1);
-  assert.equal(apple.reports[0].message, "Apple refused an alert (ExpiredProviderToken). Check the APNS settings, APPLE_TEAM_ID and IOS_BUNDLE_ID.");
+});
 
-  // Being busy says nothing about the key, so the outage goes on.
-  apple.state.reply = answer(503);
-  await apple.send();
+test("a wait for a new provider token opens no connection", async (t) => {
+  const apple = await fakeApple(t);
   apple.state.reply = answer(403, "InvalidProviderToken");
   await apple.send();
-  assert.equal(apple.reports.length, 1);
+  apple.serverSessions[0].destroy();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(await apple.send(), { ok: false, reason: "refused" });
+  assert.equal(apple.hosts.length, 1);
+});
 
+test("a key that only works in one of Apple's environments still works there", async (t) => {
+  const apple = await fakeApple(t);
+  apple.state.reply = answer(403, "BadEnvironmentKeyInToken");
+  assert.deepEqual(await sendApns({ ...target, environment: "sandbox" }, alert, apple.options), { ok: false, reason: "refused", status: 403 });
   apple.state.reply = answer(200);
   assert.equal((await apple.send()).ok, true);
-  apple.state.reply = answer(403, "InvalidProviderToken");
-  await apple.send();
+});
+
+test("one badly matched phone among good ones is one report an hour", async (t) => {
+  const apple = await fakeApple(t);
+  const refusedThenAccepted = async (reason: string) => {
+    apple.state.reply = answer(400, reason);
+    await apple.send();
+    apple.state.reply = answer(200);
+    assert.equal((await apple.send()).ok, true);
+  };
+  for (let round = 0; round < 5; round += 1) await refusedThenAccepted("DeviceTokenNotForTopic");
+  assert.equal(apple.reports.length, 1);
+  // Another reason is another problem.
+  await refusedThenAccepted("BadTopic");
   assert.equal(apple.reports.length, 2);
-  apple.state.reply = answer(200);
-  await apple.send();
+  apple.state.now = apple.start + 60 * MINUTE - 1;
+  await refusedThenAccepted("DeviceTokenNotForTopic");
+  assert.equal(apple.reports.length, 2);
+  apple.state.now = apple.start + 60 * MINUTE;
+  await refusedThenAccepted("DeviceTokenNotForTopic");
+  assert.equal(apple.reports.length, 3);
 });
 
 test("a 403 for an old provider token leaves a newer one alone", async (t) => {
@@ -248,7 +280,7 @@ test("a 403 for an old provider token leaves a newer one alone", async (t) => {
   const old = apple.send();
   await arrived;
   apple.state.reply = answer(200);
-  apple.state.now = NOW + 51 * MINUTE;
+  apple.state.now = apple.start + 51 * MINUTE;
   await apple.send();
   refuse();
   assert.equal((await old).ok, false);
@@ -356,12 +388,11 @@ test("a report never repeats an answer that isn't one plain word", async (t) => 
     apple.state.reply = answer(400, reason);
     await apple.send();
     assert.deepEqual(apple.reports.map((error) => error.message), ["Apple refused an alert (status 400). Check the APNS settings, APPLE_TEAM_ID and IOS_BUNDLE_ID."]);
-    apple.state.reply = answer(200);
-    await apple.send();
+    apple.state.now += 60 * MINUTE;
   }
 });
 
-test("each phone's own environment picks the host, with one connection and one provider token to share", async (t) => {
+test("each phone's own environment picks the host, with one connection for each", async (t) => {
   const apple = await fakeApple(t);
   const production = { ...target, environment: "production" as const };
   const sandbox = { ...target, environment: "sandbox" as const };
@@ -371,7 +402,96 @@ test("each phone's own environment picks the host, with one connection and one p
   assert.deepEqual(apple.hosts, ["api.push.apple.com", "api.sandbox.push.apple.com"]);
   for (const phone of [production, sandbox]) assert.equal((await sendApns(phone, alert, apple.options)).ok, true);
   assert.equal(apple.hosts.length, 2);
-  assert.equal(new Set(apple.seen.map(jwtOf)).size, 1);
+});
+
+test("a token or environment that can't be Apple's is a dead one, and Apple is never asked", async (t) => {
+  const apple = await fakeApple(t);
+  const tokens = ["../../other?x=1#y", `${DEVICE_TOKEN}/x`, `${DEVICE_TOKEN}..`, `${DEVICE_TOKEN}?x=1`, `${DEVICE_TOKEN}\n`, DEVICE_TOKEN.toUpperCase(), DEVICE_TOKEN.slice(1), "a".repeat(201), ""];
+  for (const token of tokens) assert.deepEqual(await sendApns({ ...target, token }, alert, apple.options), { ok: false, reason: "gone" }, token);
+  for (const environment of ["development", "", "constructor", "__proto__", undefined]) {
+    assert.deepEqual(await sendApns({ ...target, environment: environment as "production" }, alert, apple.options), { ok: false, reason: "gone" }, environment);
+  }
+  assert.deepEqual(apple.hosts, []);
+  assert.deepEqual(apple.reports, []);
+});
+
+test("nothing a caller writes reaches Apple", async (t) => {
+  const apple = await fakeApple(t);
+  await apple.send({ type: "Juniper at 12 Sample Street", callerBody: "Juniper Example is waiting at 12 Sample Street.", organizationId: "Juniper's Carpool" });
+  await apple.send({ type: "constructor" , callerBody: "Juniper Example", organizationId: null });
+  await apple.send({ type: "reminder_1h", callerBody: "Juniper's ride to 12 Sample Street is about 1 hour away." });
+  assert.deepEqual(apple.seen.map(({ body }) => body), [
+    '{"aps":{"alert":{"title":"BandWagon","body":"You Have a New Alert. Open BandWagon to See It."},"sound":"default"},"t":"other","o":null}',
+    '{"aps":{"alert":{"title":"BandWagon","body":"You Have a New Alert. Open BandWagon to See It."},"sound":"default"},"t":"other","o":null}',
+    '{"aps":{"alert":{"title":"Ride Reminder","body":"You Have a Ride Soon. Open BandWagon to See When."},"sound":"default"},"t":"reminder_1h","o":"00000000-0000-4000-8000-000000000002"}',
+  ]);
+  assert.doesNotMatch(JSON.stringify(apple.seen), /Juniper|Sample/);
+});
+
+test("an answer that breaks off after its status still counts", async (t) => {
+  const apple = await fakeApple(t);
+  const quick = { timeouts: { connectMs: 1000, answerMs: 60 } };
+  const expected: [number, object][] = [
+    [200, { ok: true, apnsId: null }],
+    [410, { ok: false, reason: "gone", status: 410 }],
+    // Without a reason there's no telling that the token is bad, so it's kept.
+    [400, { ok: false, reason: "refused", status: 400 }],
+    [503, { ok: false, reason: "busy", status: 503 }],
+  ];
+  for (const [status, outcome] of expected) {
+    apple.state.reply = (stream) => { stream.respond({ ":status": status }); setTimeout(() => stream.close(http2.constants.NGHTTP2_INTERNAL_ERROR), 10); };
+    assert.deepEqual(await apple.send(), outcome, `${status}, then a reset`);
+    apple.state.reply = (stream) => { stream.respond({ ":status": status }); };
+    assert.deepEqual(await apple.send({}, quick), outcome, `${status}, then silence`);
+  }
+});
+
+test("more alerts than Apple takes at once wait their turn on one connection", async (t) => {
+  const apple = await fakeApple(t, {}, { maxConcurrentStreams: 2 });
+  await apple.send();
+  let open = 0;
+  let most = 0;
+  apple.state.reply = (stream, seen) => {
+    most = Math.max(most, open += 1);
+    setTimeout(() => { open -= 1; answer(200)(stream, seen); }, 5);
+  };
+  const outcomes = await Promise.all(Array.from({ length: 30 }, () => apple.send()));
+  assert.ok(outcomes.every((outcome) => outcome.ok));
+  assert.equal(apple.seen.length, 31);
+  assert.equal(most, 2);
+  assert.equal(apple.hosts.length, 1);
+});
+
+test("alerts Apple says it never looked at are unreachable at once", async (t) => {
+  const apple = await fakeApple(t);
+  // Node's server can't say "last stream 0", so this one writes the frames itself.
+  const frame = (type: number, payload: Buffer) => {
+    const head = Buffer.alloc(9);
+    head.writeUIntBE(payload.length, 0, 3);
+    head[3] = type;
+    return Buffer.concat([head, payload]);
+  };
+  const sockets: net.Socket[] = [];
+  const raw = net.createServer((socket) => {
+    sockets.push(socket);
+    socket.on("error", () => {});
+    socket.write(frame(4, Buffer.alloc(0)));
+    let received = "";
+    socket.on("data", (chunk) => {
+      received += chunk.toString("latin1");
+      if (received.split('"aps"').length === 4) { received = ""; socket.write(frame(7, Buffer.alloc(8))); }
+    });
+  });
+  await new Promise<void>((resolve) => raw.listen(0, "127.0.0.1", resolve));
+  t.after(async () => { sockets.forEach((socket) => socket.destroy()); await new Promise((resolve) => raw.close(resolve)); });
+  const connect = () => http2.connect(`http://127.0.0.1:${(raw.address() as AddressInfo).port}`);
+  const startedAt = performance.now();
+  const outcomes = await Promise.all([1, 2, 3].map(() => apple.send({}, { connect, timeouts: { connectMs: 1000, answerMs: 5000 } })));
+  assert.deepEqual(outcomes, Array(3).fill({ ok: false, reason: "unreachable" }));
+  assert.ok(performance.now() - startedAt < 1000);
+  // Not tried again by itself, and the next alert gets a new connection.
+  assert.equal(sockets.length, 1);
+  assert.equal((await apple.send()).ok, true);
 });
 
 test("with Apple push off nothing is sent", async (t) => {

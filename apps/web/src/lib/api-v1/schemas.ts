@@ -3,6 +3,7 @@
 // request ones. Keep imports relative so unit tests can load this file.
 import { z } from "zod";
 import { DELEGATE_SCOPES } from "../household-delegate-policy.ts";
+import { PUSH_TOKEN_RULE } from "../push-token-rule.ts";
 import { RIDE_STATUSES } from "../ride-policy.ts";
 import { WAITLIST_STATUSES } from "../ride-waitlist-policy.ts";
 
@@ -45,7 +46,7 @@ export const attestRegisterRequest = z.object({
 }).strict();
 
 export const pushTokenRequest = z.object({
-  token: z.string().min(64).max(200).regex(/^[0-9a-f]+$/).describe("The phone's Apple push token, in lowercase hex. It's never sent back."),
+  token: z.string().min(PUSH_TOKEN_RULE.minLength).max(PUSH_TOKEN_RULE.maxLength).regex(PUSH_TOKEN_RULE.hex).describe("The phone's Apple push token, in lowercase hex. It's never sent back."),
   environment: z.enum(["production", "sandbox"]).describe("Which of Apple's push services gave out the token."),
 }).strict();
 
