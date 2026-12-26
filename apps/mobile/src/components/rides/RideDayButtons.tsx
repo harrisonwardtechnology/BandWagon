@@ -1,11 +1,10 @@
 // One button for each status the server says this person may set next, and no others.
 import { useEffect, useState } from "react";
-import { Alert } from "react-native";
 
 import type { RideOverview } from "../../api/types";
-import { sessionPass } from "../../session/store";
 import { t, type StringKey } from "../../strings";
 import { Button, Field } from "../ui";
+import { confirmFirst } from "./confirm";
 
 type Ride = RideOverview["rides"][number];
 export type NextStatus = Exclude<Ride["status"], "confirmed">;
@@ -22,20 +21,8 @@ const STEPS: [NextStatus, StringKey][] = [
 const MAX_REASON = 300;
 
 /** For the two that end the ride, with no taking them back in the app. */
-function askFirst(title: StringKey, label: StringKey, send: () => Promise<unknown>) {
-  // An alert stays up through a lock, and then its button must do nothing.
-  const stillOpen = sessionPass();
-  Alert.alert(t(title), undefined, [
-    { text: t("keepRide"), style: "cancel" },
-    {
-      text: t(label),
-      style: "destructive",
-      onPress: () => {
-        if (stillOpen()) void send();
-      },
-    },
-  ]);
-}
+const askFirst = (title: StringKey, label: StringKey, send: () => Promise<unknown>) =>
+  confirmFirst(title, "keepRide", label, () => void send());
 
 /** How long the buttons wait after a step: the next one is drawn where the last one was tapped. */
 const HOLD_MS = 1000;

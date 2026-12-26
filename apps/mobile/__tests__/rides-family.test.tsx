@@ -367,6 +367,19 @@ describe("asking for a ride", () => {
     expect(picker().props.value).toEqual(eventDayAt(9, 15));
   });
 
+  // The React Compiler can keep a clock read in render for as long as a screen is up.
+  test("coming back to a screen reads the clock again, for the events and the picker", async () => {
+    await askForm(/Band Practice/);
+    await press(t("addPickupTime"));
+    const later = EVENT_AT.getTime() + 60_000;
+    jest.spyOn(Date, "now").mockReturnValue(later);
+    await go("/home");
+    expect(within(screen.getByTestId("home-scroll")).getByText(t("noEvents"))).toBeTruthy();
+    await go("/rides/ask");
+    expect(picker().props.minimumDate).toEqual(new Date(later));
+    expect(within(screen.getByTestId("choices-event")).getByRole("button", { name: /^Band Practice, Started / })).toBeTruthy();
+  });
+
   test("a pickup time that's removed isn't sent", async () => {
     await askForm(/Band Practice/);
     await choose("rider", "Test Parent");
@@ -779,6 +792,20 @@ describe("a request", () => {
     });
     await open();
     expect(screen.queryByRole("button", { name: "Accept the Offer From Dana Driver" }) !== null).toBe(shown);
+  });
+
+  test("draws a request and an offer in a state the app doesn't know", async () => {
+    now = overview({
+      people: [PARENT],
+      requests: [{ ...OFFERED, offers: [offer("o1", "Dana Driver", { status: "made_up" as never })] }],
+    });
+    await open();
+    now = { ...now, requests: now.requests.map((one) => ({ ...one, status: "made_up" as never })) };
+    await act(async () => void (await refreshRides("north")));
+    const drawn = within(screen.getByTestId("request-scroll"));
+    expect(drawn.getByText("Dana Driver")).toBeTruthy();
+    expect(drawn.getAllByText("Something Else Set on the Website")).toHaveLength(2);
+    expect(drawn.queryByRole("button", { name: /Accept/ })).toBeNull();
   });
 
   test("for a helped child, draws without what the server doesn't say", async () => {

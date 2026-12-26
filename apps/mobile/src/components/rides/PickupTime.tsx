@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { rideDayAndTime } from "../../rides/format";
 import { pickupIso } from "../../rides/pickupTime";
+import { useNow } from "../../rides/useNow";
 import { t, type StringKey } from "../../strings";
 import { Body, Button, useColors } from "../ui";
 
@@ -82,6 +83,7 @@ export function PickupTime({
   format = rideDayAndTime,
 }: Props) {
   const colors = useColors();
+  const now = useNow();
   if (!timed) return <Button label={t(words.add)} onPress={onAdd} disabled={disabled} plain />;
   if (!value) return null;
   return (
@@ -93,7 +95,7 @@ export function PickupTime({
         display="inline"
         value={value}
         disabled={disabled}
-        minimumDate={new Date()}
+        minimumDate={new Date(now)}
         accentColor={colors.accent}
         onValueChange={(_change, at) => onPick(at)}
       />

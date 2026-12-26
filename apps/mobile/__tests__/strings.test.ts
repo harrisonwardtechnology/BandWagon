@@ -103,6 +103,9 @@ const RIDE_FILES = [
   ...["src/rides", "src/components/rides", "src/components/trusted", "src/app/(app)/rides"].flatMap((dir) =>
     screenFiles(join(root, dir)),
   ),
+  // Home shows a part of the same overview.
+  join(root, "src/home/dashboard.ts"),
+  join(root, "src/app/(app)/home.tsx"),
   join(root, "src/app/(app)/account/trusted-adults.tsx"),
   join(root, "src/app/(app)/account/invite-trusted-adult.tsx"),
 ];

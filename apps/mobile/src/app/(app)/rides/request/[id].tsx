@@ -1,8 +1,8 @@
 // One ride request: its offers, and a guardian's yes or no while it waits for one.
 import { router, useLocalSearchParams } from "expo-router";
-import { Alert } from "react-native";
 
 import { Heading } from "../../../../components/rides/Card";
+import { confirmFirst } from "../../../../components/rides/confirm";
 import { OfferRow } from "../../../../components/rides/OfferRow";
 import { RequestCard } from "../../../../components/rides/RequestCard";
 import { RidesProblem } from "../../../../components/rides/RidesProblem";
@@ -11,7 +11,6 @@ import { acceptOffer, decideRequest } from "../../../../rides/api";
 import { useRides } from "../../../../rides/store";
 import { useRideAction } from "../../../../rides/useRideAction";
 import { useStillInFront } from "../../../../rides/useStillInFront";
-import { sessionPass } from "../../../../session/store";
 import { t } from "../../../../strings";
 
 export default function RideRequest() {
@@ -42,20 +41,7 @@ export default function RideRequest() {
   };
 
   // Declining cancels the request, and there's no taking it back in the app.
-  const askToDecline = () => {
-    // An alert stays up through a lock, and then its button must do nothing.
-    const stillOpen = sessionPass();
-    Alert.alert(t("declineTitle"), undefined, [
-      { text: t("keepIt"), style: "cancel" },
-      {
-        text: t("decline"),
-        style: "destructive",
-        onPress: () => {
-          if (stillOpen()) void decide(false);
-        },
-      },
-    ]);
-  };
+  const askToDecline = () => confirmFirst("declineTitle", "keepIt", "decline", () => void decide(false));
 
   return (
     <Screen testID="request-scroll" top>

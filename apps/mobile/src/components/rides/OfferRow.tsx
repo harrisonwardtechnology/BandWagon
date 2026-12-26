@@ -1,6 +1,6 @@
 // One driver's offer on a request.
 import type { RideOverview } from "../../api/types";
-import { rideDayAndTime } from "../../rides/format";
+import { offerStatusLabel, rideDayAndTime } from "../../rides/format";
 import { t } from "../../strings";
 import { Button } from "../ui";
 import { Card } from "./Card";
@@ -21,7 +21,7 @@ export function OfferRow({ offer, onAccept, busy }: Props) {
       lines={[
         seatsOffered === null ? null : seatsText(seatsOffered),
         proposedPickupAt && t("pickupAt").replace("{when}", rideDayAndTime(proposedPickupAt)),
-        status === "accepted" ? t("offerAccepted") : null,
+        offerStatusLabel(status),
       ]}
     >
       {onAccept ? (

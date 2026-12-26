@@ -410,6 +410,16 @@ describe("a place in line", () => {
     expect(entry().queryByRole("button")).toBeNull();
   });
 
+  test.each([
+    ["status", { status: "made_up" as never }],
+    ["end reason", { status: "removed" as const, endReason: "made_up" as never }],
+  ])("one with a %s the app doesn't know still draws", async (_name, more) => {
+    now = overview({ waitlists: [place("w1", { ...more, position: null })] });
+    await rides();
+    expect(entry().getByText("Something Else Set on the Website")).toBeTruthy();
+    expect(entry().queryByRole("button")).toBeNull();
+  });
+
   test("every status and end reason the server documents has words", () => {
     const { properties } = openapi.paths["/api/v1/dashboard"].get.responses["200"].content["application/json"].schema.properties
       .dashboard.properties.waitlists.items;
@@ -417,9 +427,8 @@ describe("a place in line", () => {
     const reasons = properties.endReason.anyOf[0].enum!;
     expect(statuses.length).toBeGreaterThan(0);
     expect(reasons.length).toBeGreaterThan(0);
-    // t() throws for a value with no words.
-    for (const status of statuses) expect(waitlistStatusLabel(status as never)).toBeTruthy();
-    for (const reason of reasons) expect(waitlistEndLabel(reason as never)).toBeTruthy();
+    for (const status of statuses) expect(waitlistStatusLabel(status as never)).not.toBe(t("notListed"));
+    for (const reason of reasons) expect(waitlistEndLabel(reason as never)).not.toBe(t("notListed"));
   });
 });
 

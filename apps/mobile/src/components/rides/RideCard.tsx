@@ -8,7 +8,7 @@ import { Card } from "./Card";
 
 type Ride = RideOverview["rides"][number];
 
-/** What each status means to the family waiting for the ride. */
+/** What each status means to the family waiting for the ride. One the app doesn't know has only its status line. */
 const FOR_RIDERS: Record<Ride["status"], StringKey> = {
   confirmed: "riderConfirmed",
   driver_en_route: "riderOnTheWay",
@@ -35,7 +35,7 @@ export function RideCard({ ride, onPress }: { ride: Ride; onPress?: () => void }
           ? []
           : [
               passengerNames.length ? t("rideRiders").replace("{names}", () => passengerNames.join(", ")) : null,
-              role === "rider" ? t(FOR_RIDERS[status]) : null,
+              role === "rider" && FOR_RIDERS[status] ? t(FOR_RIDERS[status]) : null,
             ]),
       ]}
       onPress={onPress}

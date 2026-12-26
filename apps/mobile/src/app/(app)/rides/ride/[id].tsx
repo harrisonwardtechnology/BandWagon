@@ -2,7 +2,7 @@
 // addresses behind a tap, and for its driver the seats and who is waiting for one.
 import { router, useLocalSearchParams } from "expo-router";
 import { useRef, useState } from "react";
-import { Alert, Linking, RefreshControl } from "react-native";
+import { AccessibilityInfo, Alert, Linking, RefreshControl } from "react-native";
 
 import { ApiError } from "../../../../api/problem";
 import type { DashboardResponse, RideOverview } from "../../../../api/types";
@@ -16,6 +16,7 @@ import { Body, Busy, Button, ErrorText, Screen, useColors } from "../../../../co
 import { apiBaseUrl } from "../../../../config";
 import { useFailureWords } from "../../../../reporting/useFailureWords";
 import { setRideSeats, setRideStatus } from "../../../../rides/api";
+import { statusLabel } from "../../../../rides/format";
 import { useRides } from "../../../../rides/store";
 import { useRideAction } from "../../../../rides/useRideAction";
 import { useStillInFront } from "../../../../rides/useStillInFront";
@@ -26,6 +27,9 @@ type Status = RideOverview["rides"][number]["status"];
 
 /** Refusals that mean the ride has changed since the overview was read. */
 const OUT_OF_DATE = ["bad_request", "not_allowed", "not_found"];
+
+/** The ride hasn't reached its pickup. */
+const BEFORE_PICKUP: Status[] = ["confirmed", "driver_en_route", "arrived"];
 
 /** Until the app can check a pickup itself. There's no page for one ride, so it opens all of them. */
 function WebsiteStep() {
@@ -95,6 +99,8 @@ function RideDay({ id }: { id: string }) {
       (key, communityId) => setRideStatus(id, toStatus, reason, key, communityId),
       (code) => setPickupNotAllowed(toStatus === "picked_up" && code === "not_allowed"),
     );
+    // The button that was pressed has gone, so VoiceOver is told what changed.
+    if (worked) AccessibilityInfo.announceForAccessibility(statusLabel(toStatus));
     // A cancelled ride is over, and it leaves the family's overview.
     if (worked && toStatus === "cancelled" && stillInFront()) router.dismissTo("/rides");
     return worked;
@@ -112,6 +118,9 @@ function RideDay({ id }: { id: string }) {
       {!overview ? <RidesProblem state={state} onRetry={() => void refresh()} /> : null}
       {overview && !ride ? <Body>{t("rideGone")}</Body> : null}
       {ride ? <RideCard ride={ride} /> : null}
+      {ride?.role === "driver" && ride.pickupVerificationRequired && BEFORE_PICKUP.includes(ride.status) ? (
+        <Body>{t("pickupCheckedOnWebsite")}</Body>
+      ) : null}
       <ErrorText message={refusal} />
       {refusal && pickupNotAllowed && ride?.pickupVerificationRequired ? <WebsiteStep /> : null}
       <Busy busy={busy} />

@@ -1,5 +1,17 @@
 // When a ride, a request, a carpool or a place in line happens.
-import { rideDay, rideDayAndTime, rideInstant, rideWhen } from "../src/rides/format";
+import {
+  directionLabel,
+  mayDoLabel,
+  offerStatusLabel,
+  rideDay,
+  rideDayAndTime,
+  rideInstant,
+  rideWhen,
+  statusLabel,
+  trustedStatusLabel,
+  waitlistEndLabel,
+  waitlistStatusLabel,
+} from "../src/rides/format";
 
 const SET = "2027-03-09T23:30:00.000Z";
 const EVENT = "2027-03-09T18:00:00.000Z";
@@ -33,4 +45,19 @@ test("plain words when there's nothing at all", () => {
   const item = { scheduledPickupAt: null, eventStartsAt: null, eventAllDay: false };
   expect(rideWhen(item)).toBe("Time Not Set");
   expect(rideInstant(item)).toBeNull();
+});
+
+test.each([
+  ["a ride or request status", statusLabel],
+  ["a waitlist status", waitlistStatusLabel],
+  ["a waitlist end reason", waitlistEndLabel],
+  ["an offer status", offerStatusLabel],
+  ["a trusted adult status", trustedStatusLabel],
+  ["a permission", mayDoLabel],
+] as [string, (value: never) => string | null][])("%s this app doesn't know has plain words", (_name, label) => {
+  expect(label("made_up" as never)).toBe("Something Else Set on the Website");
+});
+
+test("a direction this app doesn't know has plain words", () => {
+  expect(directionLabel("made_up" as never)).toBe("Direction Not Listed");
 });

@@ -205,6 +205,13 @@ describe("opening a ride", () => {
     expect(day().getByText(line)).toBeTruthy();
   });
 
+  test.each(["rider", "driver"] as const)("a status the app doesn't know still draws, for a %s", async (role) => {
+    await open(drive("teleported" as never, ["teleported" as never], { role }));
+    expect(day().getByRole("header", { name: "Away Game" })).toBeTruthy();
+    expect(day().getAllByText("Something Else Set on the Website")).toHaveLength(1);
+    expect(day().queryByRole("button", { name: /teleported/ })).toBeNull();
+  });
+
   test("says so when the ride isn't there", async () => {
     await open(ride("Other", PICKUP_AT));
     expect(day().getByText(t("rideGone"))).toBeTruthy();
@@ -286,6 +293,19 @@ describe("the ride day buttons", () => {
     expect(sent).toHaveLength(2);
   });
 
+  test("a step that worked is said out loud, in the words on the screen and nothing more", async () => {
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
+    await open();
+    write = refused("bad_request", "Not Right Now");
+    await press("On My Way");
+    expect(announce.mock.calls).toEqual([["Not Right Now"]]);
+    announce.mockClear();
+    write = answer(ON_THE_WAY);
+    await press("On My Way");
+    expect(announce.mock.calls).toEqual([["On the Way"]]);
+    expect(day().getByText("On the Way")).toBeTruthy();
+  });
+
   test("a step that failed can be tried again at once", async () => {
     await open();
     write = () => {
@@ -331,6 +351,26 @@ describe("the ride day buttons", () => {
     expect(day().queryByText("This Pickup Needs to Be Checked First")).toBeNull();
     expect(day().queryByText(t("confirmOnWebsite"))).toBeNull();
     noButton(t("openRidesOnWebsite"));
+  });
+
+  test.each([
+    ["confirmed", CONFIRMED],
+    ["driver_en_route", ON_THE_WAY],
+    ["arrived", ARRIVED],
+  ])("the driver of a %s ride is told from the start that its pickup is checked on the website", async (_name, one) => {
+    await open({ ...one, pickupVerificationRequired: true });
+    expect(day().getByText("This Pickup Is Checked on the Website")).toBeTruthy();
+    expect(day().queryByText(t("confirmOnWebsite"))).toBeNull();
+  });
+
+  test.each([
+    ["a pickup that isn't checked", { ...ON_THE_WAY, pickupVerificationRequired: false }],
+    ["a ride already picked up", drive("picked_up", ["completed"], { pickupVerificationRequired: true })],
+    ["a cancelled ride", drive("cancelled", [], { pickupVerificationRequired: true })],
+    ["a rider", { ...RIDING, pickupVerificationRequired: true }],
+  ])("nothing is said about checking for %s", async (_name, one) => {
+    await open(one);
+    expect(day().queryByText("This Pickup Is Checked on the Website")).toBeNull();
   });
 
   test("a refusal that has gone stays gone, through a failed read and once the ride leaves", async () => {

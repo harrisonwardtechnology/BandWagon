@@ -133,11 +133,20 @@ const SPOKEN_RIDES: Record<Direction, StringKey> = {
 export const spokenRide = (direction: Direction, eventTitle: string | null) =>
   t(SPOKEN_RIDES[direction] ?? "rideFor").replace("{event}", () => eventTitle ?? t("theEvent"));
 
+// The server may one day send a value this app doesn't know. It still gets words,
+// since t() throws without a key and that would replace the whole app.
+
 /** For a ride or for a request. */
-export const statusLabel = (status: Status) => t(STATUSES[status]);
+export const statusLabel = (status: Status) => t(STATUSES[status] ?? "notListed");
 /** For a place in line. */
-export const waitlistStatusLabel = (status: Entry["status"]) => t(WAITLIST_STATUSES[status]);
-export const waitlistEndLabel = (reason: NonNullable<Entry["endReason"]>) => t(WAITLIST_ENDS[reason]);
+export const waitlistStatusLabel = (status: Entry["status"]) => t(WAITLIST_STATUSES[status] ?? "notListed");
+export const waitlistEndLabel = (reason: NonNullable<Entry["endReason"]>) => t(WAITLIST_ENDS[reason] ?? "notListed");
+
+type Offer = RideOverview["requests"][number]["offers"][number];
+
+/** Null for an offer that's still open, which its Accept button says. */
+export const offerStatusLabel = (status: Offer["status"]) =>
+  status === "offered" ? null : t(status === "accepted" ? "offerAccepted" : "notListed");
 
 type Trusted = TrustedAdultsResponse["trustedAdults"][number];
 

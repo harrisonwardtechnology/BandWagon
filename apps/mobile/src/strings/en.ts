@@ -156,6 +156,7 @@ export const strings = {
   cancelRideTitle: "Cancel This Ride?",
   cancelReason: "Reason for Cancelling (Optional)",
   keepRide: "Keep the Ride",
+  pickupCheckedOnWebsite: "This Pickup Is Checked on the Website",
   confirmOnWebsite: "Confirm the Pickup on the Website for Now",
   openRidesOnWebsite: "Open Your Rides on the Website",
   showPickupAddress: "Show Pickup Address",
