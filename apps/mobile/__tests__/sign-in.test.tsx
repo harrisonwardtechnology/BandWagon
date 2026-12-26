@@ -94,7 +94,7 @@ const press = (name: string) => fireEvent.press(button(name));
 const addressField = () => screen.getByLabelText(t("addressLabel"));
 const codeField = () => screen.getByLabelText(t("codeLabel"));
 // The passkey offer can be over it, which hides it from accessibility.
-const home = () => screen.findByTestId("home-scroll", { includeHiddenElements: true });
+const home = () => screen.findByTestId("state-empty-scroll", { includeHiddenElements: true });
 
 /** Starts the app signed out, on Sign In. */
 async function start() {
@@ -120,7 +120,7 @@ test("a good passkey lands on Home, signed with the exact body sent, with no pas
   const app = await start();
   await press(t("passkeyButton"));
   await home();
-  expect(app.getPathname()).toBe("/");
+  expect(app.getPathname()).toBe("/home");
   expect(mockStore.get(TOKEN_KEY)).toBe("token-1");
   expect(passkeys.get).toHaveBeenCalledWith({ challenge: "c", rpId: "example.test" });
   const [verify] = callsTo("/api/v1/auth/passkey/verify");
@@ -152,7 +152,7 @@ test("a good code lands on Home and sends only what the server takes", async () 
   expect(app.getPathname()).toBe("/code");
   await enterCode("123 456");
   await home();
-  expect(app.getPathname()).toBe("/");
+  expect(app.getPathname()).toBe("/home");
   const [asked] = callsTo("/api/v1/auth/code/request");
   expect(JSON.parse(asked.body!)).toEqual({ identifier: "person@example.test" });
   const [verify] = callsTo("/api/v1/auth/code/verify");

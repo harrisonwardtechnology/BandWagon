@@ -1,4 +1,4 @@
-// The pieces the sign-in screens share. Nothing has a fixed height and no text is
+// The pieces the screens share. Nothing has a fixed height and no text is
 // capped, so everything grows with Dynamic Type and the screen scrolls.
 import { useEffect, type ReactNode } from "react";
 import {
@@ -23,7 +23,7 @@ const palette = {
   dark: { background: "#071a33", title: "#ffffff", body: "#c9d3e0", accent: "#f5a800", onAccent: "#071a33", field: "#102a4c", error: "#ffb4ab" },
 };
 
-const useColors = () => palette[useColorScheme() === "dark" ? "dark" : "light"];
+export const useColors = () => palette[useColorScheme() === "dark" ? "dark" : "light"];
 
 export function Screen({ testID, children }: { testID: string; children: ReactNode }) {
   const colors = useColors();

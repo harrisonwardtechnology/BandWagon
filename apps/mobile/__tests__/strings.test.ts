@@ -3,6 +3,7 @@ import { join, relative } from "node:path";
 import ts from "typescript";
 
 import { t } from "../src/strings";
+import { strings } from "../src/strings/en";
 
 const root = join(__dirname, "..");
 
@@ -46,6 +47,14 @@ function screenFiles(dir: string): string[] {
     return /\.[jt]sx?$/.test(entry.name) ? [path] : [];
   });
 }
+
+test("the string catalog holds the exact launch copy", () => {
+  expect(strings).toMatchObject({
+    appName: "BandWagon",
+    tagline: "Hop on the BandWagon.",
+    builtBy: "Built by Harrison Ward Technology",
+  });
+});
 
 test("t returns the string, and an unknown key fails loudly in tests", () => {
   expect(t("appName")).toBe("BandWagon");

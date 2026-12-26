@@ -1,0 +1,371 @@
+import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
+import { router } from "expo-router";
+import { Alert, Linking } from "react-native";
+
+import { t } from "../src/strings";
+
+const mockStore = new Map<string, string>();
+jest.mock("expo-secure-store", () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 6,
+  getItemAsync: jest.fn(async (key: string) => mockStore.get(key) ?? null),
+  setItemAsync: jest.fn(async (key: string, value: string) => void mockStore.set(key, value)),
+  deleteItemAsync: jest.fn(async (key: string) => void mockStore.delete(key)),
+}));
+jest.mock("../src/config", () => ({ apiBaseUrl: () => "https://bandwagon.club" }));
+jest.mock("react-native-passkeys", () => ({}));
+// Sign In only offers its buttons on an iPhone that can pass the app check.
+jest.mock("@expo/app-integrity", () => ({ isSupported: true }));
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+
+const secureStore = jest.requireMock("expo-secure-store") as { setItemAsync: jest.Mock; deleteItemAsync: jest.Mock };
+
+const community = (id: string, name: string, accentColor = "#5b1a8a") => ({
+  id,
+  slug: id,
+  displayName: name,
+  primaryHostname: null,
+  branding: { communityName: null, tagline: "Tagline", welcomeText: null, logoUrl: null, accentColor },
+});
+const NORTH = community("north", "North Band");
+const SOUTH = community("south", "South Team", "#777777");
+
+const DAY = 24 * 60 * 60 * 1000;
+const from = (days: number) => new Date(Date.now() + days * DAY).toISOString();
+const shown = (iso: string) =>
+  new Date(iso).toLocaleString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+
+const event = (title: string, starts_at: string | null, more: object = {}) => ({
+  id: title,
+  title,
+  location_name: null,
+  starts_at,
+  all_day: false,
+  ...more,
+});
+const ride = (title: string, scheduled_pickup_at: string | null, status = "confirmed", more: object = {}) => ({
+  id: title,
+  status,
+  event_title: title,
+  event_starts_at: null,
+  scheduled_pickup_at,
+  driver_name: "Test Driver",
+  ...more,
+});
+const dashboard = (more: object = {}) => ({ events: [], rides: [], requests: [], ...more });
+
+const EVENT_AT = from(3);
+const RIDE_AT = from(2);
+const NORTH_DASHBOARD = dashboard({
+  events: [event("Past Practice", from(-0.5)), event("Later Concert", from(9)), event("Band Practice", EVENT_AT, { location_name: "Band Hall" })],
+  rides: [
+    ride("Later Ride", from(8)),
+    ride("Cancelled Ride", from(1), "cancelled"),
+    ride("Finished Ride", from(1), "completed"),
+    ride("Old Ride", from(-3)),
+    ride("Practice Ride", RIDE_AT),
+  ],
+  requests: ["open", "open", "matched", "cancelled", "completed", "draft"].map((status, i) => ({ id: String(i), status })),
+});
+const SOUTH_DASHBOARD = dashboard({ events: [event("South Game", from(4))] });
+
+type Sent = { path: string; method: string; headers: Record<string, string> };
+type Reply = { status: number; body: unknown };
+let sent: Sent[] = [];
+let communities = [NORTH, SOUTH];
+let dashboards: (organization: string) => Reply | Promise<Reply>;
+
+const ok = (body: unknown): Reply => ({ status: 200, body });
+const answers: Record<string, unknown> = { north: NORTH_DASHBOARD, south: SOUTH_DASHBOARD };
+const good = (organization: string) => ok({ dashboard: answers[organization] });
+const offline = (): Reply => {
+  throw new TypeError("Network request failed");
+};
+
+beforeEach(() => {
+  mockStore.clear();
+  mockStore.set("bandwagon.sessionToken", "token-1");
+  jest.clearAllMocks();
+  secureStore.deleteItemAsync.mockReset().mockImplementation(async (key: string) => void mockStore.delete(key));
+  secureStore.setItemAsync.mockReset().mockImplementation(async (key: string, value: string) => void mockStore.set(key, value));
+  sent = [];
+  communities = [NORTH, SOUTH];
+  answers.north = NORTH_DASHBOARD;
+  dashboards = good;
+  global.fetch = jest.fn(async (url: string, init: { method: string; headers: Record<string, string> }) => {
+    const path = url.replace("https://bandwagon.club", "");
+    sent.push({ path, method: init.method, headers: init.headers });
+    const reply =
+      path === "/api/v1/dashboard"
+        ? await dashboards(init.headers["x-bandwagon-organization"])
+        : ok(
+            init.method === "DELETE"
+              ? { ok: true }
+              : { person: { id: "p", displayName: "Test Person", type: "adult" }, householdId: null, communities },
+          );
+    return {
+      ok: reply.status < 400,
+      status: reply.status,
+      headers: { get: () => null },
+      text: async () => JSON.stringify(reply.body),
+    };
+  }) as unknown as typeof fetch;
+});
+
+const asked = () => sent.filter((call) => call.path === "/api/v1/dashboard").map((c) => c.headers["x-bandwagon-organization"]);
+const press = (name: string) => fireEvent.press(screen.getByRole("button", { name }));
+
+type Node = { type: string; props: Record<string, any>; children: (Node | string)[] };
+function nodes(root: Node): Node[] {
+  return [root, ...root.children.flatMap((child) => (typeof child === "string" ? [] : nodes(child)))];
+}
+const flat = (style: unknown): Record<string, unknown> =>
+  Object.assign({}, ...[style].flat(Infinity as 1).filter(Boolean));
+
+async function start() {
+  const app = await renderRouter("./src/app");
+  await screen.findByTestId("home-scroll");
+  return app;
+}
+
+/** Home once the first community's dashboard is in. */
+async function loaded() {
+  const app = await start();
+  await screen.findByText("Band Practice");
+  return app;
+}
+
+async function go(path: string) {
+  await act(async () => router.navigate(path as never));
+}
+
+test("five tabs in order, each with a label, an accessibility label and an SF Symbol", async () => {
+  await loaded();
+  const tabs = nodes(screen.container as unknown as Node).filter((n) => n.props.tabBarItemAccessibilityLabel);
+  const labels = ["Home", "Rides", "Pass", "Alerts", "Account"];
+  expect(tabs.map((n) => n.props.title)).toEqual(labels);
+  expect(tabs.map((n) => n.props.tabBarItemAccessibilityLabel)).toEqual(labels);
+  expect(tabs.map((n) => n.props.icon.sf)).toEqual(["house", "car", "ticket", "bell", "person.crop.circle"]);
+});
+
+test("a signed-in person lands on Home", async () => {
+  const app = await loaded();
+  expect(app.getPathname()).toBe("/home");
+});
+
+test("Home shows the next event, the next ride and the open requests", async () => {
+  await loaded();
+  expect(screen.getByRole("header", { name: t("nextEvent") })).toBeTruthy();
+  expect(screen.getByText(shown(EVENT_AT))).toBeTruthy();
+  expect(screen.getByText("Band Hall")).toBeTruthy();
+  expect(screen.getByRole("header", { name: t("nextRide") })).toBeTruthy();
+  expect(screen.getByText("Practice Ride")).toBeTruthy();
+  expect(screen.getByText(shown(RIDE_AT))).toBeTruthy();
+  expect(screen.getByText("Driver: Test Driver")).toBeTruthy();
+  expect(screen.getByText("2 Open Requests")).toBeTruthy();
+  for (const other of ["Past Practice", "Later Concert", "Later Ride", "Cancelled Ride", "Finished Ride", "Old Ride"]) {
+    expect(screen.queryByText(other)).toBeNull();
+  }
+  expect(asked()).toEqual(["north"]);
+});
+
+test("a ride already under way comes before the next one, and one request reads as one", async () => {
+  answers.north = dashboard({
+    rides: [ride("Tomorrow", from(1)), ride("Under Way", from(-0.02), "driver_en_route")],
+    requests: [{ id: "1", status: "open" }],
+  });
+  await start();
+  expect(await screen.findByText("Under Way")).toBeTruthy();
+  expect(screen.queryByText("Tomorrow")).toBeNull();
+  expect(screen.getByText("1 Open Request")).toBeTruthy();
+});
+
+test("an all-day event shows its date with no time, and stays for the whole day", async () => {
+  const today = new Date();
+  const stored = new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())).toISOString();
+  dashboards = () => ok({ dashboard: dashboard({ events: [event("Contest Day", stored, { all_day: true })] }) });
+  await start();
+  expect(await screen.findByText("Contest Day")).toBeTruthy();
+  const date = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  expect(
+    screen.getByText(date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })),
+  ).toBeTruthy();
+});
+
+test("an empty dashboard says so in each part", async () => {
+  dashboards = () => ok({ dashboard: dashboard() });
+  await start();
+  expect(await screen.findByText(t("noEvents"))).toBeTruthy();
+  expect(screen.getByText(t("noRides"))).toBeTruthy();
+  expect(screen.getByText(t("noRequests"))).toBeTruthy();
+});
+
+test("Home shows that it's loading until the dashboard arrives", async () => {
+  let answer!: (reply: Reply) => void;
+  dashboards = () => new Promise((done) => (answer = done));
+  await start();
+  expect(screen.getByLabelText(t("loading"))).toBeTruthy();
+  await act(async () => answer(good("north")));
+  expect(await screen.findByText("Band Practice")).toBeTruthy();
+  expect(screen.queryByLabelText(t("loading"))).toBeNull();
+});
+
+test("switching community asks again with the new community's header", async () => {
+  await loaded();
+  await press("North Band");
+  expect(screen.getByRole("header", { name: t("switchCommunity") })).toBeTruthy();
+  // The sheet lists the others, not the one already showing.
+  expect(screen.getAllByRole("button", { name: "North Band" })).toHaveLength(1);
+  await press("South Team");
+  expect(await screen.findByText("South Game")).toBeTruthy();
+  expect(screen.queryByText("Band Practice")).toBeNull();
+  expect(screen.queryByRole("header", { name: t("switchCommunity") })).toBeNull();
+  expect(asked()).toEqual(["north", "south"]);
+  expect(mockStore.get("bandwagon.lastCommunityId")).toBe("south");
+});
+
+test("closing the sheet changes nothing", async () => {
+  await loaded();
+  await press("North Band");
+  await press(t("cancel"));
+  expect(screen.queryByRole("header", { name: t("switchCommunity") })).toBeNull();
+  expect(asked()).toEqual(["north"]);
+});
+
+test("a slow answer for the community just left doesn't replace the new one", async () => {
+  let late!: (reply: Reply) => void;
+  dashboards = (organization) =>
+    organization === "north" ? new Promise<Reply>((done) => (late = done)) : good(organization);
+  await start();
+  await press("North Band");
+  await press("South Team");
+  expect(await screen.findByText("South Game")).toBeTruthy();
+  await act(async () => late(good("north")));
+  expect(screen.getByText("South Game")).toBeTruthy();
+  expect(screen.queryByText("Band Practice")).toBeNull();
+});
+
+test("the community's color is on the header, and a weak one falls back to navy and gold", async () => {
+  await loaded();
+  const header = () => flat(screen.getByTestId("community-header").props.style).backgroundColor;
+  expect(header()).toBe("#5b1a8a");
+  await press("North Band");
+  await press("South Team");
+  await screen.findByText("South Game");
+  expect(header()).toBe("#071a33");
+  expect(flat(screen.getByText("South Team").props.style).color).toBe("#f5a800");
+});
+
+test("one community has no switcher", async () => {
+  communities = [NORTH];
+  await loaded();
+  expect(screen.getByRole("header", { name: "North Band" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "North Band" })).toBeNull();
+});
+
+test("no communities says so and links to the website", async () => {
+  communities = [];
+  const open = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
+  await renderRouter("./src/app");
+  expect(await screen.findByRole("header", { name: "You're Not in a Community Yet" })).toBeTruthy();
+  await fireEvent.press(screen.getByRole("link", { name: t("openWebsite") }));
+  expect(open).toHaveBeenCalledWith("https://bandwagon.club");
+  expect(asked()).toEqual([]);
+});
+
+test.each([
+  ["youAreOffline", offline],
+  ["notAvailable", () => ({ status: 503, body: { error: { code: "unavailable", message: "Not open." } } })],
+  ["notAvailable", () => ({ status: 500, body: "not the problem shape" })],
+] as const)("Home shows %s with Try Again", async (title, failure) => {
+  dashboards = failure;
+  await start();
+  expect(await screen.findByRole("header", { name: t(title) })).toBeTruthy();
+  dashboards = good;
+  await press(t("tryAgain"));
+  expect(await screen.findByText("Band Practice")).toBeTruthy();
+  expect(screen.queryByRole("header", { name: t(title) })).toBeNull();
+});
+
+test("pulling down asks for the dashboard again", async () => {
+  await loaded();
+  answers.north = dashboard({ events: [event("New Rehearsal", from(1))] });
+  await act(async () => screen.getByTestId("home-scroll").props.refreshControl.props.onRefresh());
+  expect(await screen.findByText("New Rehearsal")).toBeTruthy();
+  expect(screen.getByTestId("home-scroll").props.refreshControl.props.refreshing).toBe(false);
+  expect(asked()).toEqual(["north", "north"]);
+});
+
+test("nothing from the dashboard is saved on the phone", async () => {
+  await loaded();
+  await press("North Band");
+  await press("South Team");
+  await screen.findByText("South Game");
+  expect(secureStore.setItemAsync.mock.calls.map((call) => call[0])).toEqual(["bandwagon.lastCommunityId"]);
+});
+
+test.each([
+  ["/rides", "ridesComing", "ridesComingText"],
+  ["/pass", "passComing", "passComingText"],
+  ["/alerts", "alertsComing", "alertsComingText"],
+] as const)("%s says what's coming and has nothing to press", async (path, title, text) => {
+  await loaded();
+  await go(path);
+  expect(await screen.findByRole("header", { name: t(title) })).toBeTruthy();
+  expect(screen.getByText(t(text))).toBeTruthy();
+  const inside = nodes(screen.getByTestId(`coming-${path.slice(1)}-scroll`) as unknown as Node);
+  expect(inside.filter((n) => ["button", "link"].includes(n.props.accessibilityRole) || n.props.onPress)).toEqual([]);
+});
+
+test("Account shows who is signed in, and Sign Out goes to Sign In", async () => {
+  const app = await loaded();
+  await go("/account");
+  expect(await screen.findByText("Test Person")).toBeTruthy();
+  await press(t("signOut"));
+  await screen.findByRole("button", { name: t("passkeyButton") });
+  expect(app.getPathname()).toBe("/sign-in");
+  expect(mockStore.has("bandwagon.sessionToken")).toBe(false);
+});
+
+test("a sign-out the Keychain refuses says something went wrong", async () => {
+  const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+  await loaded();
+  await go("/account");
+  secureStore.deleteItemAsync.mockRejectedValue(new Error("keychain"));
+  secureStore.setItemAsync.mockRejectedValue(new Error("keychain"));
+  await press(t("signOut"));
+  await waitFor(() => expect(alert).toHaveBeenCalledWith(t("somethingWentWrong")));
+});
+
+/** At the largest text size: the screen scrolls, and no text or control is capped. */
+function expectRoomToGrow(scrollId: string) {
+  const scroll = screen.getByTestId(scrollId);
+  expect(flat(scroll.props.contentContainerStyle).flexGrow).toBe(1);
+  const inside = nodes(scroll as unknown as Node);
+  for (const node of inside) {
+    expect(node.props.allowFontScaling).not.toBe(false);
+    expect(node.props.maxFontSizeMultiplier).toBeUndefined();
+    expect(node.props.numberOfLines).toBeUndefined();
+    if (node.type === "Text") expect(flat(node.props.style).height).toBeUndefined();
+  }
+  for (const control of inside.filter((n) => ["button", "link"].includes(n.props.accessibilityRole))) {
+    expect(control.props.accessibilityLabel).toBeTruthy();
+    expect(Number(flat(control.props.style).minHeight)).toBeGreaterThanOrEqual(44);
+  }
+}
+
+test("every screen passes at the largest text size", async () => {
+  await loaded();
+  expectRoomToGrow("home-scroll");
+  await press("North Band");
+  expectRoomToGrow("community-sheet-scroll");
+  await press(t("cancel"));
+  await go("/account");
+  await screen.findByText("Test Person");
+  expectRoomToGrow("account-scroll");
+});

@@ -42,6 +42,34 @@ export type DevicesResponse = {
 /** GET /api/v1/dashboard. The server doesn't pin the fields inside yet. */
 export type DashboardResponse = { dashboard: Record<string, unknown> };
 
+/**
+ * The parts of the dashboard Home reads. The document doesn't describe them:
+ * they come from getProductDashboard() in apps/web/src/lib/product.ts.
+ */
+export type Dashboard = {
+  events: {
+    id: string;
+    title: string;
+    location_name: string | null;
+    starts_at: string | null;
+    all_day: boolean;
+  }[];
+  /** Rides the person drives, or that carry someone in their family. */
+  rides: {
+    id: string;
+    status: "confirmed" | "driver_en_route" | "arrived" | "picked_up" | "completed" | "cancelled" | "no_show";
+    event_title: string | null;
+    event_starts_at: string | null;
+    scheduled_pickup_at: string | null;
+    driver_name: string;
+  }[];
+  /** The family's own ride requests. */
+  requests: {
+    id: string;
+    status: "draft" | "pending_approval" | "open" | "matched" | "cancelled" | "completed";
+  }[];
+};
+
 /** GET /api/v1/account */
 export type AccountResponse = {
   requests: {
