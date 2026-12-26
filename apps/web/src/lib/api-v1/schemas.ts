@@ -55,6 +55,24 @@ export const clientErrorRequest = z.object({
   appVersion: z.string().describe("Digits and dots, with an optional build number."),
 }).strict();
 
+const direction = z.enum(["to_event", "from_event", "round_trip", "other"]);
+/** Text a person typed: trimmed, one line, no control characters. */
+const typed = (max: number) => z.string().trim().max(max).regex(/^[^\u0000-\u001f\u007f-\u009f]*$/);
+
+export const rideRequestRequest = z.object({
+  eventId: id.optional().describe("An event from the dashboard. Leave it out for a ride that isn't for one."),
+  passengerPersonId: id.describe("Who the ride is for: one of the dashboard's people."),
+  direction,
+  seatsNeeded: z.number().int().min(1).max(8).optional().describe("1 when left out."),
+  requestedPickupAt: moment.optional(),
+  pickupNote: typed(500).optional(),
+  dropoffNote: typed(500).optional(),
+  pickupAddress: typed(300).optional().describe("Looked up and stored privately. No answer repeats it."),
+  dropoffAddress: typed(300).optional().describe("Looked up and stored privately. No answer repeats it."),
+}).strict();
+
+export const rideApprovalRequest = z.object({ approve: z.boolean().describe("False declines the request and cancels it.") }).strict();
+
 // ---- Answers ----
 
 export const pingResponse = z.object({ ok: z.literal(true), organizationId: id }).strict();
@@ -140,7 +158,6 @@ export const deletionResponse = z.object({
   request: z.object({ id, status: z.literal("scheduled"), scheduledFor: moment, requestedAt: moment }).strict(),
 }).strict();
 
-const direction = z.enum(["to_event", "from_event", "round_trip", "other"]);
 const rideStatus = z.enum(RIDE_STATUSES);
 const waitlistStatus = z.enum(WAITLIST_STATUSES);
 const area = z.string().nullable().describe("A general area, never an address.");

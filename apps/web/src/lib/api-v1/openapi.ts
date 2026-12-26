@@ -6,7 +6,7 @@ import type { V1Method } from "./route-methods.ts";
 import {
   accountResponse, attestChallengeResponse, attestRegisterRequest, clientErrorRequest, codeRequest, codeRequestResponse, codeVerifyRequest, codeVerifyResponse,
   dashboardResponse, deletionRequest, deletionResponse, devicesResponse, exportResponse, okResponse, openApiResponse, passkeyOptionsResponse, passkeyRegisterRequest,
-  passkeyRegisterResponse, passkeyVerifyRequest, pingResponse, problem, sessionResponse,
+  passkeyRegisterResponse, passkeyVerifyRequest, pingResponse, problem, rideApprovalRequest, rideRequestRequest, sessionResponse,
 } from "./schemas.ts";
 
 type V1Route = {
@@ -43,6 +43,8 @@ export const v1Routes: V1Route[] = [
   { method: "POST", path: "/api/v1/account/deletion", operationId: "scheduleAccountDeletion", summary: "Schedule the account for deletion", auth: "session", organization: false, request: deletionRequest, response: deletionResponse },
   { method: "DELETE", path: "/api/v1/account/deletion/{id}", operationId: "cancelAccountDeletion", summary: "Cancel a scheduled deletion", auth: "session", organization: false, response: okResponse },
   { method: "GET", path: "/api/v1/dashboard", operationId: "getDashboard", summary: "A family's rides in one community", auth: "session", organization: true, response: dashboardResponse },
+  { method: "POST", path: "/api/v1/ride-requests", operationId: "createRideRequest", summary: "Ask for a ride", auth: "session", organization: true, request: rideRequestRequest, response: dashboardResponse },
+  { method: "POST", path: "/api/v1/ride-requests/{id}/approval", operationId: "approveRideRequest", summary: "Approve or decline a ride request that is waiting", auth: "session", organization: true, request: rideApprovalRequest, response: dashboardResponse },
   { method: "GET", path: "/api/v1/ping", operationId: "ping", summary: "Check a sign-in and a community", auth: "session", organization: true, response: pingResponse },
   { method: "POST", path: "/api/v1/client-errors", operationId: "reportProblem", summary: "Report a problem in the app", auth: "none", organization: false, optionalSignIn: true, request: clientErrorRequest, response: okResponse },
   { method: "GET", path: "/api/v1/openapi.json", operationId: "getOpenApiDocument", summary: "This document", auth: "none", organization: false, response: openApiResponse },

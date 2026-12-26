@@ -4,6 +4,7 @@
 
 ### BandWagon for iPhone: Ride Routes
 
+- **Asking for a Ride.** The app can ask for a ride with `POST /api/v1/ride-requests` and approve or decline a waiting one with `POST /api/v1/ride-requests/{id}/approval`. Both use what the website uses and answer with the new overview. An ID that isn't in the caller's own overview for that community is answered like a made-up one. Addresses and notes are never sent back. `docs/API-V1.md`.
 - **A Pinned Ride Overview.** `GET /api/v1/dashboard` now answers with a short, named list of fields and never a database row. People are limited to the selected community. Events for a group and private events are left out, along with their open requests and carpools. Families sharing a carpool don't see each other's names or places, and an open request doesn't name the rider. The app gets the buttons a person may use on each ride from the server's own rules. The field names changed, so the iPhone app needs its matching update before Home works again. The website is unchanged.
 - **Plain Ride Errors.** Ride routes answer known problems in plain words from one table. An ID that doesn't exist and one that belongs to another family or community get the same answer. Anything else is reported and answers "Something went wrong. Try again." Ride writes are limited to 60 a minute for each account. `docs/API-V1.md`.
 

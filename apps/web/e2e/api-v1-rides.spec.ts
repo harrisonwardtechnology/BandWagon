@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { test, expect, request, type APIRequestContext } from "@playwright/test";
+import { POST as askForRide } from "../src/app/api/v1/ride-requests/route";
 import { V1Problem } from "../src/lib/api-v1/policy";
 import { rideRoute } from "../src/lib/api-v1/ride-route";
 import { dashboardResponse } from "../src/lib/api-v1/schemas";
@@ -285,4 +286,192 @@ test("ride writes stop at 60 a minute for an account, and reads go on", async ()
   expect(runs).toBe(60);
   expect((await call(handler, busy.token, "GET")).status).toBe(200);
   expect((await call(handler, parent.token)).status).toBe(200);
+});
+
+// ---- Asking for a ride and approving it ----
+
+/** Made up, and unlike anything else seeded, so finding any of it in an answer means it was echoed. */
+const ADDRESS = `7731 Quillfeather Hollow ${runId}`;
+const NOTE = `Knock at the teal gate ${runId}`;
+
+const NOT_FOUND = { error: { code: "not_found", message: "We Couldn't Find That. It May Have Changed." } };
+
+async function send(person: Person, path: string, data: unknown, organizationId = org) {
+  const res = await api.post(path, { headers: inCommunity(person.token, organizationId), data });
+  const text = await res.text();
+  expect(text).not.toContain(ADDRESS);
+  expect(text).not.toContain(NOTE);
+  return { status: res.status(), text, body: JSON.parse(text) };
+}
+
+const ask = (person: Person, data: Record<string, unknown>, organizationId = org) => send(person, "/api/v1/ride-requests", { direction: "to_event", ...data }, organizationId);
+const approve = (person: Person, requestId: string, yes: boolean, organizationId = org) =>
+  send(person, `/api/v1/ride-requests/${requestId}/approval`, { approve: yes }, organizationId);
+
+/** A child of this parent who has consent to ride, needs approval to ask, and can sign in. */
+async function seedStudent(who: string, guardian: Person): Promise<Person> {
+  const id = await seedChild(who, guardian.id, org);
+  await pool.query("update people set student_approval_required=true where id=$1", [id]);
+  await pool.query("insert into guardian_consents(guardian_person_id,minor_person_id,consent_type) values($1,$2,'platform_minor_use')", [guardian.id, id]);
+  const account = (await pool.query("insert into user_accounts(person_id,status,onboarding_completed_at) values($1,'active',now()) returning id", [id])).rows[0].id as string;
+  return { account, id, token: (await seedAppSession(account)).token };
+}
+
+const requestsFor = async (passengerId: string) =>
+  (await pool.query("select * from ride_requests where passenger_person_id=$1 order by created_at", [passengerId])).rows;
+/** Everything an approval writes, so "nothing changed" can be checked. */
+const approvalState = async (requestId: string) => (await pool.query(
+  `select rr.status,rr.guardian_approval_status,rr.approved_by_person_id,rr.updated_at,
+          (select count(*)::int from ride_status_events e where e.ride_request_id=rr.id) as events
+     from ride_requests rr where rr.id=$1`,
+  [requestId],
+)).rows[0];
+
+test("a parent asks for their child's ride and it's in the answer and the overview", async () => {
+  const student = await seedStudent("Asked For", parent);
+  const answer = await ask(parent, { passengerPersonId: student.id.toUpperCase(), eventId: event, seatsNeeded: 2, requestedPickupAt: "2027-01-02T17:30:00.000Z", pickupNote: NOTE, dropoffNote: NOTE });
+  expect(answer.status).toBe(200);
+  expect(dashboardResponse.parse(answer.body)).toEqual(answer.body);
+  const [row] = await requestsFor(student.id);
+  expect(row).toMatchObject({ organization_id: org, event_id: event, requester_person_id: parent.id, pickup_note: NOTE, created_via: "user" });
+  const expected = { id: row.id, passengerPersonId: student.id, eventId: event, seatsNeeded: 2, status: "open", needsApproval: false, requestedPickupAt: "2027-01-02T17:30:00.000Z" };
+  expect(answer.body.dashboard.requests.find((r: { id: string }) => r.id === row.id)).toMatchObject(expected);
+  expect((await overview(parent)).requests.find((r: { id: string }) => r.id === row.id)).toMatchObject(expected);
+});
+
+test("a stranger asking for a child gets the same answer as for a made-up person", async () => {
+  const student = await seedStudent("Not Theirs", parent);
+  const real = await ask(neighbor, { passengerPersonId: student.id, eventId: event, pickupNote: NOTE });
+  const madeUp = await ask(neighbor, { passengerPersonId: crypto.randomUUID(), eventId: event, pickupNote: NOTE });
+  expect([real.status, real.body]).toEqual([404, NOT_FOUND]);
+  expect(madeUp.status).toBe(404);
+  expect(real.text).toBe(madeUp.text);
+  expect(await requestsFor(student.id)).toHaveLength(0);
+});
+
+test("an event from another community, or one the family can't see, is refused like a made-up one", async () => {
+  const student = await seedStudent("Events", parent);
+  const elsewhere = await seedEvent(otherOrg, `Elsewhere ${runId}`);
+  const madeUp = await ask(parent, { passengerPersonId: student.id, eventId: crypto.randomUUID() });
+  for (const eventId of [elsewhere, groupEvent, privateEvent]) {
+    const refused = await ask(parent, { passengerPersonId: student.id, eventId });
+    expect([refused.status, refused.text]).toEqual([404, madeUp.text]);
+  }
+  expect(await requestsFor(student.id)).toHaveLength(0);
+});
+
+test("a ride request with anything unexpected in it is refused without repeating it", async () => {
+  const student = await seedStudent("Bad Input", parent);
+  const answer = await ask(parent, { passengerPersonId: student.id, pickupAddress: ADDRESS, pickupNote: NOTE, organizationId: org });
+  expect([answer.status, answer.body.error.code]).toEqual([400, "bad_request"]);
+  expect(await requestsFor(student.id)).toHaveLength(0);
+});
+
+test("a student's request waits for a parent, and approving it once or twice is fine", async () => {
+  const student = await seedStudent("Waits", parent);
+  const asked = await ask(student, { passengerPersonId: student.id, eventId: event });
+  expect(asked.status).toBe(200);
+  const [row] = await requestsFor(student.id);
+  // The student sees it waiting and may not approve it.
+  expect(asked.body.dashboard.requests.find((r: { id: string }) => r.id === row.id)).toMatchObject({ status: "pending_approval", needsApproval: false });
+  const madeUp = await approve(student, crypto.randomUUID(), true);
+  const self = await approve(student, row.id, true);
+  const stranger = await approve(neighbor, row.id, true);
+  expect([self.status, self.text]).toEqual([404, madeUp.text]);
+  expect([stranger.status, stranger.text]).toEqual([404, madeUp.text]);
+  expect((await overview(parent)).requests.find((r: { id: string }) => r.id === row.id)).toMatchObject({ status: "pending_approval", needsApproval: true });
+
+  const yes = await approve(parent, row.id, true);
+  expect(yes.status).toBe(200);
+  expect(dashboardResponse.parse(yes.body)).toEqual(yes.body);
+  expect(yes.body.dashboard.requests.find((r: { id: string }) => r.id === row.id)).toMatchObject({ status: "open", needsApproval: false });
+  const after = await approvalState(row.id);
+  expect(after).toMatchObject({ status: "open", guardian_approval_status: "approved", approved_by_person_id: parent.id });
+
+  const again = await approve(parent, row.id, true);
+  expect(again.status).toBe(200);
+  expect(again.body).toEqual(yes.body);
+  expect(await approvalState(row.id)).toEqual(after);
+
+  // Changing their mind isn't a repeat.
+  const reversed = await approve(parent, row.id, false);
+  expect([reversed.status, reversed.text]).toEqual([404, madeUp.text]);
+  expect(await approvalState(row.id)).toEqual(after);
+});
+
+test("declining a request cancels it, and declining again changes nothing", async () => {
+  const student = await seedStudent("Declined", parent);
+  await ask(student, { passengerPersonId: student.id, eventId: event });
+  const [row] = await requestsFor(student.id);
+  const no = await approve(parent, row.id, false);
+  expect(no.status).toBe(200);
+  expect(no.body.dashboard.requests.find((r: { id: string }) => r.id === row.id)).toMatchObject({ status: "cancelled", needsApproval: false });
+  const after = await approvalState(row.id);
+  expect((await approve(parent, row.id, false)).status).toBe(200);
+  expect((await approve(parent, row.id, true)).status).toBe(404);
+  expect(await approvalState(row.id)).toEqual(after);
+});
+
+test("a person in two communities can't use one's IDs under the other's header", async () => {
+  const both = await seedPerson("Both");
+  await pool.query("insert into memberships(organization_id,person_id,role,status,membership_source) values($1,$2,'member','active','e2e')", [otherOrg, both.id]);
+  const student = await seedStudent("Two Communities", both);
+  const asked = await ask(both, { passengerPersonId: student.id }, otherOrg);
+  expect([asked.status, asked.body]).toEqual([404, NOT_FOUND]);
+  expect(await requestsFor(student.id)).toHaveLength(0);
+
+  await ask(student, { passengerPersonId: student.id, eventId: event });
+  const [row] = await requestsFor(student.id);
+  const before = await approvalState(row.id);
+  const wrong = await approve(both, row.id, true, otherOrg);
+  const madeUp = await approve(both, crypto.randomUUID(), true, otherOrg);
+  expect([wrong.status, wrong.text]).toEqual([404, madeUp.text]);
+  expect(await approvalState(row.id)).toEqual(before);
+});
+
+// The test server has no geocoding key, so these run the route in this process with a stand-in for Google.
+test("an address is looked up and kept, and never sent back", async () => {
+  const student = await seedStudent("Address", parent);
+  const realFetch = globalThis.fetch;
+  const realKey = process.env.GOOGLE_MAPS_SERVER_API_KEY;
+  let lookup: unknown = { status: "OK", results: [{ formatted_address: `${ADDRESS}, Flower Mound, TX 75028, USA`, geometry: { location: { lat: 33.0146, lng: -97.0969 } } }] };
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+    String(input).startsWith("https://maps.googleapis.com/") ? Response.json(lookup) : realFetch(input, init)) as typeof fetch;
+  process.env.GOOGLE_MAPS_SERVER_API_KEY = "not-a-real-key";
+  const post = async () => {
+    const data = { passengerPersonId: student.id, direction: "to_event", pickupAddress: ADDRESS, dropoffAddress: ADDRESS, pickupNote: NOTE, dropoffNote: NOTE };
+    const res = await askForRide(new Request(`${baseURL}/api/v1/ride-requests`, { method: "POST", headers: inCommunity(parent.token), body: JSON.stringify(data) }), { params: Promise.resolve({}) });
+    const text = await res.text();
+    for (const secret of [ADDRESS, NOTE, "Quillfeather", "teal gate", "33.0146", "-97.0969"]) expect(text).not.toContain(secret);
+    return { status: res.status, body: JSON.parse(text) };
+  };
+  try {
+    const answer = await post();
+    expect(answer.status).toBe(200);
+    const [row] = await requestsFor(student.id);
+    expect(row.pickup_location_id).not.toBeNull();
+    expect(row.dropoff_location_id).not.toBeNull();
+    expect(answer.body.dashboard.requests.find((r: { id: string }) => r.id === row.id)).toMatchObject({ pickupArea: "Flower Mound, TX", dropoffArea: "Flower Mound, TX" });
+
+    lookup = { status: "ZERO_RESULTS", results: [] };
+    expect(await post()).toEqual({ status: 400, body: { error: { code: "bad_request", message: "We Couldn't Find That Address" } } });
+    expect(await requestsFor(student.id)).toHaveLength(1);
+  } finally {
+    globalThis.fetch = realFetch;
+    if (realKey === undefined) delete process.env.GOOGLE_MAPS_SERVER_API_KEY;
+    else process.env.GOOGLE_MAPS_SERVER_API_KEY = realKey;
+  }
+});
+
+test("the 61st ride write in a minute is refused", async () => {
+  test.skip(!process.env.REDIS_URL, "needs Redis");
+  test.setTimeout(120_000);
+  const secondsLeft = 60 - (Date.now() / 1000) % 60;
+  if (secondsLeft < 40) await new Promise((resolve) => setTimeout(resolve, (secondsLeft + 0.5) * 1000));
+  const busy = await seedPerson("Busy Asker");
+  // Refused writes count too, and both routes share the count.
+  for (let i = 0; i < 60; i++) expect((i % 2 ? await ask(busy, { passengerPersonId: crypto.randomUUID() }) : await approve(busy, crypto.randomUUID(), true)).status).toBe(404);
+  const refused = await ask(busy, { passengerPersonId: busy.id });
+  expect([refused.status, refused.body.error.code]).toEqual([429, "too_many_requests"]);
+  expect(await requestsFor(busy.id)).toHaveLength(0);
 });

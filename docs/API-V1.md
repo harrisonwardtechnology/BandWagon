@@ -117,7 +117,7 @@ Routes about one community need `X-BandWagon-Organization` set to that community
 
 ## Sending Requests
 
-Send JSON, no larger than 16 KB, or 8 KB for a problem report. The sign-in, App Attest registration and problem report routes refuse fields they don't know.
+Send JSON, no larger than 16 KB, or 8 KB for a problem report. The sign-in, App Attest registration, problem report and ride routes refuse fields they don't know.
 
 ## Problems
 
@@ -186,6 +186,8 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 | POST | `/api/v1/account/deletion` | Yes | No | Schedules the account for deletion |
 | DELETE | `/api/v1/account/deletion/{id}` | Yes | No | Cancels a scheduled deletion |
 | GET | `/api/v1/dashboard` | Yes | Yes | A family's rides in one community |
+| POST | `/api/v1/ride-requests` | Yes | Yes | Asks for a ride |
+| POST | `/api/v1/ride-requests/{id}/approval` | Yes | Yes | Approves or declines a waiting request |
 | GET | `/api/v1/ping` | Yes | Yes | Checks a sign-in and a community |
 | POST | `/api/v1/client-errors` | No | No | Reports a problem in the app |
 | GET | `/api/v1/openapi.json` | No | No | The OpenAPI document |
@@ -211,11 +213,33 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 - **Buttons.** `nextStatuses` lists what this person may do next with a ride, from the same rules the server applies. The app shows those and no others. When `pickupVerificationRequired` is true, `picked_up` still needs the pickup check first.
 - **Driving.** `driver.ready` asks the same database function that refuses an offer from someone who isn't cleared to drive.
 
+## Asking for a Ride
+
+Both routes call what the website calls, and both answer `{ "dashboard": ... }`, the same overview as `GET /api/v1/dashboard`, so the app redraws from one answer.
+
+`POST /api/v1/ride-requests` asks for a ride.
+
+| Field | Needed | What It Takes |
+| --- | --- | --- |
+| `passengerPersonId` | Yes | Someone in the overview's `people` |
+| `direction` | Yes | `to_event`, `from_event`, `round_trip` or `other` |
+| `eventId` | No | An event in the overview's `events` |
+| `seatsNeeded` | No | 1 to 8. It's 1 when left out |
+| `requestedPickupAt` | No | An ISO date and time in UTC, like `2027-01-02T17:30:00.000Z` |
+| `pickupNote`, `dropoffNote` | No | One line of at most 500 characters |
+| `pickupAddress`, `dropoffAddress` | No | One line of at most 300 characters |
+
+- **Addresses and Notes.** They're trimmed, and control characters are refused, line breaks included. An address is looked up and stored privately, as on the website. No answer repeats an address or a note.
+- **Each Call Asks Again.** Sending the same ride twice makes two requests, as on the website, so the app should send it once.
+
+`POST /api/v1/ride-requests/{id}/approval` takes `{ "approve": true }` or `false` for a request whose `needsApproval` is true. Sending the same answer again changes nothing and answers 200. Any other request, and the opposite answer to one already given, is `not_found`.
+
 ## Ride Errors
 
-Ride routes are made with `rideRoute(...)` in `src/lib/api-v1/ride-route.ts`, which is the usual wrapper with two additions:
+Ride routes are made with `rideRoute(...)` in `src/lib/api-v1/ride-route.ts`, which is the usual wrapper with these rules added:
 
 - **One Table of Words.** The ride library's errors are looked up in `src/lib/api-v1/ride-errors.ts` and answered in the table's words, never the library's. An ID that doesn't exist, belongs to another family or belongs to another community gets one `not_found` answer. A message that isn't in the table is reported and answers `server_problem`. A test fails when the library gains a message without a row.
+- **Your Own IDs Only.** Before it calls the library, a ride route checks each ID it was sent against the caller's own overview for the header's community (`src/lib/api-v1/ride-guards.ts`). One that isn't there is `not_found`, the same as a made-up one.
 - **A Limit on Writes.** An account can make 60 ride writes a minute, on top of the general limit. After that the answer is `too_many_requests` with `retry-after`.
 
 ## Phones on an Account
@@ -327,7 +351,7 @@ Older code doesn't check what kind of session it's looking at, so it would accep
 
 ## Running the Route Tests
 
-The route tests are in `apps/web/e2e/api-v1.spec.ts`. They run with the gate closed or open, and [App Sign-In Gate: Two Ways to Run](TEST_AUTOMATION.md#app-sign-in-gate-two-ways-to-run) shows both.
+The route tests are in `apps/web/e2e/api-v1.spec.ts`, and the ride routes have their own in `apps/web/e2e/api-v1-rides.spec.ts` (run it with `npm run test:e2e -- api-v1-rides`). They run with the gate closed or open, and [App Sign-In Gate: Two Ways to Run](TEST_AUTOMATION.md#app-sign-in-gate-two-ways-to-run) shows both.
 
 With the gate open (your own computer only). The team ID is made up, and the App Attest tests need it on both sides:
 

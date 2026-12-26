@@ -13,6 +13,8 @@ type Answer = readonly [code: V1Code, words: string];
  * belongs to another community. Nothing in it says which.
  */
 const NOT_FOUND: Answer = ["not_found", "We Couldn't Find That. It May Have Changed."];
+/** For a route that refuses an ID before the library sees it. */
+export const rideNotFound = () => new V1Problem(...NOT_FOUND);
 const DRIVER_SETUP: Answer = ["not_allowed", "Finish Your Driver Setup on the Website First"];
 const PICKUP_CHECK: Answer = ["not_allowed", "This Pickup Needs to Be Checked First"];
 const DRIVER_ONLY: Answer = ["not_allowed", "Only the Driver Can Do That"];

@@ -4,7 +4,7 @@ import test from "node:test";
 import ts from "typescript";
 import { buildOpenApiDocument, v1Routes } from "../src/lib/api-v1/openapi.ts";
 import { matchV1Route, v1Methods } from "../src/lib/api-v1/route-methods.ts";
-import { clientErrorRequest, codeRequest, codeVerifyRequest, passkeyRegisterRequest, passkeyVerifyRequest } from "../src/lib/api-v1/schemas.ts";
+import { clientErrorRequest, codeRequest, codeVerifyRequest, passkeyRegisterRequest, passkeyVerifyRequest, rideApprovalRequest, rideRequestRequest } from "../src/lib/api-v1/schemas.ts";
 
 const api = new URL("../src/app/api/v1/", import.meta.url);
 /** Answers every path that isn't a route, so it isn't in the document. */
@@ -115,7 +115,7 @@ test("IDs are marked as UUIDs", () => {
   assert.equal(code.properties.challengeId.format, "uuid");
   assert.equal(doc.paths["/api/v1/auth/code/request"].post.responses["200"].content["application/json"].schema.properties.challengeId.format, "uuid");
   const inPath = v1Routes.filter((route) => route.path.includes("{id}"));
-  assert.equal(inPath.length, 2);
+  assert.equal(inPath.length, 3);
   for (const route of inPath) {
     const parameter = doc.paths[route.path][route.method.toLowerCase()].parameters.find((p: any) => p.in === "path");
     assert.deepEqual(parameter, { name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } });
@@ -206,4 +206,29 @@ test("a problem report needs a message and an app version, and refuses unknown f
   assert.equal(accepts({ ...sent, stack: "Error: x", screen: "/rides" }), true);
   assert.equal(accepts({ ...sent, stack: null, screen: null }), true);
   for (const wrong of [{ message: "x" }, { appVersion: "1.0.0" }, { ...sent, message: "" }, { ...sent, stack: 7 }, { ...sent, email: "x" }, null]) assert.equal(accepts(wrong), false, JSON.stringify(wrong));
+});
+
+test("asking for a ride takes only the listed fields, within their limits", () => {
+  const sent = { passengerPersonId: "00000000-0000-4000-8000-000000000000", direction: "to_event" };
+  const accepts = (more: Record<string, unknown>) => rideRequestRequest.safeParse({ ...sent, ...more }).success;
+  assert.equal(accepts({}), true);
+  assert.equal(accepts({
+    eventId: sent.passengerPersonId, seatsNeeded: 8, requestedPickupAt: "2027-01-02T17:30:00.000Z",
+    pickupNote: "a".repeat(500), dropoffNote: "a".repeat(500), pickupAddress: "a".repeat(300), dropoffAddress: "a".repeat(300),
+  }), true);
+  for (const wrong of [
+    { organizationId: sent.passengerPersonId }, { organizationScopeId: sent.passengerPersonId }, { direction: "sideways" }, { passengerPersonId: "x" }, { eventId: "x" },
+    { seatsNeeded: 0 }, { seatsNeeded: 9 }, { seatsNeeded: 1.5 }, { seatsNeeded: "2" },
+    { requestedPickupAt: "tomorrow" }, { requestedPickupAt: "2027-01-02" }, { requestedPickupAt: "2027-02-30T17:30:00Z" },
+    { pickupNote: "a".repeat(501) }, { dropoffNote: "a".repeat(501) }, { pickupAddress: "a".repeat(301) }, { dropoffAddress: "a".repeat(301) },
+    { pickupNote: "one\ntwo" }, { dropoffNote: "nul\u0000" }, { pickupAddress: "1 Test\u007f Way" }, { dropoffAddress: "1 Test\u0085Way" },
+  ]) assert.equal(accepts(wrong), false, JSON.stringify(wrong));
+  assert.equal(rideRequestRequest.parse({ ...sent, pickupNote: "  Side Door  " }).pickupNote, "Side Door");
+});
+
+test("approving a ride takes a yes or no and nothing else", () => {
+  const accepts = (value: unknown) => rideApprovalRequest.safeParse(value).success;
+  assert.equal(accepts({ approve: true }), true);
+  assert.equal(accepts({ approve: false }), true);
+  for (const wrong of [{}, null, { approve: "true" }, { approve: true, rideRequestId: "x" }]) assert.equal(accepts(wrong), false, JSON.stringify(wrong));
 });
