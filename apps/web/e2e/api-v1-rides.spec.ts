@@ -163,6 +163,28 @@ test("group and private events are nowhere in the overview, and neither are thei
   await pool.query("update events set visibility='private' where id=$1", [privateEvent]);
 });
 
+test("a family sees open and accepted offers, and not who declined, withdrew or ran out of time", async () => {
+  const asked = await seedRequestFor({ requesterId: parent.id, passengerId: child, eventId: event });
+  const others: Record<string, Person> = {};
+  for (const status of ["offered", "declined", "withdrawn", "expired"]) {
+    others[status] = await seedPerson(`Offer ${status}`);
+    // A driver has to be cleared to drive while their offer is open.
+    await pool.query("insert into driver_profiles(person_id,default_capacity,status) values($1,4,'active')", [others[status].id]);
+    await pool.query("insert into driver_organization_settings(organization_id,driver_person_id,status) values($1,$2,'active')", [org, others[status].id]);
+    await pool.query("insert into ride_offers(ride_request_id,driver_person_id,seats_offered,note,status) values($1,$2,2,$3,$4)", [asked, others[status].id, SECRET, status]);
+  }
+  try {
+    const mine = await overview(parent);
+    const offersOn = (id: string) => mine.requests.find((r: { id: string }) => r.id === id).offers;
+    expect(offersOn(asked)).toEqual([expect.objectContaining({ driverName: name("Offer offered"), status: "offered", seatsOffered: 2 })]);
+    for (const status of ["declined", "withdrawn", "expired"]) expect(mine.text).not.toContain(name(`Offer ${status}`));
+    const matched = mine.requests.find((r: { status: string }) => r.status === "matched");
+    expect(matched.offers).toEqual([expect.objectContaining({ driverName: name("Driver"), status: "accepted" })]);
+  } finally {
+    await pool.query("delete from ride_requests where id=$1", [asked]);
+  }
+});
+
 test("a driver sees their ride's buttons and first rider, and not who else rides", async () => {
   const mine = (await overview(driver)).rides.find((r: { id: string }) => r.id === ride);
   expect(mine).toMatchObject({ role: "driver", passengerNames: [name("Child")], remainingSeats: 2, pickupLocationId: rideLocation, nextStatuses: ["driver_en_route", "cancelled", "no_show"], waitlist: [] });

@@ -42,6 +42,13 @@ export function nextStatusesFor(status: string, actor: { isDriver: boolean; mana
     && canActorTransitionRide({ actorIsDriver: actor.isDriver, actorManagesPrimary: actor.managesPrimary, toStatus }));
 }
 
+/**
+ * The offers that may name their driver. The website draws only open ones, and an
+ * accepted driver is named on the ride. Whoever declined, withdrew or ran out of
+ * time isn't named.
+ */
+const NAMED_OFFERS = new Set(["offered", "accepted"]);
+
 const mapRequest = (row: Row, facts: RideOverviewFacts): RideOverview["requests"][number] => ({
   id: row.id,
   publicRef: row.public_ref,
@@ -56,7 +63,7 @@ const mapRequest = (row: Row, facts: RideOverviewFacts): RideOverview["requests"
   pickupArea: row.pickup_area,
   dropoffArea: row.dropoff_area,
   needsApproval: row.status === "pending_approval" && facts.approvablePassengerIds.has(row.passenger_person_id),
-  offers: row.offers.map((offer: Row) => ({
+  offers: row.offers.filter((offer: Row) => NAMED_OFFERS.has(offer.status)).map((offer: Row) => ({
     id: offer.id,
     driverName: offer.driverName,
     status: offer.status,

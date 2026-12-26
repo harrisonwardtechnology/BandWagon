@@ -131,6 +131,15 @@ test("a request needs approval only while it waits, and only for someone who may
   for (const status of ["open", "matched", "cancelled", "completed"]) assert.equal(needs(status, [CHILD]), false, status);
 });
 
+test("a driver is named by an offer only while it's open or accepted", () => {
+  const input = rows();
+  const statuses = ["offered", "accepted", "declined", "withdrawn", "expired"];
+  input.requests[0].offers = statuses.map((status, i) => ({ ...extras, id: uuid(40 + i), driverName: `Driver ${status}`, status, seatsOffered: 3, proposedPickupAt: "2027-01-05T12:00:00-06:00" }));
+  const overview = mapRideOverview(input, facts());
+  assert.deepEqual(overview.requests[0].offers.map((offer) => offer.driverName), ["Driver offered", "Driver accepted"]);
+  assert.doesNotMatch(JSON.stringify(overview), /declined|withdrawn|expired/);
+});
+
 test("a rider in someone else's carpool gets no ID for the other family's pickup or drop-off", () => {
   const withFacts = (primaryInFamily: boolean) => mapRideOverview(rows(), facts({ rides: new Map([[RIDE, { managesPrimary: false, primaryInFamily, passengerNames: [] }]]) })).rides;
   const [rider, driven] = withFacts(false);

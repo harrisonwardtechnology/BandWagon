@@ -21,14 +21,59 @@ const LIBRARY = [
   "rides", "ride-policy", "location-privacy",
 ];
 
-/** The text an expression can produce. A template's blanks are filled with 1. Names and calls give nothing. */
-function texts(node: ts.Expression): string[] {
-  if (ts.isStringLiteralLike(node)) return [node.text];
-  if (ts.isTemplateExpression(node)) return [node.head.text + node.templateSpans.map((span) => `1${span.literal.text}`).join("")];
-  if (ts.isBinaryExpression(node)) return [...texts(node.left), ...texts(node.right)];
-  if (ts.isConditionalExpression(node)) return [...texts(node.whenTrue), ...texts(node.whenFalse)];
-  if (ts.isParenthesizedExpression(node)) return texts(node.expression);
-  return [];
+/**
+ * Places that throw a message this test can't read, as `file function(argument)`.
+ * Each one passes on words written somewhere else. A new one fails the test
+ * until it's added here, with where its words are checked.
+ */
+const PASSED_ON = [
+  // canJoinWaitlist and canAcceptOffer in ride-waitlist-policy.ts. The test below reads those reasons itself.
+  "ride-waitlists joinWaitlist(check.reason)",
+  "ride-waitlists acceptStandbyOffer(check.reason)",
+  // The caller's message, which is read at the call. A call without one fails the test.
+  "child-access assertCanActForChild(options.message)",
+  "child-access assertCanActForChild(decision.reason)",
+  // Words from household-delegate-policy.ts. They have no rows yet, so they'd answer
+  // server_problem. Task 6 (the trusted adult routes) adds the rows and reads them here.
+  "household-delegates assertCanGrant(error)",
+  "household-delegates createDelegateInvitation(inputError)",
+  "household-delegates createDelegateInvitation(limitError)",
+  "household-delegates updateDelegate(inputError)",
+  // The same file's words for accepting an invitation, which only happens on the website.
+  "household-delegates acceptDelegateInvitation(acceptError)",
+  "household-delegates acceptDelegateInvitation(eligibility.reason)",
+  "household-delegates acceptDelegateInvitation(block)",
+];
+
+type Words = { texts: string[]; unreadable: string[] };
+
+/** The text an expression can produce, and the parts that can't be read. A template's blanks are filled with 1. */
+function wordsOf(node: ts.Expression): Words {
+  const both = (a: ts.Expression, b: ts.Expression) => {
+    const [first, second] = [wordsOf(a), wordsOf(b)];
+    return { texts: [...first.texts, ...second.texts], unreadable: [...first.unreadable, ...second.unreadable] };
+  };
+  if (ts.isStringLiteralLike(node)) return { texts: [node.text], unreadable: [] };
+  if (ts.isTemplateExpression(node)) return { texts: [node.head.text + node.templateSpans.map((span) => `1${span.literal.text}`).join("")], unreadable: [] };
+  if (ts.isBinaryExpression(node) && [ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(node.operatorToken.kind)) return both(node.left, node.right);
+  if (ts.isConditionalExpression(node)) return both(node.whenTrue, node.whenFalse);
+  if (ts.isParenthesizedExpression(node)) return wordsOf(node.expression);
+  return { texts: [], unreadable: [node.getText()] };
+}
+
+/** The name of the closest named function around a node. */
+function functionAround(node: ts.Node): string {
+  for (let at = node.parent; at; at = at.parent) {
+    if (ts.isFunctionDeclaration(at) && at.name) return at.name.text;
+    if (ts.isVariableDeclaration(at) && at.initializer && ts.isArrowFunction(at.initializer)) return at.name.getText();
+  }
+  return "";
+}
+
+/** Whether a throw only passes on what its own catch caught. */
+function isRethrow(node: ts.ThrowStatement): boolean {
+  for (let at: ts.Node = node.parent; at; at = at.parent) if (ts.isCatchClause(at)) return at.variableDeclaration?.name.getText() === node.expression.getText();
+  return false;
 }
 
 const property = (node: ts.Node, name: string) => ts.isObjectLiteralExpression(node)
@@ -36,15 +81,20 @@ const property = (node: ts.Node, name: string) => ts.isObjectLiteralExpression(n
   : undefined;
 
 /** Every message a file throws, including the ones it hands to assertCanActForChild to throw. */
-function thrownMessages(source: string): string[] {
-  const found: string[] = [];
+function thrownWords(source: string): Words {
+  const found: Words = { texts: [], unreadable: [] };
+  const add = (node: ts.Node, words: Words) => {
+    found.texts.push(...words.texts);
+    found.unreadable.push(...words.unreadable.map((part) => `${functionAround(node)}(${part})`));
+  };
   const visit = (node: ts.Node) => {
-    if (ts.isThrowStatement(node) && node.expression && ts.isNewExpression(node.expression)) found.push(...(node.expression.arguments ?? []).flatMap(texts));
+    if (ts.isThrowStatement(node) && !isRethrow(node)) {
+      const message = ts.isNewExpression(node.expression) ? node.expression.arguments?.[0] : undefined;
+      add(node, message ? wordsOf(message) : { texts: [], unreadable: [node.expression.getText()] });
+    }
     if (ts.isCallExpression(node) && node.expression.getText() === "assertCanActForChild") {
-      for (const argument of node.arguments) {
-        const message = property(argument, "message");
-        if (message) found.push(...texts(message));
-      }
+      const message = node.arguments.map((argument) => property(argument, "message")).find(Boolean);
+      add(node, message ? wordsOf(message) : { texts: [], unreadable: ["assertCanActForChild without a message"] });
     }
     ts.forEachChild(node, visit);
   };
@@ -52,12 +102,14 @@ function thrownMessages(source: string): string[] {
   return found;
 }
 
+const thrownMessages = (source: string) => thrownWords(source).texts;
+
 /** The reasons in `{ ok: false, reason: "..." }`, which ride-waitlists.ts throws. */
 function refusalReasons(source: string): string[] {
   const found: string[] = [];
   const visit = (node: ts.Node) => {
     const reason = property(node, "ok")?.kind === ts.SyntaxKind.FalseKeyword ? property(node, "reason") : undefined;
-    if (reason) found.push(...texts(reason));
+    if (reason) found.push(...wordsOf(reason).texts);
     ts.forEachChild(node, visit);
   };
   visit(ts.createSourceFile("library.ts", source, ts.ScriptTarget.Latest, true));
@@ -73,6 +125,30 @@ test("the scan reads every way the library writes a message", () => {
     await assertCanActForChild(a, b, 'request_rides', { organizationId, message: "handed over" });
   `), ["double", "single", "has 1 blanks", "fallback", "handed over"]);
   assert.deepEqual(refusalReasons(`return { ok: false, reason: "no" }; return { ok: true };`), ["no"]);
+});
+
+test("the scan says when it can't read a message", () => {
+  assert.deepEqual(thrownWords(`
+    function a() { throw new Error(reason); }
+    async function b() { throw new Error(found.reason || "fallback"); }
+    const c = () => { throw refusal(); };
+    function d() { throw new Error("Start: " + name); }
+    function e() { throw new Error(); }
+    function f() { try { g(); } catch (error) { throw error; } }
+    function g() { throw saved; }
+    function h() { return assertCanActForChild(a, b, 'request_rides'); }
+    function i() { return assertCanActForChild(a, b, 'request_rides', { message: words }); }
+  `), {
+    texts: ["fallback"],
+    unreadable: ["a(reason)", "b(found.reason)", "c(refusal())", 'd("Start: " + name)', "e(new Error())", "g(saved)", "h(assertCanActForChild without a message)", "i(words)"],
+  });
+});
+
+test("every message the library throws can be read, apart from the listed ones", async () => {
+  const unreadable: string[] = [];
+  for (const name of LIBRARY) unreadable.push(...thrownWords(await library(name)).unreadable.map((site) => `${name} ${site}`));
+  // Sorted lists, so a second throw in a listed function fails too, and so does a line that's no longer needed.
+  assert.deepEqual(unreadable.sort(), [...PASSED_ON].sort());
 });
 
 test("every message the ride library throws has a row in the table", async () => {

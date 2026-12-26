@@ -154,7 +154,7 @@ export const rideOverviewSchema = z.object({
   events: z.array(z.object({
     id,
     title: z.string(),
-    locationName: z.string().nullable(),
+    locationName: z.string().nullable().describe("The event's own venue, as its organizer or calendar wrote it. It can be a street address. Never a family's pickup or drop-off place."),
     startsAt: moment.nullable(),
     endsAt: moment.nullable(),
     allDay: z.boolean(),
@@ -176,10 +176,10 @@ export const rideOverviewSchema = z.object({
     offers: z.array(z.object({
       id,
       driverName: z.string(),
-      status: z.enum(["offered", "accepted", "declined", "withdrawn", "expired"]),
+      status: z.enum(["offered", "accepted"]),
       seatsOffered: seats,
       proposedPickupAt: moment.nullable(),
-    }).strict()),
+    }).strict()).describe("Open offers and the accepted one. Offers that are over aren't sent."),
   }).strict()).describe("The family's own ride requests."),
   rides: z.array(z.object({
     id,

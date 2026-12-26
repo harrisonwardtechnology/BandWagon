@@ -192,13 +192,13 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 
 ## The Ride Overview
 
-`GET /api/v1/dashboard` answers with a family's rides in the community the header names. It starts from the website's own dashboard, then picks each field by name in `src/lib/api-v1/ride-overview-map.ts`. A field that isn't in the schema is never sent, so no database row, note, address or coordinate reaches a phone.
+`GET /api/v1/dashboard` answers with a family's rides in the community the header names. It starts from the website's own dashboard, then picks each field by name in `src/lib/api-v1/ride-overview-map.ts`. A field that isn't in the schema is never sent, so no database row or note, and nobody's private address or coordinates, reaches a phone.
 
 | List | What It Holds |
 | --- | --- |
 | `people` | The person and the children they manage, limited to active members of this community. `isSelf` marks the person asking. |
 | `events` | Upcoming events for the whole community |
-| `requests` | The family's own ride requests, with the offers on each. `needsApproval` is true when a request waits for approval and this person may give it. |
+| `requests` | The family's own ride requests, with the open offers on each and the accepted one. Offers that were declined, withdrawn or ran out aren't sent. `needsApproval` is true when a request waits for approval and this person may give it. |
 | `rides` | Rides the family is in or the person drives |
 | `waitlists` | The family's own places in line |
 | `carpools` | Upcoming carpools in the community, without who drives them |
@@ -207,7 +207,7 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 
 - **Events.** An event marked for a group or kept private isn't shown to anyone here, and neither are the open requests and carpools for it. Nothing on the website records which group an event is for yet. A family still sees its own requests and rides for such an event.
 - **Names.** `passengerNames` on a ride holds the family's own riders. The driver, and anyone else the website's Safety page names the rider to, also gets the ride's first rider while the ride is active. Families sharing a carpool don't see each other. `passengerName` on an open request is null, because the website doesn't name a rider to a driver before a match.
-- **Places.** Answers hold a general area at most. `pickupLocationId` and `dropoffLocationId` are IDs only, and are null when the place is another family's.
+- **Places.** A family's pickup and drop-off places are private, so answers hold a general area for them at most. `locationName` on an event is different: it's the event's own venue, in the words the website shows the same members, and it can be a street address. `pickupLocationId` and `dropoffLocationId` are IDs only, and are null when the place is another family's.
 - **Buttons.** `nextStatuses` lists what this person may do next with a ride, from the same rules the server applies. The app shows those and no others. When `pickupVerificationRequired` is true, `picked_up` still needs the pickup check first.
 - **Driving.** `driver.ready` asks the same database function that refuses an offer from someone who isn't cleared to drive.
 
