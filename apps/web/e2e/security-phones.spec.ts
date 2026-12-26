@@ -83,3 +83,26 @@ test("the Security page says when no phones are signed in", async ({ page, conte
   await openSecurityPage(page, context, person.token);
   await expect(page.getByText("No Phones Are Signed In")).toBeVisible();
 });
+
+test("the Security page says so when phones can't be loaded", async ({ page, context }) => {
+  const person = await seedWebPerson(`Unreachable Phones ${runId}`);
+  await page.route("**/api/auth/devices", (route) => route.abort());
+  await openSecurityPage(page, context, person.token);
+  await expect(page.getByText("Unable to load your phones.")).toBeVisible();
+});
+
+test("a phone that couldn't be removed can be tried again", async ({ page, context }) => {
+  const person = await seedWebPerson(`Retry Phones ${runId}`);
+  await seedPhone(person.account, "Lost Test iPhone", "1 day");
+  await openSecurityPage(page, context, person.token);
+  const remove = page.getByRole("button", { name: "Remove Lost Test iPhone" });
+  page.on("dialog", (dialog) => void dialog.accept());
+
+  // Only the first try fails. Loading the list still works.
+  await page.route("**/api/auth/devices/*", (route) => route.abort(), { times: 1 });
+  await remove.click();
+  await expect(page.getByRole("status")).toContainText("Unable to remove the phone.");
+  await expect(remove).toBeEnabled();
+  await remove.click();
+  await expect(page.getByText("No Phones Are Signed In")).toBeVisible();
+});

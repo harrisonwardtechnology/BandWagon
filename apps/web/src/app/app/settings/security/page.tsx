@@ -68,20 +68,29 @@ export default function SecuritySettingsPage() {
   }
 
   async function loadPhones() {
-    const response = await fetch("/api/auth/devices", { cache: "no-store" });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) { setPhonesError(data.error || "Unable to load your phones."); return; }
-    setPhonesError("");
-    setPhones(data);
+    try {
+      const response = await fetch("/api/auth/devices", { cache: "no-store" });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) { setPhonesError(data.error || "Unable to load your phones."); return; }
+      setPhonesError("");
+      setPhones(data);
+    } catch {
+      setPhonesError("Unable to load your phones.");
+    }
   }
 
   async function removePhone(phone: Phone) {
     if (!window.confirm(`Remove "${phone.label}"? It will be signed out of your account.`)) return;
     setWorking(`phone:${phone.id}`); setMessage("");
-    const response = await fetch(`/api/auth/devices/${encodeURIComponent(phone.id)}`, { method: "DELETE" });
-    const data = await response.json().catch(() => ({}));
-    setWorking("");
-    setMessage(response.ok ? `Removed "${phone.label}".` : data.error || "Unable to remove the phone.");
+    try {
+      const response = await fetch(`/api/auth/devices/${encodeURIComponent(phone.id)}`, { method: "DELETE" });
+      const data = await response.json().catch(() => ({}));
+      setMessage(response.ok ? `Removed "${phone.label}".` : data.error || "Unable to remove the phone.");
+    } catch {
+      setMessage("Unable to remove the phone.");
+    } finally {
+      setWorking("");
+    }
     await loadPhones();
   }
 
