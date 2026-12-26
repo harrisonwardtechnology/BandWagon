@@ -6,8 +6,8 @@ import { t } from "../strings";
 
 // BandWagon brand: navy, gold and cream, the same as the website.
 const palette = {
-  light: { background: "#fffaf0", title: "#071a33", body: "#3b4a5f", accent: "#8a5d00" },
-  dark: { background: "#071a33", title: "#ffffff", body: "#c9d3e0", accent: "#f5a800" },
+  light: { background: "#fffaf0", title: "#071a33", body: "#3b4a5f" },
+  dark: { background: "#071a33", title: "#ffffff", body: "#c9d3e0" },
 };
 
 export default function Home() {
@@ -29,7 +29,6 @@ export default function Home() {
             {t("appName")}
           </Text>
           <Text style={[styles.tagline, { color: colors.body }]}>{t("tagline")}</Text>
-          <Text style={[styles.note, { color: colors.accent }]}>{t("comingSoon")}</Text>
         </View>
         <View style={styles.footer}>
           <Text style={[styles.credit, { color: colors.body }]}>{t("builtBy")}</Text>
@@ -46,7 +45,6 @@ const styles = StyleSheet.create({
   center: { flexGrow: 1, alignItems: "center", justifyContent: "center", gap: 12, paddingVertical: 24 },
   title: { fontSize: 40, fontWeight: "700", textAlign: "center" },
   tagline: { fontSize: 20, lineHeight: 28, textAlign: "center" },
-  note: { fontSize: 17, lineHeight: 24, fontWeight: "600", textAlign: "center", marginTop: 12 },
   footer: { alignItems: "center", paddingBottom: 12, gap: 2 },
   credit: { fontSize: 13, lineHeight: 18, textAlign: "center" },
 });

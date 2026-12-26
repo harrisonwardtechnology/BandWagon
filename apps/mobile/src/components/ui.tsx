@@ -1,0 +1,122 @@
+// The pieces the sign-in screens share. Nothing has a fixed height and no text is
+// capped, so everything grows with Dynamic Type and the screen scrolls.
+import { useEffect, type ReactNode } from "react";
+import {
+  AccessibilityInfo,
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  useColorScheme,
+  type TextInputProps,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+
+import { t } from "../strings";
+
+// BandWagon brand: navy, gold and cream, the same as the website.
+const palette = {
+  light: { background: "#fffaf0", title: "#071a33", body: "#3b4a5f", accent: "#071a33", onAccent: "#ffffff", field: "#ffffff", error: "#a4161a" },
+  dark: { background: "#071a33", title: "#ffffff", body: "#c9d3e0", accent: "#f5a800", onAccent: "#071a33", field: "#102a4c", error: "#ffb4ab" },
+};
+
+const useColors = () => palette[useColorScheme() === "dark" ? "dark" : "light"];
+
+export function Screen({ testID, children }: { testID: string; children: ReactNode }) {
+  const colors = useColors();
+  return (
+    <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
+      <ScrollView
+        testID={testID}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
+      >
+        {children}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+export function Title({ children }: { children: string }) {
+  return (
+    <Text accessibilityRole="header" style={[styles.title, { color: useColors().title }]}>
+      {children}
+    </Text>
+  );
+}
+
+export function Body({ children }: { children: string }) {
+  return <Text style={[styles.body, { color: useColors().body }]}>{children}</Text>;
+}
+
+/** A failure, read out by VoiceOver when it appears. */
+export function ErrorText({ message }: { message: string | null }) {
+  const colors = useColors();
+  useEffect(() => {
+    if (message) AccessibilityInfo.announceForAccessibility(message);
+  }, [message]);
+  if (!message) return null;
+  return (
+    <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.body, { color: colors.error }]}>
+      {message}
+    </Text>
+  );
+}
+
+export function Field({ label, ...props }: TextInputProps & { label: string }) {
+  const colors = useColors();
+  return (
+    <View style={styles.field}>
+      <Text style={[styles.label, { color: colors.title }]}>{label}</Text>
+      <TextInput
+        accessibilityLabel={label}
+        {...props}
+        style={[styles.input, { color: colors.title, borderColor: colors.body, backgroundColor: colors.field }]}
+      />
+    </View>
+  );
+}
+
+type ButtonProps = { label: string; onPress: () => void; disabled?: boolean; plain?: boolean };
+
+/** `plain` is the quieter text-only kind. */
+export function Button({ label, onPress, disabled = false, plain = false }: ButtonProps) {
+  const colors = useColors();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={[styles.button, !plain && { backgroundColor: colors.accent }, disabled && styles.disabled]}
+    >
+      <Text style={[styles.buttonText, { color: plain ? colors.title : colors.onAccent }, plain && styles.underlined]}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+export function Busy({ busy }: { busy: boolean }) {
+  const colors = useColors();
+  return busy ? <ActivityIndicator color={colors.title} accessibilityLabel={t("loading")} accessible /> : null;
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1 },
+  content: { flexGrow: 1, justifyContent: "center", padding: 24, gap: 16 },
+  title: { fontSize: 28, fontWeight: "700", textAlign: "center" },
+  body: { fontSize: 17, textAlign: "center" },
+  field: { gap: 8 },
+  label: { fontSize: 17, fontWeight: "600" },
+  input: { minHeight: 44, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, fontSize: 17 },
+  button: { minHeight: 44, minWidth: 44, borderRadius: 12, paddingHorizontal: 24, paddingVertical: 12, justifyContent: "center" },
+  buttonText: { fontSize: 17, fontWeight: "600", textAlign: "center" },
+  underlined: { textDecorationLine: "underline" },
+  disabled: { opacity: 0.5 },
+});

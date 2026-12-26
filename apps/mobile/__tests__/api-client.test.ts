@@ -3,6 +3,8 @@ import { ApiError } from "../src/api/problem";
 import { apiBaseUrl } from "../src/config";
 
 const mockExtra: { apiBaseUrl?: unknown } = {};
+// Its native half is looked up as soon as it's imported.
+jest.mock("react-native-passkeys", () => ({}));
 jest.mock("expo-constants", () => ({ __esModule: true, default: { get expoConfig() { return { extra: mockExtra }; } } }));
 
 const TOKEN = "t".repeat(43);

@@ -4,7 +4,7 @@
 
 The native iPhone app for BandWagon, for parents, kids and drivers. Community admin stays on the website.
 
-**Status:** Phase 0. The app opens to one screen with the name, the tagline and "Sign-In Is Coming Soon". Sign-in, rides, alerts and Ride Pass arrive in later phases. Screenshots get added here in Phase 2, when there are real screens to show.
+**Status:** Phase 2. You can sign in with a passkey or with a code sent by email or text. Signed in, the app still shows one screen with the name and the tagline. Rides, alerts and Ride Pass arrive in later phases. Screenshots get added here in Phase 2, when there are real screens to show.
 
 ## Where Things Are
 
@@ -15,6 +15,8 @@ The native iPhone app for BandWagon, for parents, kids and drivers. Community ad
 | `src/app/` | Screens. Every file is a route. |
 | `src/config.ts` | The server this build talks to |
 | `src/api/` | The API client, its problems and the answer types |
+| `src/auth/` | Sign-in by passkey and by code, and the messages for when it fails |
+| `src/components/` | Pieces the screens share, and the offer to add a passkey |
 | `src/session/` | The sign-in token, who is signed in, and signed-in requests |
 | `src/integrity/` | App Attest: the phone's registered key and the headers that sign a request |
 | `src/strings/en.ts` | Every label the app shows |
@@ -47,7 +49,18 @@ It registers a key the first time, signs a fresh challenge for every request, se
 
 Make signed-in requests with `authedRequest()` from `src/session/store.ts`. It adds the token and the community header. If the server answers `not_signed_in`, the token is cleared, the app signs out and nothing is retried. `signOut()` always signs the app out. It rejects if the Keychain won't delete or blank the token, so the screen calling it has to catch that.
 
-The Keychain holds the token and the ID of the last community picked. `src/session/lock.ts` says the Face ID lock is off until the lock is built.
+The Keychain holds the token and the ID of the last community picked (plus a pending sign-in code's challenge, below). `src/session/lock.ts` says the Face ID lock is off until the lock is built.
+
+## Signing In
+
+`src/app/_layout.tsx` decides which screens exist: signed in gets the app, anyone else gets `src/app/(auth)/`.
+
+- **Passkey.** `signInWithPasskey()` in `src/auth/passkey.ts` hands the server's options to the iPhone's passkey sheet. Closing the sheet shows nothing.
+- **Code.** `src/auth/code.ts` asks for a code and trades it for a token. For 10 minutes the Keychain also holds the pending challenge's ID and when it was issued, so reopening the app returns to the code screen. The address and the code are never stored.
+- **Messages.** `src/auth/message.ts` gives every refused code or passkey the same words, so a screen never shows whether an address has an account.
+- **Adding a Passkey.** After a code sign-in the app offers it once. The server allows it for 10 minutes after sign-in.
+
+The server only takes `label` and `appVersion` about the phone, and the label is the model name.
 
 ## Which Server a Build Uses
 

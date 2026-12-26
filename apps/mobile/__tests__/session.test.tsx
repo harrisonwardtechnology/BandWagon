@@ -26,9 +26,12 @@ const unlockMock = jest.mocked(unlock);
 
 jest.mock("expo-router", () => {
   const { Text } = jest.requireActual("react-native");
-  return { Stack: () => <Text>the screens</Text> };
+  const Stack = () => <Text>the screens</Text>;
+  return { Stack: Object.assign(Stack, { Protected: () => null, Screen: () => null }) };
 });
 jest.mock("../src/config", () => ({ apiBaseUrl: () => "https://bandwagon.club" }));
+// Its native half is looked up as soon as it's imported.
+jest.mock("react-native-passkeys", () => ({}));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
 
 const TOKEN_KEY = "bandwagon.sessionToken";

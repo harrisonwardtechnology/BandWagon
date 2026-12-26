@@ -3,6 +3,7 @@ import { StatusBar } from "expo-status-bar";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { PasskeyOffer } from "../components/PasskeyOffer";
 import { apiBaseUrl } from "../config";
 import { SessionProvider, useSession } from "../session/SessionProvider";
 import { t } from "../strings";
@@ -47,11 +48,29 @@ function SessionCover() {
   );
 }
 
+/** Signed in sees the app, and anyone else sees Sign In. */
+function Screens() {
+  const signedIn = useSession().status === "signedIn";
+  return (
+    <>
+      <Stack screenOptions={{ headerShown: false }}>
+        <Stack.Protected guard={signedIn}>
+          <Stack.Screen name="index" />
+        </Stack.Protected>
+        <Stack.Protected guard={!signedIn}>
+          <Stack.Screen name="(auth)" />
+        </Stack.Protected>
+      </Stack>
+      {signedIn ? <PasskeyOffer /> : null}
+    </>
+  );
+}
+
 export default function RootLayout() {
   return (
     <SessionProvider>
       <StatusBar style="auto" />
-      <Stack screenOptions={{ headerShown: false }} />
+      <Screens />
       <SessionCover />
     </SessionProvider>
   );
