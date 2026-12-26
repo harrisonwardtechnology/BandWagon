@@ -52,6 +52,8 @@ It registers a key the first time, signs a fresh challenge for every request, se
 
 Make signed-in requests with `authedRequest()` from `src/session/store.ts`. It adds the token and the community header. If the server answers `not_signed_in`, the token is cleared, the app signs out and nothing is retried. `signOut()` always signs the app out. It rejects if the Keychain won't delete or blank the token, so the screen calling it has to catch that.
 
+Before something slow or left waiting, such as a download or an alert with a destructive button, take `sessionPass()` from the same file, and check it before going on. It turns false once the app locks or signs out.
+
 The Keychain holds the token, the ID of the last community picked and whether the Face ID lock is on (plus a pending sign-in code's challenge, below).
 
 ## Signing In
@@ -79,10 +81,10 @@ The server only takes `label` and `appVersion` about the phone, and the label is
 
 The screens are in `src/app/(app)/account/`, under the iPhone's own header with its Back button.
 
-- **Your Phones.** `GET /api/v1/devices`. The one you're using says "This iPhone". **Remove** asks first, and removing this iPhone signs it out.
+- **Your Phones.** `GET /api/v1/devices`. The one you're using says "This iPhone". **Remove** asks first, and removing this iPhone signs it out. An alert left open across a lock does nothing.
 - **Passkeys.** Adds a passkey to this iPhone. The server allows it for 10 minutes after sign-in.
-- **Download My Data.** `src/account/export.ts` writes the export to a JSON file in the cache folder, opens the share sheet and deletes the file, even if sharing fails. A file left behind by a closed app is deleted at the next start. It's never logged.
-- **Delete My Account.** Shows what blocks deletion, or takes the phrase `DELETE MY ACCOUNT`. A scheduled deletion shows its date and **Cancel Deletion**.
+- **Download My Data.** `src/account/export.ts` writes the export to a JSON file in the cache folder, opens the share sheet and deletes the file, even if sharing fails. A file left behind by a closed app is deleted at the next start. It's never logged. If the app locks or signs out before the share sheet opens, nothing is shared.
+- **Delete My Account.** Shows what blocks deletion, or takes the phrase `DELETE MY ACCOUNT`. A scheduled deletion shows its date and **Cancel Deletion**. A blocked one lists why and gives the date as the next try. One being processed can't be cancelled.
 - **About.** Version and build, who built it, and Privacy and Terms on the build's server, opened in the browser.
 
 ## Face ID Lock and the Privacy Cover

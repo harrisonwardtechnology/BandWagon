@@ -3,6 +3,7 @@ import { router } from "expo-router";
 import { Alert, AppState } from "react-native";
 
 import { withSystemSheet } from "../src/session/sheets";
+import { authedRequest } from "../src/session/store";
 import { t } from "../src/strings";
 
 const mockStore = new Map<string, string>();
@@ -12,6 +13,32 @@ jest.mock("expo-secure-store", () => ({
   setItemAsync: jest.fn(async (key: string, value: string) => void mockStore.set(key, value)),
   deleteItemAsync: jest.fn(async (key: string) => void mockStore.delete(key)),
 }));
+const mockFiles = new Map<string, string>();
+/** Runs while the export is being written. */
+let mockWriting: () => Promise<void> = async () => {};
+jest.mock("expo-file-system", () => ({
+  Paths: { cache: "file:///cache" },
+  File: class {
+    uri: string;
+    constructor(folder: string, name: string) {
+      this.uri = `${folder}/${name}`;
+    }
+    get exists() {
+      return mockFiles.has(this.uri);
+    }
+    create() {
+      mockFiles.set(this.uri, "");
+    }
+    async write(text: string) {
+      mockFiles.set(this.uri, text);
+      await mockWriting();
+    }
+    delete() {
+      mockFiles.delete(this.uri);
+    }
+  },
+}));
+jest.mock("expo-sharing", () => ({ shareAsync: jest.fn(async () => {}) }));
 jest.mock("expo-local-authentication", () => ({
   hasHardwareAsync: jest.fn(),
   isEnrolledAsync: jest.fn(),
@@ -29,6 +56,8 @@ const faceId = jest.requireMock("expo-local-authentication") as {
 };
 const secureStore = jest.requireMock("expo-secure-store") as { setItemAsync: jest.Mock; deleteItemAsync: jest.Mock };
 
+const shareAsync = (jest.requireMock("expo-sharing") as { shareAsync: jest.Mock }).shareAsync;
+
 const TOKEN = "bandwagon.sessionToken";
 const SETTING = "bandwagon.faceIdLock";
 const YES = { success: true };
@@ -37,12 +66,20 @@ const NO = { success: false, error: "user_cancel" };
 const listeners = new Set<(state: string) => void>();
 let now = 1_000_000;
 let sent: string[] = [];
+/** Set to hold the export's answer until the test lets it go. */
+let exportAnswer: Promise<void> | null = null;
+let refuseDevices = false;
 
 beforeEach(() => {
   mockStore.clear();
   mockStore.set(TOKEN, "token-1");
   jest.clearAllMocks();
   listeners.clear();
+  (AppState as { currentState: unknown }).currentState = "active";
+  mockFiles.clear();
+  mockWriting = async () => {};
+  exportAnswer = null;
+  refuseDevices = false;
   jest.spyOn(AppState, "addEventListener").mockImplementation(((_type: string, listener: (state: string) => void) => {
     listeners.add(listener);
     return { remove: () => listeners.delete(listener) };
@@ -55,8 +92,16 @@ beforeEach(() => {
   sent = [];
   global.fetch = jest.fn(async (url: string, init: { method: string }) => {
     sent.push(`${init.method} ${url.replace("https://bandwagon.club", "")}`);
+    if (url.endsWith("/export")) await exportAnswer;
+    if (refuseDevices && url.endsWith("/devices")) {
+      const error = { code: "not_signed_in", message: "Sign in to keep going." };
+      return { ok: false, status: 401, headers: { get: () => null }, text: async () => JSON.stringify({ error }) };
+    }
+    const phone = { id: "old", label: "iPhone 12", current: false, signedIn: true };
     const body =
-      init.method === "DELETE"
+      url.endsWith("/devices")
+        ? { devices: [phone] }
+        : init.method === "DELETE"
         ? { ok: true }
         : url.endsWith("/session")
           ? { person: { id: "p", displayName: "Test Person", type: "adult" }, householdId: null, communities: [] }
@@ -65,7 +110,11 @@ beforeEach(() => {
   }) as unknown as typeof fetch;
 });
 
-const change = (state: string) => act(async () => [...listeners].forEach((listener) => listener(state)));
+const change = (state: string) =>
+  act(async () => {
+    (AppState as { currentState: unknown }).currentState = state;
+    [...listeners].forEach((listener) => listener(state));
+  });
 
 /** Leaves the app for this long, the way iOS reports it, and comes back. */
 async function away(ms: number) {
@@ -239,4 +288,115 @@ test("a system sheet the app opened isn't covered, but leaving the app still is"
   await sheet;
   await change("inactive");
   expect(cover()).toBeTruthy();
+});
+
+/** Presses Download My Data and holds the server's answer. Returns how to let it arrive. */
+async function download() {
+  await signedIn();
+  await act(async () => router.navigate("/account/privacy"));
+  let answer!: () => void;
+  exportAnswer = new Promise((done) => (answer = done));
+  await press(t("downloadData"));
+  await waitFor(() => expect(sent).toContain("GET /api/v1/account/export"));
+  return () => act(async () => answer());
+}
+
+async function leave() {
+  jest.spyOn(Date, "now").mockImplementation(() => now);
+  await change("inactive");
+  await change("background");
+}
+
+async function comeBack(after: number) {
+  now += after;
+  await change("inactive");
+  await change("active");
+}
+
+function expectNothingShared() {
+  expect(shareAsync).not.toHaveBeenCalled();
+  expect(mockFiles.size).toBe(0);
+}
+
+test("an export that arrives after the app locked is not shared", async () => {
+  mockStore.set(SETTING, "on");
+  const arrive = await download();
+  faceId.authenticateAsync.mockResolvedValue(NO);
+  await away(60_000);
+  await arrive();
+  expect(locked()).toBeTruthy();
+  expectNothingShared();
+});
+
+test("nor one that's handled before iOS says the app is back", async () => {
+  mockStore.set(SETTING, "on");
+  const arrive = await download();
+  faceId.authenticateAsync.mockResolvedValue(NO);
+  await leave();
+  await arrive();
+  expect(shareAsync).not.toHaveBeenCalled();
+  await comeBack(60_000);
+  expectNothingShared();
+});
+
+test("nor one that arrives after unlocking again", async () => {
+  mockStore.set(SETTING, "on");
+  const arrive = await download();
+  await away(60_000);
+  await waitFor(() => expect(locked()).toBeNull());
+  await arrive();
+  expectNothingShared();
+});
+
+test("a lock while the file is being written stops the share and removes the file", async () => {
+  mockStore.set(SETTING, "on");
+  const arrive = await download();
+  faceId.authenticateAsync.mockResolvedValue(NO);
+  mockWriting = async () => {
+    jest.spyOn(Date, "now").mockImplementation(() => now);
+    [...listeners].forEach((listener) => listener("background"));
+    now += 60_000;
+    [...listeners].forEach((listener) => listener("active"));
+  };
+  await arrive();
+  expect(locked()).toBeTruthy();
+  expectNothingShared();
+});
+
+test("an export that arrives after the session ended is not shared", async () => {
+  const arrive = await download();
+  refuseDevices = true;
+  await act(async () => void (await authedRequest("/api/v1/devices").catch(() => {})));
+  await arrive();
+  expectNothingShared();
+});
+
+test("a short trip away still gets the share sheet on the way back", async () => {
+  mockStore.set(SETTING, "on");
+  const arrive = await download();
+  await leave();
+  await arrive();
+  expect(shareAsync).not.toHaveBeenCalled();
+  await comeBack(10_000);
+  await waitFor(() => expect(shareAsync).toHaveBeenCalled());
+  await waitFor(() => expect(mockFiles.size).toBe(0));
+});
+
+test("a Remove alert left open across a lock does nothing when pressed", async () => {
+  mockStore.set(SETTING, "on");
+  const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+  await signedIn();
+  await act(async () => router.navigate("/account/phones"));
+  await screen.findByText("iPhone 12");
+  await press("Remove iPhone 12");
+  const remove = (alert.mock.calls.at(-1)![2] as { onPress?: () => void }[])[1].onPress!;
+
+  faceId.authenticateAsync.mockResolvedValue(NO);
+  await away(60_000);
+  await act(async () => remove());
+  faceId.authenticateAsync.mockResolvedValue(YES);
+  await press(t("tryAgain"));
+  await waitFor(() => expect(locked()).toBeNull());
+  await act(async () => remove());
+  expect(sent.filter((call) => call.startsWith("DELETE"))).toEqual([]);
 });

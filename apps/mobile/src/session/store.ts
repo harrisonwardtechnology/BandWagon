@@ -52,6 +52,22 @@ export function clearTokenIfCurrent(token: string): Promise<boolean> {
 export const saveLastCommunity = (id: string) => save(LAST_COMMUNITY, id);
 export const readLastCommunity = () => inTurn(() => SecureStore.getItemAsync(LAST_COMMUNITY));
 
+let passesEnded = 0;
+
+/** Call when the app locks or signs out, so work already under way can stop. */
+export function endSessionPass() {
+  passesEnded += 1;
+}
+
+/**
+ * Taken before something slow or left waiting, such as a download or an alert.
+ * The answer stays true only while the app hasn't locked or signed out since.
+ */
+export function sessionPass(): () => boolean {
+  const taken = passesEnded;
+  return () => taken === passesEnded;
+}
+
 let requestCommunity: string | null = null;
 
 /** The community that signed-in requests are about. */

@@ -8,7 +8,7 @@ import type { DevicesResponse } from "../../../api/types";
 import { StateMessage } from "../../../components/StateScreen";
 import { Body, Busy, Button, ErrorText, Screen, Title, useColors } from "../../../components/ui";
 import { useSession } from "../../../session/SessionProvider";
-import { authedRequest } from "../../../session/store";
+import { authedRequest, sessionPass } from "../../../session/store";
 import { t } from "../../../strings";
 
 type Phone = DevicesResponse["devices"][number];
@@ -39,11 +39,20 @@ export default function Phones() {
     setBusy(false);
   };
 
-  const ask = (phone: Phone) =>
+  const ask = (phone: Phone) => {
+    // An alert stays up through a lock, and then its button must do nothing.
+    const stillOpen = sessionPass();
     Alert.alert(t("removePhoneTitle"), t(phone.current ? "removeThisPhoneText" : "removePhoneText"), [
       { text: t("cancel"), style: "cancel" },
-      { text: t("removePhone"), style: "destructive", onPress: () => void remove(phone) },
+      {
+        text: t("removePhone"),
+        style: "destructive",
+        onPress: () => {
+          if (stillOpen()) void remove(phone);
+        },
+      },
     ]);
+  };
 
   return (
     <Screen testID="phones-scroll">

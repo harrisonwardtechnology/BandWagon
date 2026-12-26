@@ -96,6 +96,8 @@ export const strings = {
   typeToContinue: "Type {phrase} to Continue",
   confirmationLabel: "Confirmation Phrase",
   deletionScheduled: "Your account will be deleted on {date}.",
+  deletionOnHold: "Your deletion is on hold. BandWagon will try again on {date}.",
+  deletionProcessing: "Your deletion is being processed and can no longer be cancelled.",
   cancelDeletion: "Cancel Deletion",
   version: "Version {version}",
   privacyLink: "Privacy",

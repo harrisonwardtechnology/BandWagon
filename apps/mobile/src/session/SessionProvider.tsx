@@ -10,6 +10,7 @@ import {
   authedRequest,
   clearToken,
   clearTokenIfCurrent,
+  endSessionPass,
   onSignedOut,
   readLastCommunity,
   readToken,
@@ -62,6 +63,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const showSignedOut = useCallback(() => {
     latest.current += 1;
+    endSessionPass();
     setRequestCommunity(null);
     setState(SIGNED_OUT);
   }, []);
@@ -130,6 +132,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       leftAt = null;
       // A clock set back while away counts as long enough.
       if (!lockIsOn() || (away >= 0 && away < LOCK_AFTER_MS)) return;
+      endSessionPass();
       // A session still loading is dropped, and loaded again after unlocking.
       if (status.current === "loading") latest.current += 1;
       setState((before) => {

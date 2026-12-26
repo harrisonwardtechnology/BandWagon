@@ -324,6 +324,28 @@ test("the right phrase schedules deletion, shows the date, and it can be cancell
   expect(made("DELETE")).toEqual(["/api/v1/account/deletion/req-1"]);
 });
 
+test("a blocked deletion that's scheduled lists why, and states no certain date", async () => {
+  account = {
+    requests: [request("blocked")],
+    deletionBlockers: [{ key: "active_rides", message: "Complete or cancel active rides first." }],
+  };
+  await open("/account/delete");
+  expect(await screen.findByText("Complete or cancel active rides first.")).toBeTruthy();
+  const date = new Date(SCHEDULED_FOR).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+  expect(screen.getByText(t("deletionOnHold").replace("{date}", date))).toBeTruthy();
+  expect(screen.queryByText(t("deletionScheduled").replace("{date}", date))).toBeNull();
+  expect(screen.getByRole("button", { name: t("cancelDeletion") })).toBeTruthy();
+  expect(screen.queryByLabelText(t("confirmationLabel"))).toBeNull();
+});
+
+test("a deletion being processed says it can't be cancelled", async () => {
+  account.requests = [request("processing")];
+  await open("/account/delete");
+  expect(await screen.findByText(t("deletionProcessing"))).toBeTruthy();
+  expect(screen.queryByRole("button", { name: t("cancelDeletion") })).toBeNull();
+  expect(screen.queryByLabelText(t("confirmationLabel"))).toBeNull();
+});
+
 test("About shows the version, the tagline, who built it, and links to Privacy and Terms", async () => {
   const openURL = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
   await open("/account/about");

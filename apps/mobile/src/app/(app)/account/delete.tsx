@@ -36,37 +36,40 @@ export default function DeleteAccount() {
 
   const scheduled = data?.requests.find((one) => one.type === "delete_account" && ACTIVE.includes(one.status));
 
+  const blockers = data?.deletionBlockers ?? [];
+  const blockerList = blockers.length ? (
+    <>
+      <Title>{t("deletionBlocked")}</Title>
+      {blockers.map((blocker) => (
+        <Body key={blocker.key}>
+          {blocker.items?.length ? `${blocker.message} (${blocker.items.join(", ")})` : blocker.message}
+        </Body>
+      ))}
+    </>
+  ) : null;
+
   const content = () => {
     if (!data) return null;
     if (scheduled) {
+      // Once it's being carried out, it can't be called back.
+      if (scheduled.status === "processing") return <Body>{t("deletionProcessing")}</Body>;
+      // While something blocks it, the server only tries again on that date.
+      const onHold = scheduled.status === "blocked" || blockers.length > 0;
       return (
         <>
+          {blockerList}
           {scheduled.scheduledFor ? (
-            <Body>{t("deletionScheduled").replace("{date}", day(scheduled.scheduledFor))}</Body>
+            <Body>{t(onHold ? "deletionOnHold" : "deletionScheduled").replace("{date}", day(scheduled.scheduledFor))}</Body>
           ) : null}
-          {/* Once it's being carried out, it can't be called back. */}
-          {scheduled.status === "processing" ? null : (
-            <Button
-              label={t("cancelDeletion")}
-              onPress={() => void send(`/api/v1/account/deletion/${encodeURIComponent(scheduled.id)}`, "DELETE")}
-              disabled={busy}
-            />
-          )}
+          <Button
+            label={t("cancelDeletion")}
+            onPress={() => void send(`/api/v1/account/deletion/${encodeURIComponent(scheduled.id)}`, "DELETE")}
+            disabled={busy}
+          />
         </>
       );
     }
-    if (data.deletionBlockers.length) {
-      return (
-        <>
-          <Title>{t("deletionBlocked")}</Title>
-          {data.deletionBlockers.map((blocker) => (
-            <Body key={blocker.key}>
-              {blocker.items?.length ? `${blocker.message} (${blocker.items.join(", ")})` : blocker.message}
-            </Body>
-          ))}
-        </>
-      );
-    }
+    if (blockerList) return blockerList;
     return (
       <>
         <Body>{t("deleteAccountText")}</Body>
