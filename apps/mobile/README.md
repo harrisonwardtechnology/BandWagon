@@ -45,7 +45,7 @@ It registers a key the first time, signs a fresh challenge for every request, se
 
 `useSession()` from `src/session/SessionProvider.tsx` is how a screen learns who is signed in. `status` is `loading`, `signedOut`, `signedIn` or `locked`. When the server can't be reached at start, `status` stays `loading`, `problem` says why, the token is kept and `retry()` tries again.
 
-Make signed-in requests with `authedRequest()` from `src/session/store.ts`. It adds the token and the community header. If the server answers `not_signed_in`, the token is cleared, the app signs out and nothing is retried.
+Make signed-in requests with `authedRequest()` from `src/session/store.ts`. It adds the token and the community header. If the server answers `not_signed_in`, the token is cleared, the app signs out and nothing is retried. `signOut()` always signs the app out. It rejects if the Keychain won't delete or blank the token, so the screen calling it has to catch that.
 
 The Keychain holds the token and the ID of the last community picked. `src/session/lock.ts` says the Face ID lock is off until the lock is built.
 

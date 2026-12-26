@@ -67,6 +67,8 @@ let respond: (call: Sent) => unknown;
 beforeEach(() => {
   mockStore.clear();
   jest.clearAllMocks();
+  secureStore.setItemAsync.mockReset().mockImplementation(async (key: string, value: string) => void mockStore.set(key, value));
+  secureStore.deleteItemAsync.mockReset().mockImplementation(async (key: string) => void mockStore.delete(key));
   lockEnabledMock.mockResolvedValue(false);
   unlockMock.mockResolvedValue(true);
   sent = [];
@@ -268,6 +270,86 @@ test.each([
   await act(async () => result.current.signOut());
   expect(mockStore.has(TOKEN_KEY)).toBe(false);
   expect(result.current.status).toBe("signedOut");
+});
+
+test("a load that overlaps a sign-out doesn't leave the app signed in", async () => {
+  mockStore.set(TOKEN_KEY, "token-1");
+  lockEnabledMock.mockResolvedValue(true);
+  const { result } = await session();
+  await waitFor(() => expect(result.current.status).toBe("locked"));
+  const slow = deferred<unknown>();
+  respond = (call) => (call.method === "DELETE" ? slow.promise : good());
+
+  let leaving!: Promise<void>;
+  await act(async () => {
+    leaving = result.current.signOut();
+  });
+  await act(async () => void (await result.current.unlock()));
+  expect(result.current.status).toBe("signedIn");
+  await act(async () => {
+    slow.resolve(answer(500, {}));
+    await leaving;
+  });
+  expect(mockStore.has(TOKEN_KEY)).toBe(false);
+  expect(result.current.status).toBe("signedOut");
+  expect(result.current.account).toBeNull();
+});
+
+test("a token that has gone missing mid-session signs the app out", async () => {
+  const { result } = await signedIn();
+  mockStore.delete(TOKEN_KEY);
+  await act(async () => {
+    await expect(authedRequest("/api/v1/devices")).rejects.toMatchObject({ problem: { code: "not_signed_in" } });
+  });
+  expect(result.current.status).toBe("signedOut");
+  expect(result.current.account).toBeNull();
+});
+
+/** Signs out with the server unreachable, so only the phone can forget the token. */
+async function signOutOffline(result: { current: ReturnType<typeof useSession> }) {
+  respond = noNetwork;
+  await act(async () => result.current.signOut());
+  expect(result.current.status).toBe("signedOut");
+}
+
+async function expectSignedOutAtNextStart() {
+  sent = [];
+  respond = good;
+  const next = await session();
+  await waitFor(() => expect(next.result.current.status).toBe("signedOut"));
+  expect(sent).toEqual([]);
+}
+
+test("sign-out tries a failed Keychain delete again", async () => {
+  const first = await signedIn();
+  secureStore.deleteItemAsync.mockRejectedValueOnce(new Error("keychain"));
+  await signOutOffline(first.result);
+  expect(secureStore.deleteItemAsync).toHaveBeenCalledTimes(2);
+  expect(mockStore.has(TOKEN_KEY)).toBe(false);
+  await first.unmount();
+  await expectSignedOutAtNextStart();
+});
+
+test("sign-out blanks a token the Keychain won't delete", async () => {
+  const first = await signedIn();
+  secureStore.deleteItemAsync.mockRejectedValue(new Error("keychain"));
+  await signOutOffline(first.result);
+  expect(mockStore.get(TOKEN_KEY)).toBe("");
+  expect(secureStore.setItemAsync).toHaveBeenLastCalledWith(TOKEN_KEY, "", { keychainAccessible: 6 });
+  await first.unmount();
+  await expectSignedOutAtNextStart();
+});
+
+test("sign-out tells its caller when the token can't be removed, and still signs out", async () => {
+  const { result } = await signedIn();
+  secureStore.deleteItemAsync.mockRejectedValue(new Error("keychain delete"));
+  secureStore.setItemAsync.mockRejectedValue(new Error("keychain write"));
+  respond = noNetwork;
+  await act(async () => {
+    await expect(result.current.signOut()).rejects.toThrow("keychain write");
+  });
+  expect(result.current.status).toBe("signedOut");
+  expect(result.current.account).toBeNull();
 });
 
 test("the last community picked is remembered by its ID alone and sent with requests", async () => {

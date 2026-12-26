@@ -28,6 +28,7 @@ type State = {
 export type Session = State & {
   /** Rejects only when the token can't be saved. */
   signIn(token: string): Promise<void>;
+  /** Always signs out. Rejects only when the token can't be removed from the Keychain. */
   signOut(): Promise<void>;
   pickCommunity(id: string): void;
   unlock(): Promise<boolean>;
@@ -108,8 +109,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const token = await readToken().catch(() => null);
     // The phone signs out whether or not the server hears about it.
     await authedRequest("/api/v1/session", { method: "DELETE" }).catch(() => {});
-    await (token ? clearTokenIfCurrent(token) : clearToken()).catch(() => {});
-    if (mine === latest.current) showSignedOut();
+
+    let cleared = true;
+    let failure: unknown = null;
+    try {
+      if (token) cleared = await clearTokenIfCurrent(token);
+      else await clearToken();
+    } catch {
+      await clearToken().catch((error: unknown) => {
+        failure = error;
+      });
+    }
+    // With the token gone, anything loaded while the server was answering has to go too.
+    if (cleared || mine === latest.current) showSignedOut();
+    if (failure) throw failure;
   };
 
   const pickCommunity = (id: string) => {

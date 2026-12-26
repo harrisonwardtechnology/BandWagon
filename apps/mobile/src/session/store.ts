@@ -23,15 +23,28 @@ const save = (name: string, value: string) =>
     SecureStore.setItemAsync(name, value, { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY }),
   );
 
+/**
+ * Removes the token, trying the delete twice and then blanking it, which reads as
+ * no token. Throws only if the Keychain refuses all three. Call inside inTurn().
+ */
+async function removeToken() {
+  const remove = () => SecureStore.deleteItemAsync(TOKEN);
+  await remove()
+    .catch(remove)
+    .catch(() =>
+      SecureStore.setItemAsync(TOKEN, "", { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY }),
+    );
+}
+
 export const saveToken = (token: string) => save(TOKEN, token);
 export const readToken = () => inTurn(() => SecureStore.getItemAsync(TOKEN));
-export const clearToken = () => inTurn(() => SecureStore.deleteItemAsync(TOKEN));
+export const clearToken = () => inTurn(removeToken);
 
 /** Clears the token unless a newer one has taken its place. True means this call cleared it. */
 export function clearTokenIfCurrent(token: string): Promise<boolean> {
   return inTurn(async () => {
     if ((await SecureStore.getItemAsync(TOKEN)) !== token) return false;
-    await SecureStore.deleteItemAsync(TOKEN);
+    await removeToken();
     return true;
   });
 }
@@ -48,11 +61,13 @@ export function setRequestCommunity(id: string | null) {
 
 const signedOutListeners = new Set<() => void>();
 
-/** Calls `listener` when the server stops accepting the token. Returns how to stop. */
+/** Calls `listener` when the token is refused or missing. Returns how to stop. */
 export function onSignedOut(listener: () => void): () => void {
   signedOutListeners.add(listener);
   return () => void signedOutListeners.delete(listener);
 }
+
+const tellSignedOut = () => signedOutListeners.forEach((listener) => listener());
 
 /**
  * request() with the token and the community header. If the server answers
@@ -60,13 +75,16 @@ export function onSignedOut(listener: () => void): () => void {
  */
 export async function authedRequest<T>(path: string, options: Omit<RequestOptions, "token"> = {}): Promise<T> {
   const token = await readToken();
-  if (!token) throw new ApiError({ code: "not_signed_in", message: t("signInToContinue") });
+  if (!token) {
+    tellSignedOut();
+    throw new ApiError({ code: "not_signed_in", message: t("signInToContinue") });
+  }
   try {
     return await request<T>(path, { organizationId: requestCommunity ?? undefined, ...options, token });
   } catch (error) {
     if (error instanceof ApiError && error.problem.code === "not_signed_in") {
       // A Keychain that fails here still signs the app out: the server has refused the token.
-      if (await clearTokenIfCurrent(token).catch(() => true)) signedOutListeners.forEach((listener) => listener());
+      if (await clearTokenIfCurrent(token).catch(() => true)) tellSignedOut();
     }
     throw error;
   }
