@@ -248,7 +248,7 @@ If you see **Sort These Out First** instead, that account still has something th
 
 The iPhone keeps an app's saved sign-in after the app is deleted. BandWagon clears it the first time it opens after an install, and this bag proves it.
 
-1. Open **Account** and check you are signed in. Turn on **Face ID Lock**. Do not sign out.
+1. Open **Account** and check you are signed in. Make sure **Face ID Lock** is on. If it is already on from Bag 10, leave it alone, because tapping it would start turning it off. Do not sign out.
 2. Delete BandWagon from your iPhone.
 3. Open **TestFlight** and install BandWagon again.
 4. Open BandWagon. Look at what it shows.
