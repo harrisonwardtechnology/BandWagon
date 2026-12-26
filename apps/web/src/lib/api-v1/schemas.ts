@@ -213,6 +213,7 @@ export const waitlistEndReason = z.enum([
 ]);
 const seats = z.number().int();
 const mayDo = z.array(z.enum(DELEGATE_SCOPES));
+const departureAt = moment.nullable().describe("When it leaves. Null when nobody set a time and the event is all day; show the event's day then.");
 const eventAllDay = z.boolean().describe("True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start.");
 
 /** A family's rides in one community. ride-overview-map.ts fills it in. A field that isn't here is never sent. */
@@ -280,7 +281,9 @@ export const rideOverviewSchema = z.object({
     passengerPersonId: id,
     passengerName: z.string(),
     direction,
-    departureAt: moment.nullable(),
+    departureAt,
+    eventStartsAt: moment.nullable().describe("When the event starts. Null without an event, or for one the person may not see."),
+    eventAllDay,
     position: seats.nullable().describe("The place in line. Null when it's no longer waiting."),
     waitlistLength: seats.describe("How many are in that line."),
     status: waitlistStatus,
@@ -294,7 +297,7 @@ export const rideOverviewSchema = z.object({
     eventStartsAt: moment.nullable(),
     eventAllDay,
     direction,
-    departureAt: moment.nullable(),
+    departureAt,
     pickupArea: area,
     remainingSeats: seats,
     waitlistLength: seats,

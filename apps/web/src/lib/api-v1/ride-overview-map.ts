@@ -42,8 +42,12 @@ export type RideOverviewFacts = {
   memberIds: ReadonlySet<string>;
   /** The events this person may see, with when each starts. */
   visibleEvents: ReadonlyMap<string, Date | null>;
-  /** The rides and open requests here whose event is all day. */
+  /** The rides, open requests and places in line here whose event is all day. */
   allDayIds: ReadonlySet<string>;
+  /** The carpools and places in line whose ride has no time anyone set, so its departure is the event's start. */
+  untimedIds: ReadonlySet<string>;
+  /** The event of each place in line, by entry. */
+  waitlistEventIds: ReadonlyMap<string, string>;
   /** The riders whose requests this person may approve. */
   approvablePassengerIds: ReadonlySet<string>;
   rides: ReadonlyMap<string, RideFacts>;
@@ -61,6 +65,10 @@ function eventStart(value: Date | string | null | undefined, id: string, facts: 
   const eventStartsAt = moment(value);
   return { eventStartsAt, eventAllDay: eventStartsAt !== null && facts.allDayIds.has(id) };
 }
+
+/** When a carpool leaves. An all-day event's start isn't a time, so it never stands in for one. */
+const departure = (value: Date | string | null, id: string, facts: RideOverviewFacts) =>
+  facts.allDayIds.has(id) && facts.untimedIds.has(id) ? null : moment(value);
 
 /** Where a ride may go next when this person is the one asking. transitionRide decides the same way. */
 export function nextStatusesFor(status: string, actor: { isDriver: boolean; managesPrimary: boolean }): RideStatus[] {
@@ -242,7 +250,8 @@ export function mapRideOverview(dashboard: DashboardRows, facts: RideOverviewFac
       passengerPersonId: row.passenger_person_id,
       passengerName: row.passenger_name,
       direction: row.direction,
-      departureAt: moment(row.departure_at),
+      departureAt: departure(row.departure_at, row.id, facts),
+      ...eventStart(facts.visibleEvents.get(facts.waitlistEventIds.get(row.id) ?? ""), row.id, facts),
       position: row.position,
       waitlistLength: row.waitlist_count,
       status: row.status,
@@ -256,7 +265,7 @@ export function mapRideOverview(dashboard: DashboardRows, facts: RideOverviewFac
       eventTitle: row.event_title,
       ...eventStart(facts.visibleEvents.get(row.event_id), row.id, facts),
       direction: row.direction,
-      departureAt: moment(row.departure_at),
+      departureAt: departure(row.departure_at, row.id, facts),
       pickupArea: row.pickup_area,
       remainingSeats: row.open_seats,
       waitlistLength: row.waitlist_count,

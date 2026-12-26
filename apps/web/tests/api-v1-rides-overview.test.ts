@@ -82,6 +82,8 @@ function facts(overrides: Partial<RideOverviewFacts> = {}): RideOverviewFacts {
     myOffers: new Map([[uuid(92), { id: uuid(42), seatsOffered: 3 }]]),
     children: [],
     allDayIds: new Set<string>(),
+    untimedIds: new Set<string>(),
+    waitlistEventIds: new Map([[uuid(70), EVENT]]),
     ...overrides,
   };
 }
@@ -104,7 +106,7 @@ test("only the fields on the list are left, and they match the schema", () => {
   assert.deepEqual(sent.dashboard.rides[1].waitlist, [{ id: uuid(60), passengerName: "Riley Rider", seatsNeeded: 1, position: 1, status: "waiting", pickupArea: "Lewisville, TX" }]);
   assert.equal(sent.dashboard.rides[1].role, "driver");
   assert.deepEqual(sent.dashboard.waitlists, [{
-    id: uuid(70), rideId: RIDE, eventTitle: "Practice", passengerPersonId: CHILD, passengerName: "Casey Child", direction: "to_event", departureAt: AT,
+    id: uuid(70), rideId: RIDE, eventTitle: "Practice", passengerPersonId: CHILD, passengerName: "Casey Child", direction: "to_event", departureAt: AT, eventStartsAt: AT, eventAllDay: false,
     position: 2, waitlistLength: 3, status: "waiting", awaitingApproval: false, endReason: null, standbyOfferExpiresAt: null,
   }]);
   assert.deepEqual(sent.dashboard.carpools, [
@@ -336,4 +338,31 @@ test("every place that sends an event's start says whether the event is all day"
 test("an event whose start isn't sent says nothing about being all day", () => {
   const overview = mapRideOverview(rows(), facts({ children: [helped({ rides: [helpedRide({ event_title: null, event_starts_at: null })] })], allDayIds: new Set([HELPED_RIDE]) }));
   assert.deepEqual([overview.rides[2].eventStartsAt, overview.rides[2].eventAllDay], [null, false]);
+});
+
+test("a departure that would only be an all-day event's start isn't sent", () => {
+  const WAITING = uuid(70), CARPOOL = uuid(80);
+  const sent = (overrides: Partial<RideOverviewFacts>) => {
+    const overview = JSON.parse(JSON.stringify({ dashboard: mapRideOverview(rows(), facts(overrides)) }));
+    assert.deepEqual(dashboardResponse.parse(overview), overview);
+    return [overview.dashboard.carpools[0], overview.dashboard.waitlists[0]].map((row) => [row.departureAt, row.eventStartsAt, row.eventAllDay]);
+  };
+  const allDayIds = new Set([CARPOOL, WAITING]), untimedIds = new Set([CARPOOL, WAITING]);
+  assert.deepEqual(sent({ allDayIds, untimedIds }), [[null, AT, true], [null, AT, true]]);
+  // A time somebody set is sent, all day or not.
+  assert.deepEqual(sent({ allDayIds }), [[AT, AT, true], [AT, AT, true]]);
+  // A timed event's start still stands in for a time nobody set.
+  assert.deepEqual(sent({ untimedIds }), [[AT, AT, false], [AT, AT, false]]);
+});
+
+test("a place in line says nothing about an event the person may not see, or about no event", () => {
+  const entry = (overrides: Partial<RideOverviewFacts>) => {
+    const [row] = mapRideOverview(rows(), facts(overrides)).waitlists;
+    return [row.departureAt, row.eventStartsAt, row.eventAllDay];
+  };
+  assert.deepEqual(entry({ waitlistEventIds: new Map() }), [AT, null, false]);
+  const hidden = { waitlistEventIds: new Map([[uuid(70), HIDDEN_EVENT]]), allDayIds: new Set([uuid(70)]) };
+  assert.deepEqual(entry(hidden), [AT, null, false]);
+  // Its all-day start doesn't come through as a departure either.
+  assert.deepEqual(entry({ ...hidden, untimedIds: new Set([uuid(70)]) }), [null, null, false]);
 });
