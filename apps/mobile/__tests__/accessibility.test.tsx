@@ -9,7 +9,7 @@ import { Pressable, ScrollView, Switch, Text, View, AppState } from "react-nativ
 import { clearPending } from "../src/auth/code";
 import { endOffer } from "../src/auth/offer";
 import { t } from "../src/strings";
-import { event, overview, request, ride } from "../test-support/rides";
+import { event, openRequest, overview, request, ride } from "../test-support/rides";
 import { flat, nodes, type Node } from "../test-support/tree";
 
 const mockStore = new Map<string, string>();
@@ -239,6 +239,7 @@ test("every route file is one the sweep knows about", () => {
       "(app)/pass.tsx",
       "(app)/rides/ask.tsx",
       "(app)/rides/index.tsx",
+      "(app)/rides/offer/[id].tsx",
       "(app)/rides/request/[id].tsx",
       "(auth)/code.tsx",
       "(auth)/sign-in.tsx",
@@ -374,7 +375,54 @@ test("Rides with requests and rides, with nothing, and its Drive view", async ()
   await ridesTab();
   sweep();
   await press(t("drive"));
-  await header(t("driveComing"));
+  await header(t("driverSetupTitle"));
+  sweep();
+});
+
+const DRIVING = overview({
+  rides: [ride("d", soon(), "confirmed", { role: "driver" })],
+  openRequests: [
+    openRequest("new", { eventStartsAt: soon(), requestedPickupAt: soon() }),
+    openRequest("mine", { eventTitle: "Other Game", myOffer: { id: "f", seatsOffered: 2 } }),
+  ],
+  driver: { ready: true, seatCapacity: 4 },
+});
+const notReady = (setupUrl?: string) => overview({ driver: { ready: false, seatCapacity: null, setupUrl } });
+
+test.each([
+  ["with rides and requests", DRIVING, "Away Game"],
+  ["with nothing", overview({ driver: { ready: true, seatCapacity: null } }), t("noDrives")],
+  ["before driver setup", notReady("https://bandwagon.club/app/driver"), t("openDriverSetup")],
+  ["before driver setup, with nowhere to go", notReady(), t("driverSetupText")],
+])("Drive %s", async (_name, dashboard, shows) => {
+  await ridesTab(dashboard);
+  await press(t("drive"));
+  await screen.findByText(shows);
+  sweep();
+});
+
+test("offering a ride, and refused", async () => {
+  await ridesTab(DRIVING);
+  await go("/rides/offer/new");
+  await screen.findByLabelText(t("offerNote"));
+  sweep();
+  await press(t("addPickupTime"));
+  await screen.findByTestId("pickup-picker");
+  sweep();
+  routes["/api/v1/ride-requests/new/offers"] = refusal;
+  await press(t("offerRide"));
+  await screen.findByText("Not You.");
+  sweep();
+});
+
+test.each([
+  ["already offered on", DRIVING, "mine", "You Offered 2 Seats"],
+  ["that's gone", DRIVING, "gone", t("requestGone")],
+  ["before driver setup", notReady("https://bandwagon.club/app/driver"), "new", t("driverSetupText")],
+])("the offer screen for a request %s", async (_name, dashboard, id, shows) => {
+  await ridesTab(dashboard);
+  await go(`/rides/offer/${id}`);
+  await screen.findByText(shows);
   sweep();
 });
 
@@ -402,6 +450,7 @@ test.each([
   for (const [path, testID] of [
     ["/rides", "rides-scroll"],
     ["/rides/ask", "ask-scroll"],
+    ["/rides/offer/o", "offer-scroll"],
     ["/rides/request/q", "request-scroll"],
   ]) {
     await go(path);
@@ -414,6 +463,7 @@ test("asking for a ride, for the family and for a helped child, and refused", as
   await ridesTab();
   await go("/rides/ask");
   await screen.findByLabelText(t("dropoffAddress"));
+  // Nobody is chosen yet.
   sweep();
   await press("Helped Child");
   sweep();

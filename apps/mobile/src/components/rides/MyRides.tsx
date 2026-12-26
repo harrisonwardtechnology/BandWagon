@@ -14,12 +14,13 @@ type Ride = RideOverview["rides"][number];
 
 const OVER: Ride["status"][] = ["completed", "cancelled", "no_show"];
 
+export const isOver = (ride: Ride) => OVER.includes(ride.status);
+
 /** What's still to come, the soonest first, then what's over, the newest first. */
-function inOrder(rides: Ride[]): Ride[] {
+export function inOrder(rides: Ride[]): Ride[] {
   const time = (ride: Ride) => Date.parse(rideAt(ride) ?? "") || 0;
-  const over = (ride: Ride) => OVER.includes(ride.status);
   return [...rides].sort(
-    (a, b) => Number(over(a)) - Number(over(b)) || (over(a) ? time(b) - time(a) : time(a) - time(b)),
+    (a, b) => Number(isOver(a)) - Number(isOver(b)) || (isOver(a) ? time(b) - time(a) : time(a) - time(b)),
   );
 }
 

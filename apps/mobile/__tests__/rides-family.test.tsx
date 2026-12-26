@@ -190,7 +190,7 @@ describe("My Rides", () => {
     await rides();
     expect(button(t("myRides")).props.accessibilityState).toMatchObject({ selected: true });
     await press(t("drive"));
-    expect(list().getByText(t("driveComing"))).toBeTruthy();
+    expect(list().getByRole("header", { name: t("driverSetupTitle") })).toBeTruthy();
     expect(screen.queryByRole("header", { name: t("upcomingEvents") })).toBeNull();
     await press(t("myRides"));
     expect(screen.getByRole("header", { name: t("upcomingEvents") })).toBeTruthy();
@@ -243,6 +243,7 @@ describe("asking for a ride", () => {
 
   test("leaves out everything that was left empty, for another trip", async () => {
     await askForm();
+    await choose("rider", "Test Parent");
     await press(t("askForRide"));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0].body).toEqual({ passengerPersonId: "me", direction: "other", seatsNeeded: 1 });
@@ -250,6 +251,7 @@ describe("asking for a ride", () => {
 
   test("sends the drop-off too, and no time until one is added", async () => {
     await askForm(/Band Practice/);
+    await choose("rider", "Test Parent");
     expect(screen.queryByTestId("pickup-picker")).toBeNull();
     await choose("direction", t("directionRoundTrip"));
     await type(t("dropoffAddress"), "2 Test Way");
@@ -268,6 +270,7 @@ describe("asking for a ride", () => {
 
   test("a pickup time starts at the event, in the iPhone's own picker, and is sent as shown", async () => {
     await askForm(/Band Practice/);
+    await choose("rider", "Test Parent");
     await press(t("addPickupTime"));
     expect(picker().props).toMatchObject({ mode: "datetime", value: EVENT_AT });
     const form = within(screen.getByTestId("ask-scroll"));
@@ -309,6 +312,7 @@ describe("asking for a ride", () => {
 
   test("a pickup time that's removed isn't sent", async () => {
     await askForm(/Band Practice/);
+    await choose("rider", "Test Parent");
     await press(t("addPickupTime"));
     await pick(eventDayAt(9, 15));
     await press(t("removePickupTime"));
@@ -328,6 +332,31 @@ describe("asking for a ride", () => {
     now = { ...now, ...next };
     return act(async () => void (await refreshRides("north")));
   };
+
+  const PROMPT = "Choose Who the Ride Is For";
+
+  test("picks the rider only when there's one to pick", async () => {
+    now = overview({ people: [PARENT] });
+    await askForm();
+    expect(picked("rider").map((one) => one.props.accessibilityLabel)).toEqual(["Test Parent"]);
+    expect(screen.queryByText(PROMPT)).toBeNull();
+    expect(asking()).toMatchObject({ disabled: false });
+  });
+
+  test("picks nobody when there's more than one, until the person does", async () => {
+    await askForm();
+    expect(picked("rider")).toHaveLength(0);
+    expect(screen.getByText(PROMPT)).toBeTruthy();
+    expect(asking()).toMatchObject({ disabled: true });
+    await press(t("askForRide"));
+    expect(sent).toHaveLength(0);
+    // Being left as the only one doesn't pick them by itself.
+    await refresh({ people: [CHILD] });
+    expect(picked("rider")).toHaveLength(0);
+    await choose("rider", "Test Child");
+    expect(screen.queryByText(PROMPT)).toBeNull();
+    expect(asking()).toMatchObject({ disabled: false });
+  });
 
   test("never asks for someone else when the chosen rider is gone", async () => {
     await askForm();
@@ -351,6 +380,7 @@ describe("asking for a ride", () => {
 
   test("never turns a ride to an event into another trip when the event is gone", async () => {
     await askForm(/Band Practice/);
+    await choose("rider", "Test Parent");
     await press(t("addPickupTime"));
     await refresh({ events: [] });
     expect(picked("event")).toHaveLength(0);
@@ -393,6 +423,7 @@ describe("asking for a ride", () => {
 
   test("never sends a pickup time that has passed", async () => {
     await askForm(/Band Practice/);
+    await choose("rider", "Test Parent");
     await press(t("addPickupTime"));
     await pick(new Date(Date.now() - 60 * 60 * 1000));
     await press(t("askForRide"));
@@ -418,6 +449,7 @@ describe("asking for a ride", () => {
   test("shows the server's words for a refusal and keeps what was typed", async () => {
     write = refused("Guardian Consent Is Needed First");
     const app = await askForm();
+    await choose("rider", "Test Parent");
     await type(t("pickupAddress"), "1 Test Way");
     await press(t("askForRide"));
     expect(await screen.findByText("Guardian Consent Is Needed First")).toBeTruthy();
@@ -429,6 +461,7 @@ describe("asking for a ride", () => {
     let finish!: (reply: Reply) => void;
     write = () => new Promise((done) => (finish = done));
     await askForm();
+    await choose("rider", "Test Parent");
     await press(t("askForRide"));
     expect(button(t("askForRide")).props.accessibilityState).toMatchObject({ disabled: true });
     await press(t("askForRide"));
@@ -449,7 +482,8 @@ describe("asking for a ride", () => {
     expect(screen.queryByTestId("pickup-picker")).toBeNull();
   });
 
-  test("keeps nothing that was typed once the app locks", async () => {
+  test("keeps nothing that was typed or chosen once the app locks", async () => {
+    now = overview({ people: [PARENT, CHILD, person("kid2", "Other Child")], events: [PRACTICE] });
     mockStore.set("bandwagon.faceIdLock", "on");
     const listeners = new Set<(state: string) => void>();
     jest.spyOn(AppState, "addEventListener").mockImplementation(((_type: string, listener: (state: string) => void) => {
@@ -466,6 +500,7 @@ describe("asking for a ride", () => {
     let clock = Date.now();
     jest.spyOn(Date, "now").mockImplementation(() => clock);
     await go("/rides/ask");
+    await choose("rider", "Other Child");
     await type(t("pickupAddress"), "1 Test Way");
     await act(async () => [...listeners].forEach((listener) => listener("background")));
     clock += 60_000;
@@ -475,6 +510,10 @@ describe("asking for a ride", () => {
     faceId.mockResolvedValueOnce({ success: true });
     await press(t("tryAgain"));
     expect((await screen.findByLabelText(t("pickupAddress"))).props.value).toBe("");
+    // Two children and a parent: the form that's back doesn't guess which.
+    expect(picked("rider")).toHaveLength(0);
+    expect(screen.getByText("Choose Who the Ride Is For")).toBeTruthy();
+    expect(asking()).toMatchObject({ disabled: true });
   });
 
   test("offers a helped child only with permission to ask", async () => {

@@ -16,7 +16,10 @@ function eventStart({ startsAt, allDay }: { startsAt: string; allDay: boolean })
  * Where the picker starts: the event, or the next full hour with no event. A start
  * that has passed becomes now, on the next five minutes so there's time to ask.
  */
-export function startingPickup(event: RideOverview["events"][number] | undefined, now = new Date()): Date {
+export function startingPickup(
+  event: Pick<RideOverview["events"][number], "startsAt" | "allDay"> | undefined,
+  now = new Date(),
+): Date {
   if (event?.startsAt) {
     const start = eventStart({ startsAt: event.startsAt, allDay: event.allDay });
     return start > now ? start : new Date(Math.ceil((now.getTime() + 1) / FIVE_MINUTES) * FIVE_MINUTES);

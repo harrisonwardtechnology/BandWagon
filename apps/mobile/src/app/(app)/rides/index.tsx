@@ -49,7 +49,7 @@ export default function Rides() {
         onChange={setView}
       />
       {overview || !focused ? null : <RidesProblem state={state} onRetry={() => void refresh()} />}
-      {overview ? view === "mine" ? <MyRides overview={overview} /> : <Drive /> : null}
+      {overview ? view === "mine" ? <MyRides overview={overview} /> : <Drive overview={overview} /> : null}
     </Screen>
   );
 }

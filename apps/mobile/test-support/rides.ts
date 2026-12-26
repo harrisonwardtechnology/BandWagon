@@ -1,7 +1,7 @@
 // Made-up ride overviews, typed like the server's answer so a test can't drift from it.
 import type { RideOverview } from "../src/api/types";
 
-export type Part<K extends "people" | "events" | "requests" | "rides"> = RideOverview[K][number];
+export type Part<K extends "people" | "events" | "requests" | "rides" | "openRequests"> = RideOverview[K][number];
 
 export const overview = (more: Partial<RideOverview> = {}): RideOverview => ({
   people: [],
@@ -62,5 +62,19 @@ export const request = (id: string, status: Part<"requests">["status"], more: Pa
   dropoffArea: null,
   needsApproval: false,
   offers: [],
+  ...more,
+});
+
+export const openRequest = (id: string, more: Partial<Part<"openRequests">> = {}): Part<"openRequests"> => ({
+  id,
+  publicRef: `REF-${id}`,
+  eventTitle: "Away Game",
+  eventStartsAt: null,
+  direction: "to_event",
+  seatsNeeded: 1,
+  requestedPickupAt: null,
+  passengerName: null,
+  pickupArea: "Test Town",
+  myOffer: null,
   ...more,
 });
