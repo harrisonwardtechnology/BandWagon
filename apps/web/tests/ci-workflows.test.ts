@@ -73,3 +73,37 @@ test("the domain change guide uses a reserved example domain", async () => {
   assert.match(guide, /Moving from `bandwagon\.club` to a new product domain, `example\.org`/);
   assert.match(guide, /TENANT_BASE_DOMAIN=example\.org/);
 });
+
+test("mobile checks run on Linux only when apps/mobile changes", async () => {
+  const wf = await readFile(new URL("../../../.github/workflows/mobile-check.yml", import.meta.url), "utf8");
+  assert.match(wf, /pull_request:\s+paths:\s+- "apps\/mobile\/\*\*"/);
+  assert.match(wf, /runs-on: ubuntu-latest/);
+  assert.doesNotMatch(wf, /macos/);
+  assert.match(wf, /npm run typecheck/);
+  assert.match(wf, /npm test/);
+  assert.match(wf, /permissions:\s+contents: read/);
+});
+
+test("the iPhone build starts by hand only and skips cleanly without a token", async () => {
+  const wf = await readFile(new URL("../../../.github/workflows/mobile-build.yml", import.meta.url), "utf8");
+  assert.match(wf, /^on:\s+workflow_dispatch:/m);
+  assert.doesNotMatch(wf, /pull_request|pull_request_target|push:|schedule:/);
+  assert.doesNotMatch(wf, /macos/);
+  assert.match(wf, /::notice title=iPhone build skipped::.*EXPO_TOKEN/);
+  assert.match(wf, /eas build --platform ios --profile production --non-interactive --no-wait --auto-submit/);
+  assert.match(wf, /permissions:\s+contents: read/);
+  assert.match(wf, /^\s+if: steps\.config\.outputs\.configured == 'true'$/m);
+});
+
+test("mobile checks also run when the build workflow or the mobile docs change, and run the guard tests", async () => {
+  const wf = await readFile(new URL("../../../.github/workflows/mobile-check.yml", import.meta.url), "utf8");
+  assert.match(wf, /- "\.github\/workflows\/mobile-build\.yml"/);
+  assert.match(wf, /- "docs\/mobile\/\*\*"/);
+  assert.match(wf, /node --test --experimental-strip-types tests\/ci-workflows\.test\.ts tests\/mobile-setup-guide\.test\.ts tests\/mobile-docs\.test\.ts/);
+});
+
+test("the iPhone build skips with a notice until the App Store Connect app ID is in eas.json", async () => {
+  const wf = await readFile(new URL("../../../.github/workflows/mobile-build.yml", import.meta.url), "utf8");
+  assert.match(wf, /::notice title=iPhone build skipped::.*ascAppId/);
+  assert.ok(wf.indexOf("uses: actions/checkout@v4") < wf.indexOf("id: config"), "checkout comes before the configuration check");
+});

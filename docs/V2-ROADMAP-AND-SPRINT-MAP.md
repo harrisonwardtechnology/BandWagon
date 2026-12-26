@@ -6,14 +6,23 @@ V2 delivers accessible native iOS and Android applications and the highest-value
 
 Accessibility, localization, privacy, child safety, and tenant isolation are release requirements. They are not cleanup work deferred until the final sprint.
 
-## Native App Decision (October 2026)
+## Native App Decision (December 2026)
 
-The question came up again before v1 launch: should BandWagon build a native iOS app now? The answer is not yet, and in this order:
+In October the plan was to launch v1 on the web first and wait on a native app. On December 25, 2026 that changed: the iPhone app starts now.
 
-1. **Launch v1 on the web first** with FloMoGo. Twilio and Google approvals are still open, and one person maintains the code.
-2. **Measure before building.** Watch how many families add BandWagon to their home screen and turn on alerts. On iPhone, web alerts only work after that step, so a low number is the signal that a store app is needed.
-3. **Bridge step (optional, post-launch):** wrap the current site with Capacitor for an App Store listing, native push and passkeys. Same code, small upkeep. Apple can reject an app that is only a website in a wrapper (Guideline 4.2), so the wrapper needs real native features, and the support page needs a check against Apple's rules on donations.
-4. **Full native apps** stay as planned in the sprint map below.
+- **Full native with Expo.** No website-in-a-shell bridge step. The app lives in `apps/mobile`.
+- **iPhone first.** Android comes later from the same code.
+- **API first.** The app talks to a new versioned `/api/v1`. The website keeps working as it does today.
+- **Why now.** On iPhone, web alerts only work after a family adds BandWagon to the Home Screen. A store app gets Apple alerts with one tap, and Ride Pass needs the camera and Apple Wallet.
+- **NFC.** No NFC tags in cars. Phone to phone tap needs an agreement with Apple, so it is tracked, not scheduled.
+- **For parents, kids and drivers.** Community admin stays on the web.
+
+The sprint map below still describes the full V2 feature set. The order of work for the iPhone app is in the design:
+
+- [BandWagon - iOS: Design](superpowers/specs/2026-12-25-bandwagon-ios-design.md)
+- [Phase 0 Plan: Setup](superpowers/plans/2026-12-25-bandwagon-ios-phase-0-setup.md)
+- [Phase 1 Plan: API Foundation](superpowers/plans/2026-12-25-bandwagon-ios-phase-1-api-foundation.md)
+- [Setup Guide](mobile/SETUP-GUIDE.md)
 
 Costs to plan for: the Apple Developer Program fee, App Privacy answers, and the age rating and child-safety review already listed in Sprint 10.
 

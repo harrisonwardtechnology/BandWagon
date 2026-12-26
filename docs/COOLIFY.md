@@ -17,7 +17,7 @@
 5. Generate strong `AUTH_SECRET` and `DATA_ENCRYPTION_KEY` values.
 6. Configure SMTP, Twilio, Google Maps, Google Calendar OAuth, and Microsoft Graph OAuth as needed.
 7. Set `APP_URL` to the final HTTPS public URL before configuring OAuth redirect URIs.
-8. Deploy.
+8. Deploy. When you're upgrading a running site, read [Deploying](API-V1.md#deploying) first, because some migrations must run before the new code takes traffic.
 9. Run database migrations.
 10. Bootstrap the first Platform Admin through a documented one-time CLI/bootstrap action.
 11. Confirm the Configuration Health screen is green before inviting organizations.
@@ -47,6 +47,9 @@
 | `GITHUB_REPO` | `harrisonwardtechnology/BandWagon` | Repo the build check reads. |
 | `GITHUB_BRANCH` | `main` | Branch the build check reads. |
 | `WATCH_DOMAINS` | `flomogo.app` | Extra domains whose renewal date the check watches, comma separated. The `APP_URL` domain is always watched. |
+| `APPLE_TEAM_ID` | 10 letters and numbers | Apple Developer Team ID for the iPhone app. With `IOS_BUNDLE_ID`, turns on `/.well-known/apple-app-site-association` so passkeys work in the app. Blank means the file answers 404. Never in git. See [mobile/SETUP-GUIDE.md](mobile/SETUP-GUIDE.md). |
+| `IOS_BUNDLE_ID` | `club.bandwagon.app` | Bundle ID of the iPhone app. |
+| `APP_ATTEST_MODE` | blank | Blank or `enforce` keeps app sign-in closed until the App Attest check ships. `off` is for local, test and staging only, and the readiness check refuses it in production. |
 | `MESSAGING_SANDBOX` | `false` | `true` sends SMS and email only to `SANDBOX_ALLOWED_PHONES` and `SANDBOX_ALLOWED_EMAILS`. Never true in production; the readiness check fails if it is. |
 | `PLATFORM_HOSTNAMES` | `bandwagon.club,www.bandwagon.club` | Product-site hostnames, primary first. |
 | `TENANT_BASE_DOMAIN` | `bandwagon.club` | Parent domain for new tenant hostnames. |

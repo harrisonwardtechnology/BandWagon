@@ -113,6 +113,7 @@ jobs:
         env:
           DATABASE_URL: postgresql://bandwagon:bandwagon-test-only@localhost:5432/bandwagon_test
           DATABASE_SSL: "false"
+          REDIS_URL: redis://localhost:6379
           DATA_ENCRYPTION_KEY: ci-only-data-encryption-key-with-at-least-32-characters
           AUTH_SECRET: ci-only-auth-secret-with-at-least-32-characters
           APP_URL: http://127.0.0.1:3000

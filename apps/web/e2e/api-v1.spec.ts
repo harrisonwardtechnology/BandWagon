@@ -1,0 +1,775 @@
+import crypto from "node:crypto";
+import http from "node:http";
+import { test, expect, request, type APIRequestContext, type APIResponse } from "@playwright/test";
+import pg from "pg";
+import * as schemas from "../src/lib/api-v1/schemas";
+import { encryptSensitive } from "../src/lib/data-security";
+
+// Request API only: these tests never open a browser page.
+const { Pool } = pg;
+const databaseUrl = process.env.DATABASE_URL;
+const authSecret = process.env.AUTH_SECRET || process.env.DATA_ENCRYPTION_KEY;
+const baseURL = process.env.E2E_BASE_URL || "http://127.0.0.1:3000";
+// "closed" is how production runs until Apple's check ships. See docs/TEST_AUTOMATION.md.
+const appGateOpen = (process.env.E2E_EXPECT_APP_GATE || "closed") === "open";
+const runId = `e2e-v1-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
+const slugA = `${runId}-a`;
+const slugB = `${runId}-b`;
+
+test.skip(!databaseUrl || !authSecret, "DATABASE_URL and AUTH_SECRET are required");
+
+const pool = new Pool({ connectionString: databaseUrl, ssl: process.env.DATABASE_SSL === "true" ? { rejectUnauthorized: false } : false });
+const createdOrganizations: string[] = [];
+const createdPeople: string[] = [];
+const createdHouseholds: string[] = [];
+const createdChallenges: string[] = [];
+let api: APIRequestContext;
+let orgA = "";
+let orgB = "";
+let appTokenA = "";
+let appTokenB = "";
+let webTokenA = "";
+let appTokenLimit = "";
+let accountA = "";
+let accountB = "";
+let appTokenBoth = "";
+let rideRequestA = "";
+let rideRequestB = "";
+let eventA = "";
+let eventB = "";
+let rideBothA = "";
+let rideBothB = "";
+let rideRequestBothA = "";
+let rideRequestBothB = "";
+
+function tokenHash(token: string) {
+  return crypto.createHmac("sha256", authSecret!).update(`session:${token}`).digest("hex");
+}
+
+async function seedOrganization(slug: string) {
+  const org = await pool.query(
+    "insert into organizations(name,display_name,slug,status,discoverability,pickup_verification_mode) values($1,$1,$2,'active','unlisted','off') returning id",
+    [`BandWagon ${slug}`, slug],
+  );
+  createdOrganizations.push(org.rows[0].id);
+  return org.rows[0].id as string;
+}
+
+/** An active adult member of one community. Returns the user account id. */
+async function seedAccount(displayName: string, organizationId: string) {
+  const household = await pool.query("insert into households(name,status) values($1,'active') returning id", [`${displayName} Household`]);
+  createdHouseholds.push(household.rows[0].id);
+  const person = await pool.query("insert into people(household_id,display_name,person_type,status) values($1,$2,'adult','active') returning id", [household.rows[0].id, displayName]);
+  createdPeople.push(person.rows[0].id);
+  const account = await pool.query("insert into user_accounts(person_id,status,onboarding_completed_at) values($1,'active',now()) returning id", [person.rows[0].id]);
+  await pool.query("insert into memberships(organization_id,person_id,role,status,membership_source) values($1,$2,'member','active','e2e')", [organizationId, person.rows[0].id]);
+  return account.rows[0].id as string;
+}
+
+async function seedAppSession(userAccountId: string, label = "Test iPhone"): Promise<{ token: string; deviceId: string }> {
+  const token = crypto.randomBytes(32).toString("base64url");
+  const device = await pool.query("insert into app_devices(user_account_id,platform,label) values($1,'ios',$2) returning id", [userAccountId, label]);
+  await pool.query("insert into auth_sessions(user_account_id,token_hash,expires_at,client_kind,device_id) values($1,$2,now()+interval '1 day','ios',$3)", [userAccountId, tokenHash(token), device.rows[0].id]);
+  return { token, deviceId: device.rows[0].id };
+}
+
+async function seedWebSession(userAccountId: string): Promise<{ token: string }> {
+  const token = crypto.randomBytes(32).toString("base64url");
+  await pool.query("insert into auth_sessions(user_account_id,token_hash,expires_at) values($1,$2,now()+interval '1 day')", [userAccountId, tokenHash(token)]);
+  return { token };
+}
+
+/** A student whose guardian turned on sign-in and gave consent, signed in on a phone. */
+async function seedManagedStudentWithAppSession(organizationId: string): Promise<{ token: string; personId: string }> {
+  const household = await pool.query("insert into households(name,status) values($1,'active') returning id", [`Student ${runId} Household`]);
+  createdHouseholds.push(household.rows[0].id);
+  const guardian = await pool.query("insert into people(household_id,display_name,person_type,status) values($1,$2,'adult','active') returning id", [household.rows[0].id, `Guardian ${runId}`]);
+  const student = await pool.query("insert into people(household_id,display_name,person_type,age_band,status) values($1,$2,'minor','13_17','active') returning id", [household.rows[0].id, `Student ${runId}`]);
+  const guardianId = guardian.rows[0].id;
+  const personId = student.rows[0].id as string;
+  createdPeople.push(guardianId, personId);
+  const email = await pool.query("insert into emails(person_id,normalized_email,verified_at,visibility) values($1,$2,now(),'hidden') returning id", [personId, `student-${personId}@example.org`]);
+  await pool.query("insert into managed_student_account_access(person_id,login_email_id,enabled,authorized_by_guardian_person_id) values($1,$2,true,$3)", [personId, email.rows[0].id, guardianId]);
+  await pool.query("insert into guardian_consents(minor_person_id,guardian_person_id,consent_type,status) values($1,$2,'platform_minor_use','active')", [personId, guardianId]);
+  await pool.query("insert into memberships(organization_id,person_id,role,status,membership_source) values($1,$2,'member','active','e2e')", [organizationId, personId]);
+  const account = await pool.query("insert into user_accounts(person_id,status,onboarding_completed_at) values($1,'active',now()) returning id", [personId]);
+  return { token: (await seedAppSession(account.rows[0].id, "Student iPhone")).token, personId };
+}
+
+/** A sign-in code that was sent to an account, or a decoy when there's no account. */
+async function seedCode(userAccountId: string | null, options: { consumed?: boolean } = {}) {
+  const challengeId = crypto.randomUUID();
+  const code = String(crypto.randomInt(100000, 1000000));
+  const address = `code-${challengeId}@example.org`;
+  await pool.query(
+    `insert into auth_otp_challenges(id,purpose,destination_type,identifier_lookup,destination_ciphertext,person_id,user_account_id,code_hash,expires_at,consumed_at)
+     values($1,'sign_in','email',$2,$3,(select person_id from user_accounts where id=$4),$4,$5,now()+interval '10 minutes',case when $6 then now() end)`,
+    [challengeId, address, encryptSensitive(address), userAccountId, crypto.createHmac("sha256", authSecret!).update(`${challengeId}:${code}`).digest("hex"), options.consumed === true],
+  );
+  createdChallenges.push(challengeId);
+  return { challengeId, code, wrongCode: code === "100000" ? "100001" : "100000" };
+}
+
+const personIdFor = async (userAccountId: string) => (await pool.query("select person_id from user_accounts where id=$1", [userAccountId])).rows[0].person_id as string;
+
+async function seedEvent(organizationId: string, title: string) {
+  const event = await pool.query("insert into events(organization_id,title,starts_at) values($1,$2,now()+interval '1 day') returning id", [organizationId, title]);
+  return event.rows[0].id as string;
+}
+
+async function seedRideRequest(organizationId: string, eventId: string, userAccountId: string) {
+  const personId = await personIdFor(userAccountId);
+  const rideRequest = await pool.query(
+    "insert into ride_requests(organization_id,event_id,requester_person_id,passenger_person_id,direction,created_via) values($1,$2,$3,$3,'to_event','user') returning id",
+    [organizationId, eventId, personId],
+  );
+  return rideRequest.rows[0].id as string;
+}
+
+/** A confirmed carpool for one ride request, with an accepted offer from a driver in that community. */
+async function seedRide(organizationId: string, eventId: string, rideRequestId: string, driverAccountId: string) {
+  const driverId = await personIdFor(driverAccountId);
+  await pool.query("insert into driver_profiles(person_id,default_capacity,status,willing_by_default) values($1,4,'active',true)", [driverId]);
+  await pool.query("insert into driver_organization_settings(organization_id,driver_person_id,status,default_capacity,willing_by_default) values($1,$2,'active',4,true)", [organizationId, driverId]);
+  const offer = await pool.query("insert into ride_offers(ride_request_id,driver_person_id,seats_offered,status) values($1,$2,3,'accepted') returning id", [rideRequestId, driverId]);
+  const ride = await pool.query(
+    "insert into rides(organization_id,event_id,ride_request_id,accepted_offer_id,driver_person_id) values($1,$2,$3,$4,$5) returning id",
+    [organizationId, eventId, rideRequestId, offer.rows[0].id, driverId],
+  );
+  await pool.query("insert into ride_passengers(ride_id,person_id,ride_request_id) select $1,passenger_person_id,id from ride_requests where id=$2 on conflict do nothing", [ride.rows[0].id, rideRequestId]);
+  await pool.query("update ride_requests set status='matched' where id=$1", [rideRequestId]);
+  return ride.rows[0].id as string;
+}
+
+const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+
+test.beforeAll(async () => {
+  api = await request.newContext({ baseURL });
+  orgA = await seedOrganization(slugA);
+  orgB = await seedOrganization(slugB);
+  accountA = await seedAccount(`Adult A ${runId}`, orgA);
+  accountB = await seedAccount(`Adult B ${runId}`, orgB);
+  const accountLimit = await seedAccount(`Adult Limit ${runId}`, orgA);
+  appTokenA = (await seedAppSession(accountA)).token;
+  appTokenB = (await seedAppSession(accountB)).token;
+  webTokenA = (await seedWebSession(accountA)).token;
+  appTokenLimit = (await seedAppSession(accountLimit)).token;
+
+  // Rides for the dashboard: family A and family B each wait for a ride in their own community,
+  // and one person in both communities rides with family A in one and family B in the other.
+  const accountBoth = await seedAccount(`Adult Both ${runId}`, orgA);
+  await pool.query("insert into memberships(organization_id,person_id,role,status,membership_source) values($1,$2,'member','active','e2e')", [orgB, await personIdFor(accountBoth)]);
+  appTokenBoth = (await seedAppSession(accountBoth)).token;
+  eventA = await seedEvent(orgA, `Practice A ${runId}`);
+  eventB = await seedEvent(orgB, `Practice B ${runId}`);
+  rideRequestA = await seedRideRequest(orgA, eventA, accountA);
+  rideRequestB = await seedRideRequest(orgB, eventB, accountB);
+  rideRequestBothA = await seedRideRequest(orgA, eventA, accountBoth);
+  rideRequestBothB = await seedRideRequest(orgB, eventB, accountBoth);
+  rideBothA = await seedRide(orgA, eventA, rideRequestBothA, accountA);
+  rideBothB = await seedRide(orgB, eventB, rideRequestBothB, accountB);
+});
+
+test.afterAll(async () => {
+  await pool.query("delete from auth_otp_challenges where id=any($1::uuid[]) or identifier_lookup like $2", [createdChallenges, `%${runId}@example.org`]);
+  if (createdOrganizations.length) await pool.query("delete from organizations where id=any($1::uuid[])", [createdOrganizations]);
+  if (createdPeople.length) await pool.query("delete from people where id=any($1::uuid[])", [createdPeople]);
+  if (createdHouseholds.length) await pool.query("delete from households where id=any($1::uuid[])", [createdHouseholds]);
+  await pool.end();
+  await api?.dispose();
+});
+
+test("an app token with its own community works", async () => {
+  const res = await api.get("/api/v1/ping", { headers: { authorization: `Bearer ${appTokenA}`, "x-bandwagon-organization": orgA } });
+  expect(res.status()).toBe(200);
+  expect(await res.json()).toEqual({ ok: true, organizationId: orgA });
+});
+
+test("another community and a made-up community get the identical answer", async () => {
+  const other = await api.get("/api/v1/ping", { headers: { authorization: `Bearer ${appTokenA}`, "x-bandwagon-organization": orgB } });
+  const fake = await api.get("/api/v1/ping", { headers: { authorization: `Bearer ${appTokenA}`, "x-bandwagon-organization": "00000000-0000-4000-8000-000000000000" } });
+  expect(other.status()).toBe(403);
+  expect(fake.status()).toBe(403);
+  expect(await other.text()).toBe(await fake.text());
+});
+
+test("a member of a community that isn't active gets the same answer as for a made-up one", async () => {
+  const organizationId = await seedOrganization(`${runId}-suspended`);
+  const { token } = await seedAppSession(await seedAccount(`Adult Suspended ${runId}`, organizationId));
+  const ping = (id: string) => api.get("/api/v1/ping", { headers: { ...bearer(token), "x-bandwagon-organization": id } });
+  expect((await ping(organizationId)).status()).toBe(200);
+  const fake = await ping("00000000-0000-4000-8000-000000000000");
+  expect(fake.status()).toBe(403);
+  const fakeBody = await fake.text();
+  for (const status of ["suspended", "pending", "decommissioning", "Active"]) {
+    await pool.query("update organizations set status=$2 where id=$1", [organizationId, status]);
+    const res = await ping(organizationId);
+    expect(res.status(), status).toBe(403);
+    expect(await res.text(), status).toBe(fakeBody);
+  }
+});
+
+test("the community check holds in the other direction too", async () => {
+  const own = await api.get("/api/v1/ping", { headers: { authorization: `Bearer ${appTokenB}`, "x-bandwagon-organization": orgB } });
+  expect(await own.json()).toEqual({ ok: true, organizationId: orgB });
+  const other = await api.get("/api/v1/ping", { headers: { authorization: `Bearer ${appTokenB}`, "x-bandwagon-organization": orgA } });
+  expect(other.status()).toBe(403);
+});
+
+test("missing community header is a bad request", async () => {
+  const res = await api.get("/api/v1/ping", { headers: { authorization: `Bearer ${appTokenA}` } });
+  expect(res.status()).toBe(400);
+  expect((await res.json()).error.code).toBe("bad_request");
+});
+
+test("a website token is refused as a bearer token", async () => {
+  const res = await api.get("/api/v1/ping", { headers: { authorization: `Bearer ${webTokenA}`, "x-bandwagon-organization": orgA } });
+  expect(res.status()).toBe(401);
+});
+
+test("an app token is refused as a website cookie", async () => {
+  const res = await api.get("/api/auth/session", { headers: { cookie: `bw_session=${appTokenA}` } });
+  expect(res.status()).toBe(401);
+});
+
+test("cookies alone never sign in to v1, and a support cookie is ignored", async () => {
+  const cookieOnly = await api.get("/api/v1/ping", { headers: { cookie: `bw_session=${webTokenA}`, "x-bandwagon-organization": orgA } });
+  expect(cookieOnly.status()).toBe(401);
+  const withSupport = await api.get("/api/v1/ping", { headers: { authorization: `Bearer ${appTokenA}`, cookie: "bw_support=anything", "x-bandwagon-organization": orgA } });
+  expect(await withSupport.json()).toEqual({ ok: true, organizationId: orgA });
+});
+
+test("a support cookie doesn't block v1 writes, and still blocks every other API write", async () => {
+  // ping only has GET, so a write that gets past the middleware is a 405.
+  const v1Write = await api.post("/api/v1/ping", { headers: { cookie: "bw_support=anything" }, data: {} });
+  expect(v1Write.status()).toBe(405);
+  expect(v1Write.headers()["x-bandwagon-support-mode"]).toBeUndefined();
+
+  const siteWrite = await api.post("/api/product", { headers: { cookie: "bw_support=anything" }, data: {} });
+  expect(siteWrite.status()).toBe(403);
+  expect(siteWrite.headers()["x-bandwagon-support-mode"]).toBe("read-only");
+  expect(await siteWrite.json()).toEqual({ error: "Support Mode is read-only. End Support Mode before making changes." });
+});
+
+test("a v1 path can't be used to reach another API route past the support block", async () => {
+  // Sent raw, because fetch clients tidy these paths before sending them.
+  const { hostname, port } = new URL(baseURL);
+  for (const path of ["/api/v1/../product", "/api/v1/%2e%2e/product", "/api/v1/..%2fproduct", "/api/v1/..%2Fproduct"]) {
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = http.request({ hostname, port, path, method: "POST", headers: { cookie: "bw_support=anything", "content-type": "application/json" } }, (res) => { res.resume(); resolve(res.statusCode || 0); });
+      req.on("error", reject);
+      req.end("{}");
+    });
+    // The product route itself would answer 401 here, because nobody is signed in.
+    expect([403, 404, 405, 308], `${path} answered ${status}`).toContain(status);
+  }
+});
+
+test("broken authorization headers are 401, never 500", async () => {
+  for (const authorization of ["", "Bearer", "bearer abc", `Bearer ${"A".repeat(5000)}`]) {
+    const res = await api.get("/api/v1/ping", { headers: { authorization, "x-bandwagon-organization": orgA } });
+    expect(res.status()).toBe(401);
+    expect((await res.json()).error.code).toBe("not_signed_in");
+  }
+});
+
+test("good answers and problems both carry the private headers", async () => {
+  const good = await api.get("/api/v1/ping", { headers: { authorization: `Bearer ${appTokenA}`, "x-bandwagon-organization": orgA } });
+  const refused = await api.get("/api/v1/ping");
+  expect([good.status(), refused.status()]).toEqual([200, 401]);
+  for (const res of [good, refused]) {
+    expect(res.headers()["cache-control"]).toBe("no-store, private");
+    expect(res.headers()["x-robots-tag"]).toBe("noindex, nofollow");
+  }
+});
+
+test("the per account limit answers 429 with retry-after", async () => {
+  test.skip(!process.env.REDIS_URL, "needs Redis");
+  test.setTimeout(90_000);
+  // The limit counts by clock minute. Start early in one so all 125 calls land in it.
+  const secondsLeft = 60 - (Date.now() / 1000) % 60;
+  if (secondsLeft < 30) await new Promise((resolve) => setTimeout(resolve, (secondsLeft + 0.5) * 1000));
+  let last: APIResponse | undefined;
+  for (let i = 0; i < 125; i++) last = await api.get("/api/v1/ping", { headers: { authorization: `Bearer ${appTokenLimit}`, "x-bandwagon-organization": orgA } });
+  expect(last!.status()).toBe(429);
+  expect((await last!.json()).error.code).toBe("too_many_requests");
+  expect(Number(last!.headers()["retry-after"])).toBeGreaterThan(0);
+  // Another account in the same community isn't slowed down.
+  const other = await api.get("/api/v1/ping", { headers: { authorization: `Bearer ${appTokenA}`, "x-bandwagon-organization": orgA } });
+  expect(other.status()).toBe(200);
+});
+
+const gateClosed = { error: { code: "unavailable", message: "BandWagon for iPhone isn't available yet." } };
+
+test("with the app gate closed, neither code route signs anyone in or starts a code", async () => {
+  test.skip(appGateOpen, "the app gate is open in this run");
+  const address = `gate-${runId}@example.org`;
+  const { challengeId, code } = await seedCode(accountA);
+  const asked = await api.post("/api/v1/auth/code/request", { data: { identifier: address } });
+  const verified = await api.post("/api/v1/auth/code/verify", { data: { challengeId, code, device: { label: "Test iPhone", appVersion: "1.0.0" } } });
+  for (const res of [asked, verified]) {
+    expect(res.status()).toBe(503);
+    expect(await res.json()).toEqual(gateClosed);
+    expect(res.headers()["cache-control"]).toBe("no-store, private");
+  }
+  expect((await pool.query("select 1 from auth_otp_challenges where identifier_lookup=$1", [address])).rowCount).toBe(0);
+  const untouched = await pool.query("select consumed_at,attempts from auth_otp_challenges where id=$1", [challengeId]);
+  expect(untouched.rows[0]).toEqual({ consumed_at: null, attempts: 0 });
+});
+
+test("a code request answers with a challenge ID and nothing else, even for an unknown address", async () => {
+  test.skip(!appGateOpen, "the app gate is closed in this run");
+  const known = `known-${runId}@example.org`;
+  await pool.query("insert into emails(person_id,normalized_email,verified_at,visibility) values((select person_id from user_accounts where id=$1),$2,now(),'hidden')", [accountA, known]);
+  for (const identifier of [`nobody-${runId}@example.org`, known]) {
+    const res = await api.post("/api/v1/auth/code/request", { data: { identifier } });
+    expect(res.status()).toBe(200);
+    expect(Object.keys(await res.json())).toEqual(["challengeId"]);
+  }
+});
+
+test("the sixth code request in 15 minutes is a 429 with retry-after, account or not", async () => {
+  test.skip(!appGateOpen, "the app gate is closed in this run");
+  const known = `limit-known-${runId}@example.org`;
+  await pool.query("insert into emails(person_id,normalized_email,verified_at,visibility) values((select person_id from user_accounts where id=$1),$2,now(),'hidden')", [accountA, known]);
+  for (const identifier of [`limit-nobody-${runId}@example.org`, known]) {
+    const ask = () => api.post("/api/v1/auth/code/request", { data: { identifier } });
+    for (let i = 0; i < 5; i++) expect((await ask()).status()).toBe(200);
+    const refused = await ask();
+    expect(refused.status()).toBe(429);
+    expect(await refused.json()).toEqual({ error: { code: "too_many_requests", message: "Too many verification requests. Try again shortly." } });
+    const retryAfter = Number(refused.headers()["retry-after"]);
+    expect(retryAfter).toBeGreaterThan(14 * 60);
+    expect(retryAfter).toBeLessThanOrEqual(15 * 60);
+  }
+});
+
+test("a code request with nothing usable in it is a bad request", async () => {
+  test.skip(!appGateOpen, "the app gate is closed in this run");
+  for (const data of [{}, [], { identifier: 7 }, { identifier: { a: 1 } }, { identifier: "not an address" }]) {
+    const res = await api.post("/api/v1/auth/code/request", { data });
+    expect(res.status()).toBe(400);
+    expect((await res.json()).error.code).toBe("bad_request");
+  }
+});
+
+test("a right code signs the phone in, once, with a cleaned device name", async () => {
+  test.skip(!appGateOpen, "the app gate is closed in this run");
+  const { challengeId, code } = await seedCode(accountA);
+  const data = { challengeId, code, device: { label: "  Pat's\u0007 iPhone  ", appVersion: "<script>" } };
+  const res = await api.post("/api/v1/auth/code/verify", { data });
+  expect(res.status()).toBe(200);
+  const body = await res.json();
+  expect(Object.keys(body).sort()).toEqual(["expiresAt", "session", "token"]);
+  expect(new Date(body.expiresAt).toISOString()).toBe(body.expiresAt);
+  expect(new Date(body.expiresAt).getTime()).toBeGreaterThan(Date.now());
+  expect(body.session.communities.map((c: { id: string }) => c.id)).toEqual([orgA]);
+  expect(res.headers()["set-cookie"]).toBeUndefined();
+
+  const session = await api.get("/api/v1/session", { headers: bearer(body.token) });
+  expect(await session.json()).toEqual(body.session);
+  const stored = await pool.query("select s.client_kind,d.platform,d.label,d.app_version from auth_sessions s join app_devices d on d.id=s.device_id where s.token_hash=$1", [tokenHash(body.token)]);
+  expect(stored.rows).toEqual([{ client_kind: "ios", platform: "ios", label: "Pat's iPhone", app_version: null }]);
+
+  const again = await api.post("/api/v1/auth/code/verify", { data });
+  expect(again.status()).toBe(400);
+  expect(await again.text()).not.toContain(body.token);
+});
+
+test("every code that doesn't work gets the identical answer, account or not", async () => {
+  test.skip(!appGateOpen, "the app gate is closed in this run");
+  const real = await seedCode(accountA);
+  const decoy = await seedCode(null);
+  // What's left when a code for a real account couldn't be delivered.
+  const undelivered = await seedCode(accountA, { consumed: true });
+  const attempts = [
+    { challengeId: real.challengeId, code: real.wrongCode },
+    { challengeId: decoy.challengeId, code: decoy.wrongCode },
+    { challengeId: decoy.challengeId, code: decoy.code },
+    { challengeId: undelivered.challengeId, code: undelivered.wrongCode },
+    { challengeId: crypto.randomUUID(), code: "123456" },
+    { challengeId: "not-a-uuid", code: "123456" },
+    { challengeId: real.challengeId },
+    {},
+  ];
+  for (const data of attempts) {
+    const res = await api.post("/api/v1/auth/code/verify", { data });
+    expect(res.status(), JSON.stringify(data)).toBe(400);
+    expect(await res.json(), JSON.stringify(data)).toEqual({ error: { code: "bad_request", message: "That code didn't work. Check it, or ask for a new one." } });
+  }
+});
+
+test("a student whose consent ended between the code and the sign-in gets no session", async () => {
+  test.skip(!appGateOpen, "the app gate is closed in this run");
+  const student = await seedManagedStudentWithAppSession(orgA);
+  const account = (await pool.query("select id from user_accounts where person_id=$1", [student.personId])).rows[0].id as string;
+  const { challengeId, code } = await seedCode(account);
+  await pool.query("update guardian_consents set status='revoked',revoked_at=now() where minor_person_id=$1", [student.personId]);
+  const res = await api.post("/api/v1/auth/code/verify", { data: { challengeId, code, device: { label: "Late iPhone", appVersion: "1.0.0" } } });
+  expect(res.status()).toBe(400);
+  expect(await res.text()).not.toContain("token");
+  const left = await pool.query("select 1 from app_devices where user_account_id=$1 and label='Late iPhone' and revoked_at is null", [account]);
+  expect(left.rowCount).toBe(0);
+});
+
+test("session lists only the person's own communities", async () => {
+  const res = await api.get("/api/v1/session", { headers: bearer(appTokenA) });
+  const body = await res.json();
+  expect(res.status()).toBe(200);
+  expect(body.communities.map((c: { id: string }) => c.id)).toEqual([orgA]);
+  expect(JSON.stringify(body)).not.toContain(orgB);
+  expect(body.person.type).toBe("adult");
+  expect(Object.keys(body).sort()).toEqual(["communities", "householdId", "person"]);
+  expect(Object.keys(body.person).sort()).toEqual(["displayName", "id", "type"]);
+});
+
+test("a community shows only its public look, and a closed one isn't listed", async () => {
+  const closed = await seedOrganization(`${runId}-closed`);
+  const open = await seedOrganization(`${runId}-0-first`);
+  await pool.query("update organizations set status='suspended' where id=$1", [closed]);
+  await pool.query("update organizations set display_name=$2,tenant_hostname=$3,settings=$4,branding=$5 where id=$1", [
+    open, "Aardvark Band", `${runId}.example.org`, { privateSetting: "hide-me" }, { tagline: "Go Band", accentColor: "#ffcc00", logoUrl: "javascript:alert(1)", internalNote: "hide-me" },
+  ]);
+  const account = await seedAccount(`Adult Two ${runId}`, orgA);
+  for (const id of [closed, open]) {
+    await pool.query("insert into memberships(organization_id,person_id,role,status,membership_source) values($1,(select person_id from user_accounts where id=$2),'member','active','e2e')", [id, account]);
+  }
+  const res = await api.get("/api/v1/session", { headers: bearer((await seedAppSession(account)).token) });
+  const text = await res.text();
+  expect(text).not.toContain("hide-me");
+  const { communities } = JSON.parse(text);
+  expect(communities.map((c: { id: string }) => c.id)).toEqual([open, orgA]);
+  expect(communities[0]).toEqual({
+    id: open,
+    slug: `${runId}-0-first`,
+    displayName: "Aardvark Band",
+    primaryHostname: `${runId}.example.org`,
+    branding: { communityName: null, tagline: "Go Band", welcomeText: null, logoUrl: null, accentColor: "#ffcc00" },
+  });
+});
+
+test("signing out ends that token and only that token", async () => {
+  const second = await seedAppSession(accountA);
+  const out = await api.delete("/api/v1/session", { headers: bearer(second.token) });
+  expect(out.status()).toBe(200);
+  expect(await out.json()).toEqual({ ok: true });
+  expect((await api.get("/api/v1/session", { headers: bearer(second.token) })).status()).toBe(401);
+  expect((await api.get("/api/v1/session", { headers: bearer(appTokenA) })).status()).toBe(200);
+});
+
+test("signing out takes the phone off the device list and leaves an audit row", async () => {
+  const { token, deviceId } = await seedAppSession(accountA);
+  expect((await api.delete("/api/v1/session", { headers: bearer(token) })).status()).toBe(200);
+  const device = await pool.query("select revoked_at from app_devices where id=$1", [deviceId]);
+  expect(device.rows[0].revoked_at).not.toBeNull();
+  const audit = await pool.query(
+    "select a.target_type from audit_events a join auth_sessions s on s.id::text=a.target_id::text where s.token_hash=$1 and a.action='app_signed_out' and a.actor_person_id=(select person_id from user_accounts where id=$2)",
+    [tokenHash(token), accountA],
+  );
+  expect(audit.rows).toEqual([{ target_type: "auth_session" }]);
+  const others = await pool.query("select count(*)::int as count from app_devices where user_account_id=$1 and revoked_at is null", [accountA]);
+  expect(others.rows[0].count).toBeGreaterThan(0);
+});
+
+test("website sign-out never ends an app session, and app sign-out never ends a website one", async () => {
+  const { token, deviceId } = await seedAppSession(accountA);
+  await api.delete("/api/auth/session", { headers: { cookie: `bw_session=${token}` } });
+  expect((await api.get("/api/v1/session", { headers: bearer(token) })).status()).toBe(200);
+  expect((await pool.query("select revoked_at from app_devices where id=$1", [deviceId])).rows[0].revoked_at).toBeNull();
+
+  const web = await seedWebSession(accountA);
+  expect((await api.delete("/api/v1/session", { headers: bearer(web.token) })).status()).toBe(401);
+  const onSite = () => request.newContext({ baseURL }).then(async (site) => {
+    const status = (await site.get("/api/auth/session", { headers: { cookie: `bw_session=${web.token}` } })).status();
+    await site.dispose();
+    return status;
+  });
+  expect(await onSite()).toBe(200);
+  // The website's own sign-out still works.
+  await api.delete("/api/auth/session", { headers: { cookie: `bw_session=${web.token}` } });
+  expect(await onSite()).toBe(401);
+});
+
+test("a student is signed out the moment guardian consent ends", async () => {
+  const student = await seedManagedStudentWithAppSession(orgA);
+  const before = await api.get("/api/v1/session", { headers: bearer(student.token) });
+  expect(before.status()).toBe(200);
+  expect((await before.json()).person.type).toBe("minor");
+  // The app also revokes the sessions. Only the consent changes here, to prove that alone is enough.
+  await pool.query("update guardian_consents set status='revoked',revoked_at=now() where minor_person_id=$1 and consent_type='platform_minor_use' and status='active'", [student.personId]);
+  const after = await api.get("/api/v1/session", { headers: bearer(student.token) });
+  expect(after.status()).toBe(401);
+  expect((await after.json()).error.code).toBe("not_signed_in");
+});
+
+test("a body over 16 KB is refused before it's read as JSON", async () => {
+  // Not JSON, so a "Check what you entered" answer would mean it had been parsed.
+  const res = await api.post("/api/v1/auth/code/request", { headers: { "content-type": "application/json" }, data: Buffer.alloc(16 * 1024 + 1, "a") });
+  expect(res.status()).toBe(400);
+  expect(await res.json()).toEqual({ error: { code: "bad_request", message: "That's too much to send at once." } });
+  expect(res.headers()["cache-control"]).toBe("no-store, private");
+});
+
+type ListedDevice = { id: string; label: string; platform: string; appVersion: string | null; createdAt: string; lastSeenAt: string; current: boolean };
+
+async function listedDevices(token: string): Promise<ListedDevice[]> {
+  const res = await api.get("/api/v1/devices", { headers: bearer(token) });
+  expect(res.status()).toBe(200);
+  return (await res.json()).devices;
+}
+
+const removalAudits = (deviceId: string) => pool.query("select actor_person_id,target_type,metadata from audit_events where action='app_device_removed' and target_id=$1", [deviceId]);
+const revokedAt = async (deviceId: string) => (await pool.query("select revoked_at from app_devices where id=$1", [deviceId])).rows[0].revoked_at as Date | null;
+
+test("a person sees their own devices and can remove one", async () => {
+  const extra = await seedAppSession(accountA, "Old iPhone");
+  const list = await (await api.get("/api/v1/devices", { headers: { authorization: `Bearer ${appTokenA}` } })).json();
+  expect(list.devices.filter((d: { current: boolean }) => d.current)).toHaveLength(1);
+  const old = list.devices.find((d: { label: string }) => d.label === "Old iPhone");
+  expect((await api.delete(`/api/v1/devices/${old.id}`, { headers: { authorization: `Bearer ${appTokenA}` } })).status()).toBe(200);
+  expect((await api.get("/api/v1/session", { headers: { authorization: `Bearer ${extra.token}` } })).status()).toBe(401);
+});
+
+test("someone else's device is not found, and is not removed", async () => {
+  const theirs = await seedAppSession(accountB, "B Phone");
+  const res = await api.delete(`/api/v1/devices/${theirs.deviceId}`, { headers: { authorization: `Bearer ${appTokenA}` } });
+  expect(res.status()).toBe(404);
+  expect((await api.get("/api/v1/session", { headers: { authorization: `Bearer ${theirs.token}` } })).status()).toBe(200);
+});
+
+test("the device list holds only your own phones, newest first, with when each was last seen", async () => {
+  const account = await seedAccount(`Adult Devices ${runId}`, orgA);
+  const first = await seedAppSession(account, "First iPhone");
+  const second = await seedAppSession(account, "Second iPhone");
+  const gone = await seedAppSession(account, "Removed iPhone");
+  const unused = await pool.query("insert into app_devices(user_account_id,platform,label,app_version,created_at,last_seen_at) values($1,'android','Spare Phone','1.2.0 (3)',now()-interval '2 days',now()-interval '1 day') returning id,last_seen_at", [account]);
+  await pool.query("update app_devices set revoked_at=now() where id=$1", [gone.deviceId]);
+  await pool.query("update app_devices set created_at=now()-interval '1 hour',last_seen_at=now()-interval '1 hour' where id=$1", [first.deviceId]);
+  // Two sessions on one phone: the newest one says when it was last seen.
+  await pool.query("insert into auth_sessions(user_account_id,token_hash,expires_at,client_kind,device_id,last_seen_at) values($1,$2,now()+interval '1 day','ios',$3,now()-interval '3 hours')", [account, crypto.randomUUID(), first.deviceId]);
+  await pool.query("update auth_sessions set last_seen_at=now()-interval '2 minutes' where token_hash=$1", [tokenHash(first.token)]);
+  const seen = (await pool.query("select last_seen_at from auth_sessions where token_hash=$1", [tokenHash(first.token)])).rows[0].last_seen_at as Date;
+
+  const devices = await listedDevices(second.token);
+  expect(devices.map((d) => d.label)).toEqual(["Second iPhone", "First iPhone", "Spare Phone"]);
+  expect(devices.map((d) => d.current)).toEqual([true, false, false]);
+  expect(Object.keys(devices[0]).sort()).toEqual(["appVersion", "createdAt", "current", "id", "label", "lastSeenAt", "platform"]);
+  expect(devices[1].lastSeenAt).toBe(seen.toISOString());
+  expect(devices[2]).toMatchObject({ id: unused.rows[0].id, platform: "android", appVersion: "1.2.0 (3)", lastSeenAt: (unused.rows[0].last_seen_at as Date).toISOString() });
+});
+
+test("someone else's device, a made-up one and a malformed id get the identical answer", async () => {
+  const theirs = await seedAppSession(accountB, "B Tablet");
+  const remove = (id: string) => api.delete(`/api/v1/devices/${id}`, { headers: bearer(appTokenA) });
+  const made = await remove("00000000-0000-4000-8000-000000000000");
+  expect(made.status()).toBe(404);
+  const expected = await made.body();
+  expect(JSON.parse(expected.toString()).error.code).toBe("not_found");
+  for (const id of [theirs.deviceId, "not-a-uuid", "1%27%20or%20%271%27%3D%271", `${theirs.deviceId}x`]) {
+    const res = await remove(id);
+    expect(res.status(), id).toBe(404);
+    expect((await res.body()).equals(expected), id).toBe(true);
+    expect(res.headers()["cache-control"], id).toBe("no-store, private");
+  }
+  expect(await revokedAt(theirs.deviceId)).toBeNull();
+  expect((await removalAudits(theirs.deviceId)).rowCount).toBe(0);
+});
+
+test("removing a phone ends every session on it and writes one audit row without its name", async () => {
+  const phone = await seedAppSession(accountA, "Lost iPhone");
+  await pool.query("insert into auth_sessions(user_account_id,token_hash,expires_at,client_kind,device_id) values($1,$2,now()+interval '1 day','ios',$3)", [accountA, crypto.randomUUID(), phone.deviceId]);
+  const res = await api.delete(`/api/v1/devices/${phone.deviceId}`, { headers: bearer(appTokenA) });
+  expect(res.status()).toBe(200);
+  expect(await res.json()).toEqual({ ok: true });
+  expect(await revokedAt(phone.deviceId)).not.toBeNull();
+  expect((await pool.query("select 1 from auth_sessions where device_id=$1 and revoked_at is null", [phone.deviceId])).rowCount).toBe(0);
+  expect((await listedDevices(appTokenA)).map((d) => d.id)).not.toContain(phone.deviceId);
+  const person = (await pool.query("select person_id from user_accounts where id=$1", [accountA])).rows[0].person_id;
+  expect((await removalAudits(phone.deviceId)).rows).toEqual([{ actor_person_id: person, target_type: "app_device", metadata: {} }]);
+
+  // Already removed is the same as not there.
+  expect((await api.delete(`/api/v1/devices/${phone.deviceId}`, { headers: bearer(appTokenA) })).status()).toBe(404);
+  expect((await removalAudits(phone.deviceId)).rowCount).toBe(1);
+});
+
+test("removing the phone you're using signs it out", async () => {
+  const phone = await seedAppSession(accountA, "This iPhone");
+  expect((await api.delete(`/api/v1/devices/${phone.deviceId.toUpperCase()}`, { headers: bearer(phone.token) })).status()).toBe(200);
+  expect((await api.get("/api/v1/devices", { headers: bearer(phone.token) })).status()).toBe(401);
+});
+
+test("a phone stays signed in when its removal can't be audited", async () => {
+  const phone = await seedAppSession(accountA, "Audit iPhone");
+  const name = `e2e_block_audit_${crypto.randomBytes(6).toString("hex")}`;
+  await pool.query(`create function ${name}() returns trigger language plpgsql as $$ begin raise exception 'audit blocked for a test'; end $$`);
+  try {
+    await pool.query(`create trigger ${name} before insert on audit_events for each row when (new.target_id = '${phone.deviceId}') execute function ${name}()`);
+    const res = await api.delete(`/api/v1/devices/${phone.deviceId}`, { headers: bearer(appTokenA) });
+    expect(res.status()).toBe(500);
+    expect(await revokedAt(phone.deviceId)).toBeNull();
+    expect((await api.get("/api/v1/session", { headers: bearer(phone.token) })).status()).toBe(200);
+  } finally {
+    await pool.query(`drop trigger if exists ${name} on audit_events`);
+    await pool.query(`drop function if exists ${name}()`);
+  }
+});
+
+test("the device routes need an app sign-in", async () => {
+  const { deviceId } = await seedAppSession(accountA, "Kept iPhone");
+  for (const headers of [{}, bearer(webTokenA), { cookie: `bw_session=${webTokenA}` }] as Record<string, string>[]) {
+    expect((await api.get("/api/v1/devices", { headers })).status()).toBe(401);
+    expect((await api.delete(`/api/v1/devices/${deviceId}`, { headers })).status()).toBe(401);
+  }
+  expect(await revokedAt(deviceId)).toBeNull();
+});
+
+test("a data export includes your own phones and nobody else's", async () => {
+  const account = await seedAccount(`Adult Export ${runId}`, orgA);
+  await seedAppSession(account, "Export iPhone");
+  const removed = await seedAppSession(account, "Export Old iPhone");
+  await pool.query("update app_devices set revoked_at=now() where id=$1", [removed.deviceId]);
+  await seedAppSession(accountB, "Not In The Export");
+  const res = await api.post("/api/privacy/export", { headers: { cookie: `bw_session=${(await seedWebSession(account)).token}` } });
+  expect(res.status()).toBe(200);
+  const { appDevices } = await res.json();
+  expect(appDevices.map((d: { label: string }) => d.label)).toEqual(["Export iPhone", "Export Old iPhone"]);
+  expect(Object.keys(appDevices[0]).sort()).toEqual(["app_version", "created_at", "label", "last_seen_at", "platform", "removed_at"]);
+  expect(appDevices[0].removed_at).toBeNull();
+  expect(appDevices[1].removed_at).not.toBeNull();
+});
+
+const dashboard = (token: string, organizationId?: string) =>
+  api.get("/api/v1/dashboard", { headers: { ...bearer(token), ...(organizationId ? { "x-bandwagon-organization": organizationId } : {}) } });
+
+const ids = (rows: { id: string }[]) => rows.map((row) => row.id);
+
+test("the dashboard shows the family's own community only", async () => {
+  const res = await dashboard(appTokenA, orgA);
+  expect(res.status()).toBe(200);
+  const text = await res.text();
+  expect(text).toContain(rideRequestA);
+  expect(text).not.toContain(rideRequestB);
+  expect(text).not.toContain(orgB);
+  for (const id of [eventB, rideBothB, rideRequestBothB]) expect(text).not.toContain(id);
+});
+
+test("a person in two communities sees only the one named in the header", async () => {
+  const communities = [
+    { organizationId: orgA, eventId: eventA, rideId: rideBothA, own: rideRequestBothA, neighbor: rideRequestA },
+    { organizationId: orgB, eventId: eventB, rideId: rideBothB, own: rideRequestBothB, neighbor: rideRequestB },
+  ];
+  for (const [index, here] of communities.entries()) {
+    const there = communities[1 - index];
+    const res = await dashboard(appTokenBoth, here.organizationId);
+    expect(res.status()).toBe(200);
+    const text = await res.text();
+    const rest = JSON.parse(text).dashboard;
+    expect(ids(rest.organizations)).toEqual([here.organizationId]);
+    expect(ids(rest.events)).toEqual([here.eventId]);
+    expect(ids(rest.requests)).toEqual([here.own]);
+    expect(ids(rest.rides)).toEqual([here.rideId]);
+    expect(ids(rest.openRequests)).toEqual([here.neighbor]);
+    for (const id of [there.organizationId, there.eventId, there.rideId, there.own, there.neighbor]) expect(text).not.toContain(id);
+  }
+});
+
+test("the dashboard leaves out the website's identity block", async () => {
+  const res = await dashboard(appTokenBoth, orgA);
+  expect(res.status()).toBe(200);
+  const text = await res.text();
+  expect(JSON.parse(text).dashboard).not.toHaveProperty("identity");
+  const session = (await pool.query("select id,user_account_id from auth_sessions where token_hash=$1", [tokenHash(appTokenBoth)])).rows[0];
+  expect(text).not.toContain(session.id);
+  expect(text).not.toContain(session.user_account_id);
+});
+
+test("family B cannot read community A", async () => {
+  const res = await dashboard(appTokenB, orgA);
+  expect(res.status()).toBe(403);
+  expect((await res.json()).error.code).toBe("not_allowed");
+});
+
+test("the dashboard is never cached", async () => {
+  const res = await dashboard(appTokenA, orgA);
+  expect(res.status()).toBe(200);
+  expect(res.headers()["cache-control"]).toBe("no-store, private");
+});
+
+test("a person in two communities has to say which one they mean", async () => {
+  const res = await dashboard(appTokenBoth);
+  expect(res.status()).toBe(400);
+  expect((await res.json()).error.code).toBe("bad_request");
+});
+
+const checkInput = { error: { code: "bad_request", message: "Check what you entered and try again." } };
+
+test("a code request refuses a long identifier, control characters and unknown fields", async () => {
+  test.skip(!appGateOpen, "the app gate is closed in this run");
+  const marker = `refused-${runId}`;
+  const long = `${marker}${"a".repeat(255 - marker.length - 12)}@example.org`;
+  expect(long).toHaveLength(255);
+  const before = (await pool.query("select count(*)::int as count from auth_otp_challenges")).rows[0].count;
+  for (const data of [{ identifier: long }, { identifier: `${marker}\u0000@example.org` }, { identifier: `${marker}@example.org`, admin: true }]) {
+    const res = await api.post("/api/v1/auth/code/request", { data });
+    expect(res.status()).toBe(400);
+    expect(await res.json()).toEqual(checkInput);
+  }
+  expect((await pool.query("select count(*)::int as count from auth_otp_challenges")).rows[0].count).toBe(before);
+});
+
+test("a sign-in with unknown fields is refused and leaves the code unused", async () => {
+  test.skip(!appGateOpen, "the app gate is closed in this run");
+  const { challengeId, code } = await seedCode(accountA);
+  for (const data of [{ challengeId, code, admin: true }, { challengeId, code, device: { label: "Test iPhone", admin: true } }]) {
+    const res = await api.post("/api/v1/auth/code/verify", { data });
+    expect(res.status()).toBe(400);
+    expect(await res.json()).toEqual(checkInput);
+  }
+  const untouched = await pool.query("select consumed_at,attempts from auth_otp_challenges where id=$1", [challengeId]);
+  expect(untouched.rows[0]).toEqual({ consumed_at: null, attempts: 0 });
+});
+
+test("with the app gate closed, input that would be refused still just says unavailable", async () => {
+  test.skip(appGateOpen, "the app gate is open in this run");
+  for (const path of ["/api/v1/auth/code/request", "/api/v1/auth/code/verify"]) {
+    const res = await api.post(path, { data: { identifier: "a".repeat(255), admin: true } });
+    expect(res.status()).toBe(503);
+    expect(await res.json()).toEqual(gateClosed);
+  }
+});
+
+test("the OpenAPI document can be read without signing in", async () => {
+  const res = await api.get("/api/v1/openapi.json");
+  expect(res.status()).toBe(200);
+  expect(res.headers()["cache-control"]).toBe("no-store, private");
+  const doc = await res.json();
+  expect(doc.openapi).toBe("3.1.0");
+  expect(Object.keys(doc.paths)).toContain("/api/v1/dashboard");
+});
+
+test("real answers match the documented shapes", async () => {
+  const headers = { ...bearer(appTokenA), "x-bandwagon-organization": orgA };
+  const matches = async (schema: { parse: (value: unknown) => unknown }, res: APIResponse) => {
+    expect(res.status()).toBe(200);
+    const body = await res.json();
+    expect(schema.parse(body)).toEqual(body);
+  };
+  await matches(schemas.pingResponse, await api.get("/api/v1/ping", { headers }));
+  await matches(schemas.sessionResponse, await api.get("/api/v1/session", { headers }));
+  await matches(schemas.devicesResponse, await api.get("/api/v1/devices", { headers }));
+  await matches(schemas.dashboardResponse, await api.get("/api/v1/dashboard", { headers }));
+  const phone = await seedAppSession(accountA, "Shape iPhone");
+  await matches(schemas.okResponse, await api.delete(`/api/v1/devices/${phone.deviceId}`, { headers }));
+  await matches(schemas.okResponse, await api.delete("/api/v1/session", { headers: bearer((await seedAppSession(accountA)).token) }));
+});
+
+test("real sign-in answers match the documented shapes", async () => {
+  test.skip(!appGateOpen, "the app gate is closed in this run");
+  const asked = await api.post("/api/v1/auth/code/request", { data: { identifier: `shape-${runId}@example.org` } });
+  const askedBody = await asked.json();
+  expect(schemas.codeRequestResponse.parse(askedBody)).toEqual(askedBody);
+  const { challengeId, code } = await seedCode(accountA);
+  const signedIn = await api.post("/api/v1/auth/code/verify", { data: { challengeId, code, device: { label: "Shape iPhone", appVersion: "1.0.0" } } });
+  const body = await signedIn.json();
+  expect(schemas.codeVerifyResponse.parse(body)).toEqual(body);
+});

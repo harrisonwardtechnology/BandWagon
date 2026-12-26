@@ -64,6 +64,7 @@ const requiredTables = [
   "household_delegates",
   "household_delegate_children",
   "household_delegate_invitations",
+  "app_devices",
 ];
 
 await client.connect();
@@ -164,6 +165,20 @@ try {
       where table_schema='public' and table_name='webauthn_credentials' and column_name='login_email_id'`
   );
   assert.equal(passkeyLoginEmail.rowCount, 1, "webauthn_credentials.login_email_id is missing");
+
+  // Website and app sessions share auth_sessions and must stay apart.
+  const sessionClientKind = await client.query(
+    `select is_nullable,column_default from information_schema.columns
+      where table_schema='public' and table_name='auth_sessions' and column_name='client_kind'`
+  );
+  assert.equal(sessionClientKind.rowCount, 1, "auth_sessions.client_kind is missing");
+  assert.equal(sessionClientKind.rows[0].is_nullable, "NO", "auth_sessions.client_kind must not allow NULL");
+  assert.equal(sessionClientKind.rows[0].column_default, "'web'::text", "auth_sessions.client_kind must default to web");
+  const sessionDeviceCheck = await client.query(
+    `select 1 from pg_constraint
+      where conrelid='public.auth_sessions'::regclass and conname='auth_sessions_client_device_check' and convalidated`
+  );
+  assert.equal(sessionDeviceCheck.rowCount, 1, "auth_sessions_client_device_check is missing");
 
   const organizationPolicyIndex = await client.query(
     `select 1 from pg_indexes

@@ -1,0 +1,81 @@
+import type { SessionIdentity } from "@/lib/auth";
+import { parseUuid } from "@/lib/api-v1/policy";
+import { getDb } from "@/lib/db";
+
+/** A phone signed in to the person's account. */
+export type V1Device = {
+  id: string;
+  label: string;
+  platform: "ios" | "android";
+  appVersion: string | null;
+  createdAt: string;
+  lastSeenAt: string;
+  /** True for the phone that's asking. */
+  current: boolean;
+};
+
+function dbRequired() {
+  const db = getDb();
+  if (!db) throw new Error("Database is not configured");
+  return db;
+}
+
+/** The account's phones that haven't been removed, newest first. */
+export async function listDevices(identity: SessionIdentity): Promise<V1Device[]> {
+  // Sessions record when they were last seen. A phone with none left shows its own dates.
+  const result = await dbRequired().query(
+    `select d.id,d.label,d.platform,d.app_version,d.created_at,
+            coalesce(max(s.last_seen_at),d.last_seen_at,d.created_at) as last_seen_at,
+            coalesce(bool_or(s.id=$2),false) as current
+       from app_devices d
+       left join auth_sessions s on s.device_id=d.id and s.user_account_id=d.user_account_id
+      where d.user_account_id=$1 and d.revoked_at is null
+      group by d.id
+      order by d.created_at desc,d.id`,
+    [identity.userAccountId,identity.sessionId]
+  );
+  return result.rows.map((row) => ({
+    id: row.id,
+    label: row.label,
+    platform: row.platform,
+    appVersion: row.app_version,
+    createdAt: row.created_at.toISOString(),
+    lastSeenAt: row.last_seen_at.toISOString(),
+    current: row.current,
+  }));
+}
+
+/**
+ * Remove a phone: the device, every session on it and the audit row, all or
+ * nothing. False when the id isn't one of this account's phones.
+ */
+export async function revokeDevice(identity: SessionIdentity, deviceId: string): Promise<boolean> {
+  const id = parseUuid(deviceId);
+  if (!id) return false;
+  const client = await dbRequired().connect();
+  try {
+    await client.query("BEGIN");
+    const removed = await client.query(
+      `update app_devices set revoked_at=now() where id=$1 and user_account_id=$2 and revoked_at is null`,
+      [id,identity.userAccountId]
+    );
+    if (removed.rowCount) {
+      await client.query(
+        `update auth_sessions set revoked_at=now() where device_id=$1 and user_account_id=$2 and revoked_at is null`,
+        [id,identity.userAccountId]
+      );
+      // The same row recordAccountAudit writes, inside this transaction.
+      await client.query(
+        `insert into audit_events (actor_person_id,action,target_type,target_id) values ($1,'app_device_removed','app_device',$2)`,
+        [identity.personId,id]
+      );
+    }
+    await client.query("COMMIT");
+    return Boolean(removed.rowCount);
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
