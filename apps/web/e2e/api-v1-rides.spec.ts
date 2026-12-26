@@ -631,6 +631,26 @@ test("two accepts at once make one ride, and both are answered", async () => {
   expect(await matchState(asked)).toEqual({ status: "matched", rides: 1, matched: 1, offers: ["accepted"] });
 });
 
+test("accepting a driver who has since stopped being cleared tells the family to choose another", async () => {
+  const helper = await seedDriver("Lapsed Since");
+  const asked = await seedOpenRequest("Lapsed Child", parent);
+  await offer(helper, asked);
+  const [row] = await offersFor(asked);
+  const before = await matchState(asked);
+  const refusal = { error: { code: "bad_request", message: "That Driver Can't Drive Right Now. Choose Another Offer." } };
+  await pool.query("insert into organization_driver_requirements(organization_id,minimum_driver_age,insurance_mode) values($1,16,'required')", [org]);
+  try {
+    const lapsed = await accept(parent, asked, row.id);
+    expect([lapsed.status, lapsed.body]).toEqual([400, refusal]);
+  } finally {
+    await pool.query("delete from organization_driver_requirements where organization_id=$1", [org]);
+  }
+  await pool.query("update driver_organization_settings set status='paused' where organization_id=$1 and driver_person_id=$2", [org, helper.id]);
+  const off = await accept(parent, asked, row.id);
+  expect([off.status, off.body]).toEqual([400, refusal]);
+  expect(await matchState(asked)).toEqual(before);
+});
+
 test("only the family can accept, and only an offer on that request", async () => {
   const helper = await seedDriver("Offer Owner");
   const asked = await seedOpenRequest("Guarded", parent);

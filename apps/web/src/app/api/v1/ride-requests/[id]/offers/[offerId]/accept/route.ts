@@ -1,3 +1,4 @@
+import { offeringDriverCannotDrive } from "@/lib/api-v1/ride-errors";
 import { callersOffer, callersRow } from "@/lib/api-v1/ride-guards";
 import { rideRoute } from "@/lib/api-v1/ride-route";
 import { rideOverview } from "@/lib/api-v1/rides-overview";
@@ -16,6 +17,8 @@ export const POST = rideRoute({ auth: "session", organization: true, body: "igno
   try {
     await acceptOfferAsCurrentUser(identity!, { rideRequestId: request.id, offerId: offer.id, organizationScopeId: organizationId });
   } catch (error) {
+    // The database refuses the ride when the offering driver is no longer cleared.
+    if (error instanceof Error && error.message === "Driver is not eligible for this organization") throw offeringDriverCannotDrive();
     // Two taps at once: the library locks the request, so the second finds it closed. If the first
     // one accepted this same offer, that is the answer. There is still only one ride.
     if (!(error instanceof Error && error.message === "Ride request is no longer open")) throw error;

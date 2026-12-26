@@ -252,7 +252,7 @@ Both routes call what the website calls and answer `{ "dashboard": ... }`.
 - **Your Own Family.** A family's own requests aren't in its `openRequests`, so offering on one is `not_found`.
 - **Offering Again.** As on the website, a second offer on the same request from the same driver replaces the first one's seats, note and time, and the family is told again.
 
-`POST /api/v1/ride-requests/{id}/offers/{offerId}/accept` takes no body. `{id}` is one of the overview's `requests` and `{offerId}` one of that request's `offers`. Accepting an offer that's already accepted changes nothing and answers 200, and two taps at once still make one ride. An offer that was passed over is no longer listed, so it's `not_found`.
+`POST /api/v1/ride-requests/{id}/offers/{offerId}/accept` takes no body. `{id}` is one of the overview's `requests` and `{offerId}` one of that request's `offers`. Accepting an offer that's already accepted changes nothing and answers 200, and two taps at once still make one ride. An offer that was passed over is no longer listed, so it's `not_found`. If the driver has stopped being cleared since offering, the answer is "That Driver Can't Drive Right Now. Choose Another Offer."
 
 ## Ride Errors
 

@@ -22,6 +22,9 @@ const PICKUP_CHECK: Answer = ["not_allowed", "This Pickup Needs to Be Checked Fi
 const DRIVER_ONLY: Answer = ["not_allowed", "Only the Driver Can Do That"];
 const NEEDS_GUARDIAN: Answer = ["not_allowed", "A Parent or Guardian Needs to Approve This Ride First"];
 const REQUEST_CLOSED: Answer = ["bad_request", "That Ride Request Isn't Open Anymore"];
+const DRIVER_CANNOT_DRIVE: Answer = ["bad_request", "That Driver Can't Drive Right Now. Choose Another Offer."];
+/** For the family accepting an offer. The library's "not eligible" words are for the driver. */
+export const offeringDriverCannotDrive = () => new V1Problem(...DRIVER_CANNOT_DRIVE);
 const OFFER_GONE: Answer = ["bad_request", "That Seat Isn't Available Anymore"];
 const WEBSITE_INVITE: Answer = ["not_allowed", "Open This Invitation on the Website"];
 const NEW_INVITE: Answer = ["bad_request", "Ask for a New Invitation"];
@@ -70,7 +73,7 @@ const ANSWERS = new Map<string, Answer>(Object.entries({
   "Driver is not enabled for this organization": DRIVER_SETUP,
   "Driver is not eligible for this organization": DRIVER_SETUP, // raised by the database when an offer is saved
   "Driver does not have enough seats for this request": ["bad_request", "That's Not Enough Seats for This Request"],
-  "Driver is no longer enabled for this organization": ["bad_request", "That Driver Can't Drive Right Now. Choose Another Offer."],
+  "Driver is no longer enabled for this organization": DRIVER_CANNOT_DRIVE,
   "Passenger cannot be the driver for this request": ["not_allowed", "You Can't Drive for Your Own Ride Request"],
   "Seats must be between 1 and 12": ["bad_request", "Choose Between 1 and 12 Seats"],
   "Seats can only change before the driver leaves": ["bad_request", "Seats Can Only Change Before the Driver Leaves"],
