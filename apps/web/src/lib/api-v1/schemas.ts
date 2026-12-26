@@ -258,6 +258,7 @@ export const rideOverviewSchema = z.object({
     id,
     eventTitle,
     eventStartsAt: moment.nullable(),
+    scheduledPickupAt: moment.nullable().describe("When the pickup is. For a ride home it's after the event starts. Null when nobody set a time."),
     status: rideStatus,
     role: z.enum(["driver", "rider"]),
     driverName: z.string(),

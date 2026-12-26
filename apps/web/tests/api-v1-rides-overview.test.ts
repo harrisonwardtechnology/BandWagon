@@ -9,6 +9,8 @@ const ME = uuid(1), CHILD = uuid(2), ELSEWHERE = uuid(3), DRIVER = uuid(4), STRA
 const EVENT = uuid(10), HIDDEN_EVENT = uuid(11), REQUEST = uuid(20), RIDE = uuid(30), DRIVEN = uuid(31);
 const at = new Date("2027-01-05T18:00:00Z");
 const AT = "2027-01-05T18:00:00.000Z";
+const later = new Date("2027-01-05T20:30:00Z");
+const LATER = "2027-01-05T20:30:00.000Z";
 
 /** Everything a website row can hold that must never reach a phone. */
 const SECRET = "must-not-leave";
@@ -40,11 +42,11 @@ function rows() {
     }],
     rides: [
       {
-        ...extras, id: RIDE, event_title: "Practice", event_starts_at: at, status: "confirmed", driver_person_id: DRIVER, driver_name: "Dana Driver", remaining_seats: 2,
+        ...extras, id: RIDE, event_title: "Practice", event_starts_at: at, scheduled_pickup_at: later, status: "confirmed", driver_person_id: DRIVER, driver_name: "Dana Driver", remaining_seats: 2,
         pickup_verification_required: true, viewer_pickup_location_id: uuid(50), viewer_dropoff_location_id: uuid(51), primary_pickup_location_id: uuid(50), primary_dropoff_location_id: uuid(51),
       },
       {
-        ...extras, id: DRIVEN, event_title: null, event_starts_at: null, status: "confirmed", driver_person_id: ME, driver_name: "Pat Parent", remaining_seats: 0,
+        ...extras, id: DRIVEN, event_title: null, event_starts_at: null, scheduled_pickup_at: later, status: "confirmed", driver_person_id: ME, driver_name: "Pat Parent", remaining_seats: 0,
         pickup_verification_required: false, viewer_pickup_location_id: uuid(52), viewer_dropoff_location_id: null, primary_pickup_location_id: uuid(52), primary_dropoff_location_id: null,
         waitlist: [{ ...extras, id: uuid(60), ride_id: DRIVEN, passenger_name: "Riley Rider", seats_needed: 1, position: 1, status: "waiting", pickup_area: "Lewisville, TX" }],
       },
@@ -94,7 +96,7 @@ test("only the fields on the list are left, and they match the schema", () => {
     offers: [{ id: uuid(40), driverName: "Dana Driver", status: "offered", seatsOffered: 3, proposedPickupAt: AT }],
   }]);
   assert.deepEqual(sent.dashboard.rides[0], {
-    id: RIDE, eventTitle: "Practice", eventStartsAt: AT, status: "confirmed", role: "rider", driverName: "Dana Driver", passengerNames: ["Casey Child"], remainingSeats: 2,
+    id: RIDE, eventTitle: "Practice", eventStartsAt: AT, scheduledPickupAt: LATER, status: "confirmed", role: "rider", driverName: "Dana Driver", passengerNames: ["Casey Child"], remainingSeats: 2,
     pickupVerificationRequired: true, pickupLocationId: uuid(50), dropoffLocationId: uuid(51), nextStatuses: ["cancelled"],
   });
   assert.deepEqual(sent.dashboard.rides[1].waitlist, [{ id: uuid(60), passengerName: "Riley Rider", seatsNeeded: 1, position: 1, status: "waiting", pickupArea: "Lewisville, TX" }]);
@@ -193,6 +195,15 @@ test("the next statuses for each status, for the driver, the family and anyone e
   assert.deepEqual(all({ isDriver: false, managesPrimary: false }), { confirmed: [], driver_en_route: [], arrived: [], picked_up: [], ...ended });
 });
 
+test("a ride says when its pickup is, apart from when its event starts", () => {
+  const input = rows();
+  const times = () => mapRideOverview(input, facts()).rides.map((ride) => [ride.eventStartsAt, ride.scheduledPickupAt]);
+  // The way home from the event, and a ride that isn't for one.
+  assert.deepEqual(times(), [[AT, LATER], [null, LATER]]);
+  input.rides[0].scheduled_pickup_at = null as never;
+  assert.deepEqual(times()[0], [AT, null]);
+});
+
 test("a driver who isn't ready gets the address to finish setup", () => {
   const driver = { ready: false, setupUrl: "https://bandwagon.club/app/driver" };
   assert.deepEqual(mapRideOverview(rows(), facts({ driver })).driver, driver);
@@ -209,7 +220,7 @@ const helpedRequest = (row: Record<string, unknown> = {}) => ({
   offers: [{ ...extras, id: uuid(41), driverName: "Dee Driver", seatsOffered: 2, proposedPickupAt: "2027-01-05T12:00:00-06:00" }], ...row,
 });
 const helpedRide = (row: Record<string, unknown> = {}) => ({
-  ...extras, id: HELPED_RIDE, public_ref: SECRET, status: "confirmed", scheduled_pickup_at: at, driver_name: "Dee Driver", event_title: "Recital", event_starts_at: at, pickup_area: SECRET,
+  ...extras, id: HELPED_RIDE, public_ref: SECRET, status: "confirmed", scheduled_pickup_at: later, driver_name: "Dee Driver", event_title: "Recital", event_starts_at: at, pickup_area: SECRET,
   vehicle_color: SECRET, canManage: true, remaining_seats: SECRET, pickup_verification_required: SECRET, viewer_pickup_location_id: SECRET, ...row,
 });
 type Child = RideOverviewFacts["children"][number];
@@ -230,7 +241,7 @@ test("a trusted adult's child, requests and rides hold only what the household p
     offers: [{ id: uuid(41), driverName: "Dee Driver", status: "offered", seatsOffered: null, proposedPickupAt: null }],
   }]);
   assert.deepEqual(overview.rides.slice(2), [{
-    id: HELPED_RIDE, eventTitle: "Recital", eventStartsAt: AT, status: "confirmed", role: "rider", driverName: "Dee Driver", passengerNames: ["Harper"], remainingSeats: null,
+    id: HELPED_RIDE, eventTitle: "Recital", eventStartsAt: AT, scheduledPickupAt: LATER, status: "confirmed", role: "rider", driverName: "Dee Driver", passengerNames: ["Harper"], remainingSeats: null,
     pickupVerificationRequired: null, pickupLocationId: null, dropoffLocationId: null, nextStatuses: ["cancelled"],
   }]);
 });
