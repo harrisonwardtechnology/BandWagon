@@ -214,6 +214,33 @@ test("the third refused code in a row adds a hint, and other failures don't coun
   expect(screen.getByText(t("passkeyHint"))).toBeTruthy();
 });
 
+const APP_CHECK_FAILED = "This Copy of BandWagon Can't Be Checked. Update the App and Try Again.";
+
+test.each(["/api/v1/auth/passkey/options", "/api/v1/auth/passkey/verify", "/api/v1/auth/code/request"])(
+  "a refused app check on %s says so on Sign In, after one retry",
+  async (path) => {
+    routes[path] = () => fail(403, "not_allowed");
+    await start();
+    if (path === "/api/v1/auth/code/request") {
+      await fireEvent.changeText(addressField(), "person@example.test");
+      await press(t("sendCode"));
+    } else await press(t("passkeyButton"));
+    expect((await screen.findByRole("alert")).props.children).toBe(APP_CHECK_FAILED);
+    expect(callsTo(path)).toHaveLength(2);
+  },
+);
+
+test("a refused app check on the code screen says so and doesn't count toward the hint", async () => {
+  await toCodeScreen();
+  routes["/api/v1/auth/code/verify"] = () => fail(403, "not_allowed");
+  for (const tries of [1, 2, 3]) {
+    await enterCode();
+    await waitFor(() => expect(callsTo("/api/v1/auth/code/verify")).toHaveLength(tries * 2));
+    expect((await screen.findByRole("alert")).props.children).toBe(APP_CHECK_FAILED);
+  }
+  expect(screen.queryByText(t("passkeyHint"))).toBeNull();
+});
+
 test.each([
   ["a 429 with seconds", fail(429, "too_many_requests", "45"), "Too Many Tries. Try Again in 45 Seconds."],
   ["a 429 with minutes", fail(429, "too_many_requests", "890"), "Too Many Tries. Try Again in 15 Minutes."],

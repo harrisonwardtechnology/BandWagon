@@ -1,5 +1,19 @@
 import type { ExpoConfig } from "expo/config";
 
+// Each build profile in eas.json names its server. Anything else gets production.
+const apiBaseUrl = process.env.EXPO_PUBLIC_API_BASE_URL || "https://bandwagon.club";
+
+/**
+ * The sites whose passkeys the app may use: the product site, and the build's own
+ * server when that's another of ours, such as staging. No other host is ever added.
+ */
+function passkeyDomains(address: string): string[] {
+  const hosts = new Set(["bandwagon.club"]);
+  const url = URL.canParse(address) ? new URL(address) : null;
+  if (url?.protocol === "https:" && url.hostname.endsWith(".bandwagon.club")) hosts.add(url.hostname);
+  return [...hosts].map((host) => `webcredentials:${host}`);
+}
+
 // BandWagon for iPhone. Design: docs/superpowers/specs/2026-12-25-bandwagon-ios-design.md
 // The Expo project ID is added under extra.eas.projectId after `eas init`
 // (docs/mobile/SETUP-GUIDE.md, Bag 4). It is not a secret.
@@ -16,7 +30,7 @@ const config: ExpoConfig = {
   ios: {
     bundleIdentifier: "club.bandwagon.app",
     supportsTablet: false,
-    associatedDomains: ["webcredentials:bandwagon.club"],
+    associatedDomains: passkeyDomains(apiBaseUrl),
     entitlements: { "com.apple.developer.devicecheck.appattest-environment": "production" },
     infoPlist: { NSFaceIDUsageDescription: "Use Face ID to Unlock BandWagon" },
     config: { usesNonExemptEncryption: false },
@@ -33,8 +47,7 @@ const config: ExpoConfig = {
     ],
   ],
   experiments: { typedRoutes: true, reactCompiler: true },
-  // Each build profile in eas.json names its server. Anything else gets production.
-  extra: { apiBaseUrl: process.env.EXPO_PUBLIC_API_BASE_URL || "https://bandwagon.club" },
+  extra: { apiBaseUrl },
 };
 
 export default config;

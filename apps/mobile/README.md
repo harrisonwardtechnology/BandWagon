@@ -57,7 +57,7 @@ The Keychain holds the token and the ID of the last community picked (plus a pen
 
 - **Passkey.** `signInWithPasskey()` in `src/auth/passkey.ts` hands the server's options to the iPhone's passkey sheet. Closing the sheet shows nothing.
 - **Code.** `src/auth/code.ts` asks for a code and trades it for a token. For 10 minutes the Keychain also holds the pending challenge's ID and when it was issued, so reopening the app returns to the code screen. The address and the code are never stored.
-- **Messages.** `src/auth/message.ts` gives every refused code or passkey the same words, so a screen never shows whether an address has an account.
+- **Messages.** `src/auth/message.ts` gives every refused code or passkey the same words, so a screen never shows whether an address has an account. A refused app check, after its one retry, says to update the app instead.
 - **Adding a Passkey.** After a code sign-in the app offers it once. The server allows it for 10 minutes after sign-in.
 
 The server only takes `label` and `appVersion` about the phone, and the label is the model name.
@@ -70,6 +70,8 @@ The server only takes `label` and `appVersion` about the phone, and the label is
 | `production` | `https://bandwagon.club` |
 
 Each profile in `eas.json` sets `EXPO_PUBLIC_API_BASE_URL`. With nothing set, as in local tests, the app uses production. An address that doesn't start with `https://` stops the app at startup.
+
+Passkeys work for `bandwagon.club`, and a build for another `bandwagon.club` host is associated with that host too (`app.config.ts`). Staging must have `APPLE_TEAM_ID` and `IOS_BUNDLE_ID` set, so it serves the site association file.
 
 ## The Saved API Document
 

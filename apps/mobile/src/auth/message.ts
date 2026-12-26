@@ -12,7 +12,7 @@ function wait(seconds: number | undefined): string {
 }
 
 export function isRefusal(error: unknown): boolean {
-  return error instanceof ApiError && ["bad_request", "not_signed_in", "not_allowed"].includes(error.problem.code);
+  return error instanceof ApiError && ["bad_request", "not_signed_in"].includes(error.problem.code);
 }
 
 export function signInMessage(error: unknown): string {
@@ -20,6 +20,8 @@ export function signInMessage(error: unknown): string {
   if (isRefusal(error)) return t("signInRefused");
   const { code, message, retryAfterSeconds } = error.problem;
   if (code === "too_many_requests") return t("tooManyTries").replace("{wait}", wait(retryAfterSeconds));
+  // The app itself was refused, after withAttestRetry's one retry. It says nothing about any account.
+  if (code === "not_allowed") return t("appCheckFailed");
   if (code === "offline") return t("youAreOffline");
   // Apple's side being down has its own words, set where it's found.
   if (code === "unavailable") return message === t("integrityAppleUnavailable") ? message : t("notAvailableYet");

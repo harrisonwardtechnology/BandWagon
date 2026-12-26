@@ -24,6 +24,7 @@ export const strings = {
   sendNewCode: "Send a New Code",
   differentAddress: "Use a Different Address",
   signInRefused: "That Didn't Work. Check It and Try Again.",
+  appCheckFailed: "This Copy of BandWagon Can't Be Checked. Update the App and Try Again.",
   passkeyHint: "Still stuck? Choose Use a Different Address to sign in with a passkey, or sign in on the BandWagon website.",
   tooManyTries: "Too Many Tries. Try Again in {wait}.",
   waitOneSecond: "1 Second",

@@ -63,3 +63,29 @@ test("new packages are pinned exactly", () => {
     expect((pkg.dependencies as Record<string, string>)[name]).toMatch(/^\d+\.\d+\.\d+$/);
   }
 });
+
+const PRODUCT = "webcredentials:bandwagon.club";
+
+test.each([
+  ["unset", undefined, [PRODUCT]],
+  ["staging", "https://staging.bandwagon.club", [PRODUCT, "webcredentials:staging.bandwagon.club"]],
+  ["production", "https://bandwagon.club", [PRODUCT]],
+  ["a foreign host", "https://example.test", [PRODUCT]],
+  ["a look-alike host", "https://notbandwagon.club", [PRODUCT]],
+  ["a suffix trick", "https://bandwagon.club.example.test", [PRODUCT]],
+  ["plain http", "http://staging.bandwagon.club", [PRODUCT]],
+  ["not an address", "staging", [PRODUCT]],
+])("passkeys are associated with the build's server (%s)", (_name, set, expected) => {
+  const before = process.env.EXPO_PUBLIC_API_BASE_URL;
+  if (set === undefined) delete process.env.EXPO_PUBLIC_API_BASE_URL;
+  else process.env.EXPO_PUBLIC_API_BASE_URL = set;
+  try {
+    jest.isolateModules(() => {
+      const fresh = jest.requireActual<{ default: typeof config }>("../app.config").default;
+      expect(fresh.ios?.associatedDomains).toEqual(expected);
+    });
+  } finally {
+    if (before === undefined) delete process.env.EXPO_PUBLIC_API_BASE_URL;
+    else process.env.EXPO_PUBLIC_API_BASE_URL = before;
+  }
+});
