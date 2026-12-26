@@ -1,5 +1,5 @@
 // One button for each status the server says this person may set next, and no others.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert } from "react-native";
 
 import type { RideOverview } from "../../api/types";
@@ -37,6 +37,26 @@ function askFirst(title: StringKey, label: StringKey, send: () => Promise<unknow
   ]);
 }
 
+/** How long the buttons wait after a step: the next one is drawn where the last one was tapped. */
+const HOLD_MS = 1000;
+
+/**
+ * True from the first draw of a new status until the hold is over, so a second tap
+ * can't press a step nobody has read. A step that failed leaves the status, and so
+ * holds nothing. It's a timer and not the clock: see src/rides/useNow.ts.
+ */
+function useHold(status: Ride["status"]): boolean {
+  /** The status whose buttons may be pressed. */
+  const [settled, setSettled] = useState(status);
+  const holding = settled !== status;
+  useEffect(() => {
+    if (!holding) return;
+    const timer = setTimeout(() => setSettled(status), HOLD_MS);
+    return () => clearTimeout(timer);
+  }, [holding, status]);
+  return holding;
+}
+
 type OnStep = (toStatus: NextStatus, reason?: string) => Promise<boolean>;
 
 /** On its own, so what was typed goes when the field does. */
@@ -67,21 +87,22 @@ type Props = {
 };
 
 export function RideDayButtons({ ride, busy, onStep }: Props) {
+  const wait = useHold(ride.status) || busy;
   const may = (status: NextStatus) => ride.nextStatuses.includes(status);
   return (
     <>
       {STEPS.filter(([status]) => may(status)).map(([status, label]) => (
-        <Button key={status} label={t(label)} onPress={() => void onStep(status)} disabled={busy} large />
+        <Button key={status} label={t(label)} onPress={() => void onStep(status)} disabled={wait} large />
       ))}
       {may("no_show") ? (
         <Button
           label={t("markNoShow")}
           onPress={() => askFirst("noShowTitle", "markNoShow", () => onStep("no_show"))}
-          disabled={busy}
+          disabled={wait}
           plain
         />
       ) : null}
-      {may("cancelled") ? <CancelRide busy={busy} onStep={onStep} /> : null}
+      {may("cancelled") ? <CancelRide busy={wait} onStep={onStep} /> : null}
     </>
   );
 }

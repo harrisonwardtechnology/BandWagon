@@ -159,6 +159,9 @@ async function choose(alert: jest.SpyInstance, name: string) {
   return one.style;
 }
 
+/** The second after a step, when the buttons wait. */
+const holdOver = () => act(async () => void jest.advanceTimersByTime(1000));
+
 const later = () => {
   let finish!: (reply: Reply) => void;
   write = () => new Promise((done) => (finish = done));
@@ -254,10 +257,60 @@ describe("the ride day buttons", () => {
     ]);
     expect(sent[0].key).toBeTruthy();
     await finish(answer(ON_THE_WAY)());
-    expect(button("I Have Arrived").props.accessibilityState).toMatchObject({ disabled: false });
+    expect(button("I Have Arrived")).toBeDisabled();
     expect(day().getByText(t("statusOnTheWay"))).toBeTruthy();
     noButton("On My Way");
     expect(sent).toHaveLength(1);
+    await holdOver();
+    expect(button("I Have Arrived")).toBeEnabled();
+  });
+
+  test("a second tap just after the answer doesn't press the next step, and a later one does", async () => {
+    write = answer(ARRIVED);
+    await open(ON_THE_WAY);
+    await press("I Have Arrived");
+    for (const name of ["Picked Up", "Mark No-Show", "Cancel Ride"]) expect(button(name)).toBeDisabled();
+    await press("Picked Up");
+    await act(async () => void jest.advanceTimersByTime(999));
+    expect(button("Picked Up")).toBeDisabled();
+    await press("Picked Up");
+    expect(sent).toHaveLength(1);
+
+    await act(async () => void jest.advanceTimersByTime(1));
+    for (const name of ["Picked Up", "Mark No-Show", "Cancel Ride"]) expect(button(name)).toBeEnabled();
+    write = answer(drive("picked_up", ["completed"]));
+    await press("Picked Up");
+    expect(sent.map(({ body }) => body)).toEqual([{ toStatus: "arrived" }, { toStatus: "picked_up" }]);
+    // Each step starts its own hold.
+    await press("Complete Ride");
+    expect(sent).toHaveLength(2);
+  });
+
+  test("a step that failed can be tried again at once", async () => {
+    await open();
+    write = () => {
+      throw new TypeError("Network request failed");
+    };
+    await press("On My Way");
+    expect(day().getByText(t("youAreOffline"))).toBeTruthy();
+    expect(button("On My Way")).toBeEnabled();
+    await press("On My Way");
+    expect(sent).toHaveLength(2);
+  });
+
+  test("a hold that's running when the screen closes leaves no timer behind", async () => {
+    write = answer(ON_THE_WAY);
+    const app = await open();
+    const start = jest.spyOn(global, "setTimeout");
+    const stop = jest.spyOn(global, "clearTimeout");
+    await press("On My Way");
+    const at = start.mock.calls.findIndex((call) => call[1] === 1000);
+    expect(at).toBeGreaterThanOrEqual(0);
+    const timer = start.mock.results[at].value;
+    expect(stop.mock.calls).not.toContainEqual([timer]);
+    await act(async () => router.back());
+    expect(app.getPathname()).toBe("/rides");
+    expect(stop.mock.calls.some(([one]) => one === timer)).toBe(true);
   });
 
   test("a pickup that must be checked first shows the server's words and the way to the website", async () => {
