@@ -448,7 +448,7 @@ test("Rides with carpools and places in line, and a refusal", async () => {
   routes["/api/v1/waitlist-entries/offer/standby"] = refusal;
   await ridesTab(LINES);
   sweep();
-  await press(t("takeSeatFor").replace("{name}", "Test Child").replace("{event}", "Away Game"));
+  await press(t("takeSeatFor").replace("{name}", "Test Child").replace("{ride}", "the Ride to Away Game"));
   await screen.findByText("Not You.");
   sweep();
 });

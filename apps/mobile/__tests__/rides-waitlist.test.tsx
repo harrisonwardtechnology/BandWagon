@@ -1,9 +1,14 @@
 // Carpools, the family's places in line, a seat that opened, and who the driver sees waiting.
+import { render } from "@testing-library/react-native";
 import { act, fireEvent, renderRouter, screen, within } from "expo-router/testing-library";
 import { router } from "expo-router";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
 import { Alert, type AlertButton } from "react-native";
 
 import type { RideOverview } from "../src/api/types";
+import { StandbyOffer } from "../src/components/rides/StandbyOffer";
 import { rideDayAndTime, rideTime, waitlistEndLabel, waitlistStatusLabel } from "../src/rides/format";
 import { refreshRides } from "../src/rides/store";
 import { endSessionPass } from "../src/session/store";
@@ -46,6 +51,7 @@ const FULL = carpool("c1", { departureAt: LEAVES_AT, waitlistLength: 2 });
 type Sent = { path: string; method: string; body: unknown; key?: string };
 type Reply = { status: number; body: unknown };
 let sent: Sent[] = [];
+let reads = 0;
 let now: RideOverview;
 let write: (call: Sent) => Reply | Promise<Reply>;
 
@@ -61,6 +67,7 @@ beforeEach(() => {
   mockStore.clear();
   mockStore.set("bandwagon.sessionToken", "token-1");
   sent = [];
+  reads = 0;
   now = overview({ people: [PARENT], events: [GAME] });
   write = () => ok(now);
   global.fetch = jest.fn(async (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => {
@@ -75,8 +82,10 @@ beforeEach(() => {
         branding: { communityName: null, tagline: "", welcomeText: null, logoUrl: null, accentColor: "#5b1a8a" },
       };
       reply = { status: 200, body: { person: { id: "me", displayName: "Test Parent", type: "adult" }, householdId: null, communities: [community] } };
-    } else if (path === "/api/v1/dashboard") reply = ok(now);
-    else {
+    } else if (path === "/api/v1/dashboard") {
+      reads += 1;
+      reply = ok(now);
+    } else {
       const call = { path, method: init.method, body: init.body && JSON.parse(init.body), key: init.headers["idempotency-key"] };
       sent.push(call);
       reply = await write(call);
@@ -90,9 +99,10 @@ const list = () => within(screen.getByTestId("rides-scroll"));
 const row = (id = "c1") => within(screen.getByTestId(`carpool-${id}`));
 const entry = (id = "w1") => within(screen.getByTestId(`waitlist-${id}`));
 const press = (within_: ReturnType<typeof within>, name: string) => fireEvent.press(within_.getByRole("button", { name }));
-const named = (key: "joinWaitlistFor" | "askForRideTo", title: string) => t(key).replace("{event}", title);
+const askTo = t("askForRideTo").replace("{event}", "Away Game");
+const joinTo = "Join the Waitlist for the Ride to Away Game";
 const forChild = (key: "leaveWaitlistFor" | "takeSeatFor" | "noThanksFor") =>
-  t(key).replace("{name}", "Test Child").replace("{event}", "Away Game");
+  t(key).replace("{name}", "Test Child").replace("{ride}", "the Ride to Away Game");
 
 async function rides() {
   const app = await renderRouter("./src/app");
@@ -129,9 +139,9 @@ describe("carpools", () => {
     expect(row().getByText("2 Seats Left")).toBeTruthy();
     expect(row().getByText(rideDayAndTime(LEAVES_AT))).toBeTruthy();
     expect(row().getByText("Pickup Area: Test Town")).toBeTruthy();
-    expect(row().queryByRole("button", { name: named("joinWaitlistFor", "Away Game") })).toBeNull();
+    expect(row().queryByRole("button", { name: joinTo })).toBeNull();
 
-    await press(row(), named("askForRideTo", "Away Game"));
+    await press(row(), askTo);
     expect(app.getPathname()).toBe("/rides/ask");
     const events = await screen.findByTestId("choices-event");
     expect(within(events).getByRole("button", { name: "Away Game" })).toBeSelected();
@@ -145,6 +155,82 @@ describe("carpools", () => {
     expect(app.getPathname()).toBe("/rides/ask");
   });
 
+  /** Opens the ask form from a carpool to or from the one listed game. */
+  async function askFrom(direction: string, spoken: string) {
+    now = overview({
+      people: [PARENT],
+      events: [GAME],
+      carpools: [carpool("c1", { direction: direction as never, eventStartsAt: GAME.startsAt, remainingSeats: 1 })],
+    });
+    const app = await rides();
+    await press(row(), spoken);
+    expect(app.getPathname()).toBe("/rides/ask");
+    const group = async (name: string) => within(await screen.findByTestId(`choices-${name}`));
+    return { event: await group("event"), direction: await group("direction") };
+  }
+
+  test.each([
+    ["from_event", "Ask for a Ride Home", "Ask for a Ride Home From Away Game", "directionFromEvent"],
+    ["round_trip", "Ask for a Round Trip", "Ask for a Round Trip for Away Game", "directionRoundTrip"],
+    ["other", "Ask for a Ride", "Ask for a Ride for Away Game", "directionOther"],
+  ] as const)("a %s one asks the form for the same direction", async (direction, words, spoken, chosen) => {
+    const form = await askFrom(direction, spoken);
+    expect(form.event.getByRole("button", { name: "Away Game" })).toBeSelected();
+    const name = chosen === "directionOther" ? t("anotherTripDirection") : t(chosen);
+    expect(form.direction.getByRole("button", { name })).toBeSelected();
+    await fireEvent.press(within(screen.getByTestId("ask-scroll")).getByRole("button", { name: t("askForRide") }));
+    expect(sent).toMatchObject([{ path: "/api/v1/ride-requests", body: { eventId: "game", direction } }]);
+    // The words on the button say the direction too.
+    await go("/rides");
+    expect(row().getByText(words)).toBeTruthy();
+  });
+
+  test("a direction the form doesn't know is left for the person to choose", async () => {
+    const form = await askFrom("sideways", "Ask for a Ride for Away Game");
+    for (const one of form.direction.getAllByRole("button")) expect(one).not.toBeSelected();
+    const screenful = () => within(screen.getByTestId("ask-scroll"));
+    expect(screenful().getByText(t("chooseDirection"))).toBeTruthy();
+    expect(screenful().getByRole("button", { name: t("askForRide") })).toBeDisabled();
+    await fireEvent.press(form.direction.getByRole("button", { name: t("directionFromEvent") }));
+    expect(screenful().queryByText(t("chooseDirection"))).toBeNull();
+    expect(screenful().getByRole("button", { name: t("askForRide") })).toBeEnabled();
+  });
+
+  test.each([
+    ["two events share its title and start", [GAME, { ...GAME, id: "twin" }]],
+    ["the event with its title starts at another time", [{ ...GAME, startsAt: inDays(4) }]],
+  ])("no event is guessed when %s", async (_name, events) => {
+    now = overview({ people: [PARENT], events, carpools: [carpool("c1", { eventStartsAt: GAME.startsAt, remainingSeats: 1 })] });
+    await rides();
+    await press(row(), t("askForRide"));
+    const choices = within(await screen.findByTestId("choices-event"));
+    for (const one of choices.getAllByRole("button", { name: "Away Game" })) expect(one).not.toBeSelected();
+  });
+
+  test("the two ways for one game don't sound the same", async () => {
+    now = overview({ people: [PARENT], carpools: [FULL, carpool("c2", { direction: "from_event" })] });
+    await rides();
+    expect(row("c1").getByRole("button", { name: joinTo })).toBeTruthy();
+    expect(row("c2").getByRole("button", { name: "Join the Waitlist for the Ride Home From Away Game" })).toBeTruthy();
+  });
+
+  test("says when the family already rides in it, and keeps the way to join", async () => {
+    now = overview({ people: [PARENT, CHILD], carpools: [FULL], rides: [ride("Away Game", LEAVES_AT, "confirmed", { id: "c1" })] });
+    await rides();
+    expect(row().getByText(t("familyAlreadyRides"))).toBeTruthy();
+    expect(row().getByRole("button", { name: joinTo })).toBeTruthy();
+  });
+
+  test("doesn't say the family rides there for a helped child's ride, or another carpool's", async () => {
+    now = overview({
+      people: [PARENT, HELPED],
+      carpools: [FULL],
+      rides: [ride("Away Game", LEAVES_AT, "confirmed", { id: "c1", remainingSeats: null }), ride("Other", LEAVES_AT)],
+    });
+    await rides();
+    expect(row().queryByText(t("familyAlreadyRides"))).toBeNull();
+  });
+
   test("a full one takes a place in line, which then shows", async () => {
     now = overview({ people: [PARENT], carpools: [FULL] });
     write = answer({
@@ -154,19 +240,19 @@ describe("carpools", () => {
     await rides();
     expect(row().getByText(t("carpoolFull"))).toBeTruthy();
     expect(row().getByText("2 in Line")).toBeTruthy();
-    await press(row(), named("joinWaitlistFor", "Away Game"));
+    await press(row(), joinTo);
 
     expect(sent).toMatchObject([{ method: "POST", path: "/api/v1/rides/c1/waitlist", body: { passengerPersonId: "me" } }]);
     expect(entry().getByText("Number 3 of 3 in Line")).toBeTruthy();
     // Nobody is left to join, so there's no button to press for nothing.
     expect(row().getByText(t("alreadyInLine"))).toBeTruthy();
-    expect(row().queryByRole("button", { name: named("joinWaitlistFor", "Away Game") })).toBeNull();
+    expect(row().queryByRole("button", { name: joinTo })).toBeNull();
   });
 
   test("with more than one of the family, somebody has to be chosen, and a helped child isn't offered", async () => {
     now = overview({ people: [PARENT, CHILD, HELPED], carpools: [FULL] });
     await rides();
-    const join = () => row().getByRole("button", { name: named("joinWaitlistFor", "Away Game") });
+    const join = () => row().getByRole("button", { name: joinTo });
     expect(join()).toBeDisabled();
     expect(row().getByText(t("chooseRider"))).toBeTruthy();
     expect(row().queryByRole("button", { name: "Helped Child" })).toBeNull();
@@ -181,7 +267,7 @@ describe("carpools", () => {
     await rides();
     expect(row().queryByRole("button", { name: "Test Child" })).toBeNull();
     expect(row().getByRole("button", { name: "Test Parent" })).not.toBeSelected();
-    expect(row().getByRole("button", { name: named("joinWaitlistFor", "Away Game") })).toBeDisabled();
+    expect(row().getByRole("button", { name: joinTo })).toBeDisabled();
   });
 
   test("a full one with waitlists off says so, with no button at all", async () => {
@@ -201,7 +287,7 @@ describe("carpools", () => {
     now = overview({ people: [PARENT], carpools: [FULL] });
     write = refused("bad_request", "This Carpool Still Has Open Seats", { carpools: [{ ...FULL, remainingSeats: 1 }] });
     await rides();
-    await press(row(), named("joinWaitlistFor", "Away Game"));
+    await press(row(), joinTo);
     expect(await row().findByText("1 Seat Left")).toBeTruthy();
     expect(row().getByRole("alert")).toHaveTextContent("This Carpool Still Has Open Seats");
   });
@@ -210,7 +296,7 @@ describe("carpools", () => {
     now = overview({ people: [PARENT], carpools: [FULL] });
     write = refused("not_found", "We Couldn't Find That. It May Have Changed.", { carpools: [] });
     await rides();
-    await press(row(), named("joinWaitlistFor", "Away Game"));
+    await press(row(), joinTo);
     expect(screen.queryByTestId("carpool-c1")).toBeNull();
     expect(list().getByRole("alert")).toHaveTextContent("We Couldn't Find That. It May Have Changed.");
   });
@@ -220,16 +306,22 @@ describe("carpools", () => {
     let finish!: (reply: Reply) => void;
     write = () => new Promise((done) => (finish = done));
     await rides();
-    await press(row(), named("joinWaitlistFor", "Away Game"));
-    expect(row().getByRole("button", { name: named("joinWaitlistFor", "Away Game") })).toBeDisabled();
+    await press(row(), joinTo);
+    expect(row().getByRole("button", { name: joinTo })).toBeDisabled();
     expect(row().getByLabelText(t("loading"))).toBeTruthy();
-    await press(row(), named("joinWaitlistFor", "Away Game"));
+    await press(row(), joinTo);
     expect(sent).toHaveLength(1);
     await act(async () => finish(ok(now)));
   });
 });
 
 describe("a place in line", () => {
+  test("leaving a ride home says so", async () => {
+    now = overview({ waitlists: [place("w1", { direction: "from_event" })] });
+    await rides();
+    expect(entry().getByRole("button", { name: "Leave the Waitlist for Test Child, the Ride Home From Away Game" })).toBeTruthy();
+  });
+
   test("shows who, when and the place", async () => {
     now = overview({ waitlists: [place("w1", { departureAt: LEAVES_AT })] });
     await rides();
@@ -296,7 +388,7 @@ describe("a place in line", () => {
 describe("a seat that opened", () => {
   const ENDS_AT = inDays(1);
   const OFFER = place("w1", { status: "offered", position: 1, standbyOfferExpiresAt: ENDS_AT });
-  const endsAt = () => t("offerEndsAt").replace("{time}", rideTime(ENDS_AT));
+  const endsAt = () => t("offerEndsAt").replace("{time}", rideDayAndTime(ENDS_AT));
 
   test("shows when the offer ends", async () => {
     now = overview({ waitlists: [OFFER] });
@@ -304,6 +396,60 @@ describe("a seat that opened", () => {
     expect(entry().getByRole("header", { name: t("seatOpened") })).toBeTruthy();
     expect(entry().getByText("Test Child")).toBeTruthy();
     expect(entry().getByText(endsAt())).toBeTruthy();
+  });
+
+  const LINE = { busy: false, sending: false, words: null, send: () => {} };
+  /** Noon today, on this phone's clock. */
+  const NOON = new Date(new Date().setHours(12, 0, 0, 0)).getTime();
+  const later = (hours: number) => new Date(NOON + hours * 3_600_000).toISOString();
+
+  test.each([
+    ["today", 1, rideTime],
+    ["another day", 25, rideDayAndTime],
+  ] as const)("shows the end of an offer that's over %s", async (_name, hours, words) => {
+    await render(<StandbyOffer entry={{ ...OFFER, standbyOfferExpiresAt: later(hours) }} line={LINE} now={NOON} />);
+    expect(screen.getByText(t("offerEndsAt").replace("{time}", words(later(hours))))).toBeTruthy();
+  });
+
+  test("goes by the time it's given, with the same offer", async () => {
+    const one = { ...OFFER, standbyOfferExpiresAt: later(1) };
+    const drawn = await render(<StandbyOffer entry={one} line={LINE} now={NOON} />);
+    expect(screen.getByRole("header", { name: t("seatOpened") })).toBeTruthy();
+    await drawn.rerender(<StandbyOffer entry={one} line={LINE} now={NOON + 3_600_000} />);
+    expect(screen.getByRole("header", { name: t("offerHasEnded") })).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  test("coming back to the screen after the time has passed takes the buttons away, with no new read", async () => {
+    now = overview({ waitlists: [OFFER] });
+    await rides();
+    expect(entry().getByRole("button", { name: forChild("takeSeatFor") })).toBeTruthy();
+    const before = reads;
+    jest.spyOn(Date, "now").mockReturnValue(Date.parse(ENDS_AT) + 1);
+    await go("/home");
+    await go("/rides");
+    expect(reads).toBe(before);
+    expect(entry().getByRole("header", { name: t("offerHasEnded") })).toBeTruthy();
+    expect(entry().queryByRole("button")).toBeNull();
+  });
+
+  // Jest doesn't run the React Compiler and the app does. It caches a bare
+  // Date.now() for as long as a screen is up, so the clock's hook has to opt out.
+  test("the React Compiler leaves the clock alone", () => {
+    const root = join(__dirname, "..");
+    const preset = createRequire(require.resolve("babel-preset-expo", { paths: [root] }));
+    const compiled = (code: string): string =>
+      preset("@babel/core").transformSync(code, {
+        babelrc: false,
+        configFile: false,
+        filename: "useNow.ts",
+        plugins: [[preset.resolve("babel-plugin-react-compiler"), {}]],
+        parserOpts: { plugins: ["typescript"] },
+      }).code;
+    const hook = readFileSync(join(root, "src/rides/useNow.ts"), "utf8");
+    // Without its opt-out the hook would be cached, so this check can tell.
+    expect(compiled(hook.replace('"use no memo";', ""))).toContain("react/compiler-runtime");
+    expect(compiled(hook)).not.toContain("react/compiler-runtime");
   });
 
   test("taking it sends at once, and it becomes a ride", async () => {

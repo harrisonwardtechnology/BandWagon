@@ -5,6 +5,7 @@ import { router } from "expo-router";
 import type { RideOverview } from "../../api/types";
 import { isWaiting, upcomingEvents } from "../../home/dashboard";
 import { rideInstant } from "../../rides/format";
+import { useNow } from "../../rides/useNow";
 import { useWaitlistActions } from "../../rides/useWaitlistActions";
 import { t } from "../../strings";
 import { Body, Button, ErrorText } from "../ui";
@@ -42,6 +43,7 @@ export function MyRides({ overview }: { overview: RideOverview }) {
   );
   const { carpools, waitlists } = overview;
   const line = useWaitlistActions(waitlists);
+  const now = useNow();
   // A refusal whose card has since gone is still shown, above everything.
   const shown = [...carpools.map((one) => one.rideId), ...waitlists.map((one) => one.id)];
   const open = (id: string) => router.push({ pathname: "/rides/request/[id]", params: { id } });
@@ -52,8 +54,12 @@ export function MyRides({ overview }: { overview: RideOverview }) {
       {/* First, because an offer of a seat doesn't last. */}
       {waitlists.length ? <Heading>{t("waitlistsTitle")}</Heading> : null}
       {waitlists.map((entry) => {
-        const Entry = entry.status === "offered" ? StandbyOffer : WaitlistCard;
-        return <Entry key={entry.id} entry={entry} line={line.at(entry.id, entry.standbyOfferExpiresAt)} />;
+        const own = line.at(entry.id, entry.standbyOfferExpiresAt);
+        return entry.status === "offered" ? (
+          <StandbyOffer key={entry.id} entry={entry} line={own} now={now} />
+        ) : (
+          <WaitlistCard key={entry.id} entry={entry} line={own} />
+        );
       })}
 
       <Heading>{t("upcomingEvents")}</Heading>
@@ -91,6 +97,8 @@ export function MyRides({ overview }: { overview: RideOverview }) {
           people={people}
           waitlists={waitlists}
           line={line.at(carpool.rideId)}
+          // A ride that's only here for a child the person helps has no seat count.
+          riding={rides.some((ride) => ride.id === carpool.rideId && ride.remainingSeats !== null)}
         />
       ))}
     </>

@@ -64,6 +64,10 @@ export const rideTime = (iso: string) =>
 export const rideDay = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, DAY);
 
+/** The time alone when it's today by `now`, and the day with it when it isn't. */
+export const rideTimeFrom = (iso: string, now: number) =>
+  new Date(iso).toDateString() === new Date(now).toDateString() ? rideTime(iso) : rideDayAndTime(iso);
+
 /** Both, joined the way the phone's language joins them. */
 export const rideDayAndTime = (iso: string) => new Date(iso).toLocaleString(undefined, { ...DAY, ...TIME });
 
@@ -111,7 +115,19 @@ export function rideWhen(item: Timed): string {
   return item.eventStartsAt ? eventTime(item.eventStartsAt, Boolean(item.eventAllDay)) : t("timeNotSet");
 }
 
-export const directionLabel = (direction: Direction) => t(DIRECTIONS[direction]);
+/** A carpool may one day go a way this app doesn't know, and its card still has to draw. */
+export const directionLabel = (direction: Direction) => t(DIRECTIONS[direction] ?? "directionNotListed");
+
+const SPOKEN_RIDES: Record<Direction, StringKey> = {
+  to_event: "rideTo",
+  from_event: "rideHomeFrom",
+  round_trip: "roundTripFor",
+  other: "rideFor",
+};
+
+/** For VoiceOver, so the ride there and the ride home for one event don't sound the same. */
+export const spokenRide = (direction: Direction, eventTitle: string | null) =>
+  t(SPOKEN_RIDES[direction] ?? "rideFor").replace("{event}", () => eventTitle ?? t("theEvent"));
 
 /** For a ride or for a request. */
 export const statusLabel = (status: Status) => t(STATUSES[status]);

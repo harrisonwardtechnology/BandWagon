@@ -3,7 +3,7 @@ import { View } from "react-native";
 
 import type { RideOverview } from "../../api/types";
 import { answerStandby } from "../../rides/api";
-import { directionLabel, rideTime, rideWhen } from "../../rides/format";
+import { directionLabel, rideTimeFrom, rideWhen, spokenRide } from "../../rides/format";
 import type { Line } from "../../rides/useWaitlistActions";
 import { t } from "../../strings";
 import { Busy, Button, ErrorText } from "../ui";
@@ -12,17 +12,13 @@ import { confirmFirst } from "./confirm";
 
 type Entry = RideOverview["waitlists"][number];
 
-// By the phone's clock. It takes the whole entry, which is new after every read, so
-// the React Compiler can't keep an answer from before the last one.
-const isOver = ({ standbyOfferExpiresAt }: Entry) =>
-  standbyOfferExpiresAt !== null && Date.parse(standbyOfferExpiresAt) <= Date.now();
-
-export function StandbyOffer({ entry, line }: { entry: Entry; line: Line }) {
+/** `now` is the phone's clock as the screen draws. It's passed in so that nothing keeps an old answer. */
+export function StandbyOffer({ entry, line, now }: { entry: Entry; line: Line; now: number }) {
   const { id, eventTitle, passengerName, direction, standbyOfferExpiresAt } = entry;
   const title = eventTitle ?? t("rideWithoutEvent");
-  const over = isOver(entry);
+  const over = standbyOfferExpiresAt !== null && Date.parse(standbyOfferExpiresAt) <= now;
   const spoken = (key: "takeSeatFor" | "noThanksFor") =>
-    t(key).replace("{name}", () => passengerName).replace("{event}", () => title);
+    t(key).replace("{name}", () => passengerName).replace("{ride}", () => spokenRide(direction, eventTitle));
 
   const answer = (accept: boolean) =>
     line.send(`standby:${id}`, { accept }, (key, communityId) => answerStandby(id, accept, key, communityId));
@@ -38,7 +34,7 @@ export function StandbyOffer({ entry, line }: { entry: Entry; line: Line }) {
           rideWhen(entry),
           over || standbyOfferExpiresAt === null
             ? null
-            : t("offerEndsAt").replace("{time}", rideTime(standbyOfferExpiresAt)),
+            : t("offerEndsAt").replace("{time}", rideTimeFrom(standbyOfferExpiresAt, now)),
         ]}
       >
         {over ? null : (

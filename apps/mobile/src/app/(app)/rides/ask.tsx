@@ -22,6 +22,15 @@ import { t } from "../../../strings";
 
 const DIRECTIONS = ["to_event", "from_event", "round_trip", "other"] as const;
 
+type Direction = AskForRideInput["direction"];
+
+/**
+ * A carpool sends its direction. Without one the form follows the event (null), and
+ * one the form doesn't know has to be chosen (undefined), never swapped for another.
+ */
+const startingDirection = (sent: string | undefined): Direction | null | undefined =>
+  sent === undefined ? null : DIRECTIONS.find((one) => one === sent);
+
 /** What's typed, or nothing when it's empty. */
 const filled = (text: string) => text.trim() || undefined;
 
@@ -30,7 +39,9 @@ function Private() {
   return <Text style={[styles.note, { color: useColors().body }]}>{t("addressPrivate")}</Text>;
 }
 
-function AskForm({ startEventId }: { startEventId: string | null }) {
+type Start = { startEventId: string | null; startDirection: string | undefined };
+
+function AskForm({ startEventId, startDirection }: Start) {
   const stillInFront = useStillInFront();
   const { overview, state, refresh } = useRides();
   const { run, busy, words } = useRideAction();
@@ -39,7 +50,7 @@ function AskForm({ startEventId }: { startEventId: string | null }) {
   const [chosen, setChosen] = useState<{ id: string | null; again: boolean }>();
   // Undefined is "choose again" and null is "another trip".
   const [eventId, setEventId] = useState<string | null | undefined>(startEventId);
-  const [direction, setDirection] = useState<AskForRideInput["direction"] | null>(null);
+  const [direction, setDirection] = useState(() => startingDirection(startDirection));
   const [seats, setSeats] = useState(1);
   const [pickupAddress, setPickupAddress] = useState("");
   const [pickupNote, setPickupNote] = useState("");
@@ -60,12 +71,12 @@ function AskForm({ startEventId }: { startEventId: string | null }) {
   // A trusted adult asks for one seat, with no drop-off details.
   const helped = rider?.actingFor === true;
   // Still an event's direction while the event is being chosen again.
-  const going = direction ?? (eventId === null ? "other" : "to_event");
+  const going = direction === null ? (eventId === null ? "other" : "to_event") : direction;
   // It follows the event until a time is picked.
   const time = usePickupTime(() => (eventId === undefined ? null : startingPickup(event)));
 
   const ask = async () => {
-    if (!rider || eventId === undefined) return;
+    if (!rider || eventId === undefined || !going) return;
     const pickup = time.check();
     if (!pickup) return;
     const input: AskForRideInput = {
@@ -120,6 +131,7 @@ function AskForm({ startEventId }: { startEventId: string | null }) {
             value={going}
             onChange={setDirection}
           />
+          {going ? null : <Body>{t("chooseDirection")}</Body>}
           {helped ? null : (
             <Choices
               name="seats"
@@ -159,7 +171,7 @@ function AskForm({ startEventId }: { startEventId: string | null }) {
           <Button
             label={t("askForRide")}
             onPress={() => void ask()}
-            disabled={busy || !rider || eventId === undefined}
+            disabled={busy || !rider || eventId === undefined || !going}
           />
         </>
       )}
@@ -169,8 +181,8 @@ function AskForm({ startEventId }: { startEventId: string | null }) {
 
 export default function Ask() {
   const { status, communityId } = useSession();
-  const { eventId } = useLocalSearchParams<{ eventId?: string }>();
-  return status === "signedIn" ? <AskForm key={communityId} startEventId={eventId ?? null} /> : null;
+  const { eventId, direction } = useLocalSearchParams<{ eventId?: string; direction?: string }>();
+  return status === "signedIn" ? <AskForm key={communityId} startEventId={eventId ?? null} startDirection={direction} /> : null;
 }
 
 const styles = StyleSheet.create({

@@ -7,9 +7,9 @@ import { View } from "react-native";
 
 import type { RideOverview } from "../../api/types";
 import { joinWaitlist } from "../../rides/api";
-import { directionLabel, rideWhen } from "../../rides/format";
+import { directionLabel, rideWhen, spokenRide } from "../../rides/format";
 import type { Line } from "../../rides/useWaitlistActions";
-import { t } from "../../strings";
+import { t, type StringKey } from "../../strings";
 import { Body, Busy, Button, ErrorText } from "../ui";
 import { Card } from "./Card";
 import { PersonPicker } from "./PersonPicker";
@@ -23,28 +23,40 @@ type Props = {
   people: RideOverview["people"];
   waitlists: RideOverview["waitlists"];
   line: Line;
+  /** The person's own family has a seat in it. */
+  riding: boolean;
+};
+
+/** The words on the ask button, and what VoiceOver says when the event is known. */
+const ASK: Record<Carpool["direction"], [StringKey, StringKey]> = {
+  to_event: ["askForRide", "askForRideTo"],
+  from_event: ["askForRideHome", "askForRideHomeFrom"],
+  round_trip: ["askForRoundTrip", "askForRoundTripFor"],
+  other: ["askForRide", "askForRideFor"],
 };
 
 const seatsLeft = (seats: number) => t(seats === 1 ? "oneSeatLeft" : "manySeatsLeft").replace("{count}", String(seats));
 
 const inLine = (count: number) => (count ? t("someInLine").replace("{count}", String(count)) : t("noneInLine"));
 
-/** Opens the ask form, on the carpool's event when it can tell which one that is. */
+/** Opens the ask form going the carpool's way, on its event when it can tell which one that is. */
 function AskButton({ carpool, events }: Pick<Props, "carpool" | "events">) {
   // A carpool names its event and its start, and not its ID.
   const matches = events.filter((one) => one.title === carpool.eventTitle && one.startsAt === carpool.eventStartsAt);
   const event = matches.length === 1 ? matches[0] : null;
+  const { direction } = carpool;
+  const [words, spoken] = ASK[direction] ?? ["askForRide", "askForRideFor"];
   return (
     <Button
-      label={t("askForRide")}
-      accessibilityLabel={event ? t("askForRideTo").replace("{event}", () => event.title) : undefined}
-      onPress={() => router.push({ pathname: "/rides/ask", params: event ? { eventId: event.id } : {} })}
+      label={t(words)}
+      accessibilityLabel={event ? t(spoken).replace("{event}", () => event.title) : undefined}
+      onPress={() => router.push({ pathname: "/rides/ask", params: { eventId: event?.id, direction } })}
     />
   );
 }
 
 /** A place in line is only for the person's own family, never a child they help. */
-function JoinLine({ carpool, people, waitlists, line }: Omit<Props, "events">) {
+function JoinLine({ carpool, people, waitlists, line }: Omit<Props, "events" | "riding">) {
   const [chosen, setChosen] = useState<string>();
   const family = people.filter((person) => !person.actingFor);
   const waiting = waitlists
@@ -70,7 +82,7 @@ function JoinLine({ carpool, people, waitlists, line }: Omit<Props, "events">) {
       {rider ? null : <Body>{t("chooseRider")}</Body>}
       <Button
         label={t("joinWaitlist")}
-        accessibilityLabel={t("joinWaitlistFor").replace("{event}", () => carpool.eventTitle ?? t("rideWithoutEvent"))}
+        accessibilityLabel={t("joinWaitlistFor").replace("{ride}", () => spokenRide(carpool.direction, carpool.eventTitle))}
         onPress={join}
         disabled={line.busy || !rider}
       />
@@ -78,7 +90,7 @@ function JoinLine({ carpool, people, waitlists, line }: Omit<Props, "events">) {
   );
 }
 
-export function CarpoolRow({ carpool, events, people, waitlists, line }: Props) {
+export function CarpoolRow({ carpool, events, people, waitlists, line, riding }: Props) {
   const { rideId, eventTitle, direction, pickupArea, remainingSeats, waitlistLength, waitlistsEnabled } = carpool;
   const full = remainingSeats <= 0;
   return (
@@ -91,6 +103,7 @@ export function CarpoolRow({ carpool, events, people, waitlists, line }: Props) 
           pickupArea && t("pickupAreaLine").replace("{area}", () => pickupArea),
           full ? t("carpoolFull") : seatsLeft(remainingSeats),
           full && waitlistsEnabled ? inLine(waitlistLength) : null,
+          riding ? t("familyAlreadyRides") : null,
         ]}
       >
         {full ? null : <AskButton carpool={carpool} events={events} />}

@@ -4,7 +4,7 @@ import { View } from "react-native";
 
 import type { RideOverview } from "../../api/types";
 import { leaveWaitlist } from "../../rides/api";
-import { directionLabel, rideWhen, waitlistEndLabel, waitlistStatusLabel } from "../../rides/format";
+import { directionLabel, rideWhen, spokenRide, waitlistEndLabel, waitlistStatusLabel } from "../../rides/format";
 import type { Line } from "../../rides/useWaitlistActions";
 import { t } from "../../strings";
 import { Busy, Button, ErrorText } from "../ui";
@@ -39,7 +39,7 @@ export function WaitlistCard({ entry, line }: { entry: Entry; line: Line }) {
         {waiting ? (
           <Button
             label={t("leaveWaitlist")}
-            accessibilityLabel={t("leaveWaitlistFor").replace("{name}", () => passengerName).replace("{event}", () => title)}
+            accessibilityLabel={t("leaveWaitlistFor").replace("{name}", () => passengerName).replace("{ride}", () => spokenRide(direction, eventTitle))}
             onPress={() => confirmFirst("leaveWaitlistTitle", "keepPlace", "leaveWaitlist", leave)}
             disabled={line.busy}
             plain
