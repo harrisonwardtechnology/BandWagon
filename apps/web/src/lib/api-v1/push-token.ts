@@ -65,12 +65,18 @@ export async function setPushToken(identity: SessionIdentity, { token, environme
   });
 }
 
+/** Turns a phone's alerts off and forgets its token. Given a token, it does that only while the phone still has that one. */
+export async function forgetPushToken(client: Pick<PoolClient, "query">, deviceId: string, onlyToken: string | null = null) {
+  await client.query(
+    `update app_devices set apns_token=null,apns_environment=null,apns_token_updated_at=null,alerts_enabled=false
+      where id=$1 and ($2::text is null or apns_token=$2)`,
+    [deviceId,onlyToken]
+  );
+}
+
 /** Turns alerts off for the phone that's asking and forgets its token. */
 export async function clearPushToken(identity: SessionIdentity): Promise<V1Device> {
-  return changeCurrentDevice(identity, (client, deviceId) => client.query(
-    `update app_devices set apns_token=null,apns_environment=null,apns_token_updated_at=null,alerts_enabled=false where id=$1`,
-    [deviceId]
-  ));
+  return changeCurrentDevice(identity, (client, deviceId) => forgetPushToken(client, deviceId));
 }
 
 /** Forgets the token of every phone a person has. For code that has just ended all of their sessions, in the same transaction. */

@@ -1,0 +1,236 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { registerHooks } from "node:module";
+import test from "node:test";
+import type { sendApns } from "../src/lib/apns.ts";
+
+// The real router and the real iPhone delivery, with everything they talk to
+// replaced: the database, Apple, web push, texts and email. Which phones the
+// database picks is tested against a real one in e2e/api-v1-alerts.spec.ts.
+type Outcome = Awaited<ReturnType<typeof sendApns>>;
+type Sent = { target: Parameters<typeof sendApns>[0]; alert: Parameters<typeof sendApns>[1] };
+type Phone = { device_id: string; token: string; environment: string };
+type World = {
+  mode: "on" | "off";
+  phones: Phone[];
+  preferences: Record<string, boolean>;
+  subscriptions: { endpoint: string }[];
+  webPushWorks: boolean;
+  apple: (sent: Sent) => Outcome | Promise<Outcome>;
+  /** Makes the database fail for the queries it matches. */
+  failing: RegExp | null;
+  queries: { sql: string; params: unknown[] }[];
+  sent: Sent[];
+  texts: { body: string }[];
+  emails: { subject: string }[];
+  reports: Error[];
+};
+const world = {} as World;
+Object.assign(globalThis, { world });
+
+const STUBS: Record<string, string> = {
+  "@/lib/db": `export const getDb = () => ({ async query(sql, params) {
+    world.queries.push({ sql, params });
+    if (world.failing?.test(sql)) throw Object.assign(new Error("Failing row contains (" + params.join() + ")"), { code: "23514" });
+    const rows = /^\\s*select/.test(sql) ? /from app_devices/.test(sql) ? world.phones : /from notification_preferences/.test(sql) ? [world.preferences] : /from emails/.test(sql) ? [{ normalized_email: "parent@example.invalid" }] : /from push_subscriptions/.test(sql) ? world.subscriptions : [] : [];
+    return { rows, rowCount: rows.length };
+  } });`,
+  "@/lib/accounts": `export const getVerifiedPhone = async () => "+15555550100";`,
+  "@/lib/push": `export const sendPushToSubscription = async () => ({ ok: world.webPushWorks });`,
+  "@/lib/twilio-send": `export const sendTwilioNotification = async (text) => { world.texts.push(text); return { ok: true, sid: "SM1", estimatedCostCents: 1 }; };`,
+  "@/lib/email-send": `export const sendEmailNotification = async (email) => { world.emails.push(email); return { ok: true, skipped: false }; };`,
+  "@/lib/error-monitoring": `export const recordApplicationError = async (error) => { world.reports.push(error); };`,
+  "@/lib/apns": `export const apnsMode = () => world.mode; export const sendApns = async (target, alert) => { const sent = { target, alert }; world.sent.push(sent); return world.apple(sent); };`,
+};
+registerHooks({
+  resolve(specifier, context, next) {
+    if (Object.hasOwn(STUBS, specifier)) return { url: `data:text/javascript,${encodeURIComponent(STUBS[specifier])}`, shortCircuit: true };
+    if (!specifier.startsWith("@/")) return next(specifier, context);
+    const file = new URL(`../src/${specifier.slice(2)}.ts`, import.meta.url);
+    return next(existsSync(file) ? file.href : specifier, context);
+  },
+});
+const { routeNotification } = await import("../src/lib/notification-router.ts");
+const { deliverToIphones } = await import("../src/lib/apns-delivery.ts");
+const { sendTestAlert } = await import("../src/lib/api-v1/test-alert.ts");
+
+const PERSON = "00000000-0000-4000-8000-00000000000a";
+const COMMUNITY = "00000000-0000-4000-8000-00000000000b";
+const CORRELATION = "00000000-0000-4000-8000-00000000000c";
+const phone = (n: number): Phone => ({ device_id: `00000000-0000-4000-8000-00000000000${n}`, token: String(n).repeat(64), environment: "production" });
+const request = {
+  notificationType: "ride_matched", title: "Juniper Example Has a Ride", body: "Juniper Example rides from 12 Sample Street.", url: "/rides/juniper",
+  personId: PERSON, organizationId: COMMUNITY, correlationId: CORRELATION,
+};
+const accepted: Outcome = { ok: true, apnsId: "apple-made-this" };
+const busy: Outcome = { ok: false, reason: "busy", status: 429 };
+const gone: Outcome = { ok: false, reason: "gone", status: 410 };
+
+function start(change: Partial<World> = {}) {
+  Object.assign(world, {
+    mode: "on", phones: [phone(1)], preferences: { sms_for_critical_only: false }, subscriptions: [], webPushWorks: true, apple: () => accepted, failing: null,
+    queries: [], sent: [], texts: [], emails: [], reports: [],
+  } satisfies World, change);
+}
+const deliver = () => deliverToIphones(request, { urgency: "important" }, CORRELATION);
+const logged = () => world.queries.filter(({ sql }) => /into notification_deliveries/.test(sql)).map(({ params }) => params);
+const cleared = () => world.queries.filter(({ sql }) => /update app_devices/.test(sql)).map(({ params }) => params);
+
+test("every one of the person's phones is sent to, with what the sender asks for and no title", async () => {
+  start({ phones: [phone(1), { ...phone(2), environment: "sandbox" }] });
+  assert.deepEqual(await deliver(), { attempted: 2, accepted: 2, failed: 0 });
+  const alert = { type: "ride_matched", callerBody: request.body, organizationId: COMMUNITY, urgency: "important", correlationId: CORRELATION };
+  assert.deepEqual(world.sent, [
+    { target: { deviceId: phone(1).device_id, token: phone(1).token, environment: "production" }, alert },
+    { target: { deviceId: phone(2).device_id, token: phone(2).token, environment: "sandbox" }, alert },
+  ]);
+  assert.equal(world.queries[0].params[0], PERSON);
+});
+
+test("each phone gets one row in the delivery log, with no token and no words", async () => {
+  const outcomes: Outcome[] = [accepted, busy, gone, { ok: false, reason: "refused", status: 403 }, { ok: false, reason: "unreachable" }];
+  start({ phones: [1, 2, 3, 4, 5].map(phone), apple: ({ target }) => outcomes[Number(target.deviceId.slice(-1)) - 1] });
+  assert.deepEqual(await deliver(), { attempted: 5, accepted: 1, failed: 4 });
+  const row = (n: number, status: string, apnsId: string | null, metadata: object) => [PERSON, COMMUNITY, "ride_matched", phone(n).device_id, apnsId, status, JSON.stringify(metadata), "important", CORRELATION];
+  assert.deepEqual(logged().sort((a, b) => String(a[3]).localeCompare(String(b[3]))), [
+    row(1, "accepted", "apple-made-this", { provider: "apns" }),
+    row(2, "failed", null, { provider: "apns", reason: "busy" }),
+    row(3, "revoked", null, { provider: "apns", reason: "gone" }),
+    row(4, "failed", null, { provider: "apns", reason: "refused" }),
+    row(5, "failed", null, { provider: "apns", reason: "unreachable" }),
+  ]);
+  assert.doesNotMatch(JSON.stringify(logged()), /(\d)\1{63}|Juniper|Sample/);
+  assert.deepEqual(world.reports, []);
+});
+
+test("a gone answer forgets that phone's token, only the one that was sent to, and no other phone's", async () => {
+  start({ phones: [phone(1), phone(2)], apple: ({ target }) => target.token === phone(1).token ? gone : accepted });
+  assert.deepEqual(await deliver(), { attempted: 2, accepted: 1, failed: 1 });
+  assert.deepEqual(cleared(), [[phone(1).device_id, phone(1).token]]);
+});
+
+test("phones are sent to together, so a slow one doesn't hold up the next", async () => {
+  let answer = (_: Outcome) => {};
+  const slow = new Promise<Outcome>((resolve) => { answer = resolve; });
+  start({ phones: [phone(1), phone(2)], apple: ({ target }) => target.token === phone(1).token ? slow : accepted });
+  const delivering = deliver();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(world.sent.length, 2);
+  answer(accepted);
+  assert.equal((await delivering).accepted, 2);
+});
+
+test("with Apple push off, or with nobody named, nothing is looked up or sent", async () => {
+  start({ mode: "off" });
+  assert.deepEqual(await deliver(), { attempted: 0, accepted: 0, failed: 0 });
+  start();
+  assert.deepEqual(await deliverToIphones({ ...request, personId: null }, { urgency: "important" }, CORRELATION), { attempted: 0, accepted: 0, failed: 0 });
+  assert.deepEqual([world.queries, world.sent], [[], []]);
+});
+
+test("a failure on our side never escapes, is reported once and says nothing about anyone", async () => {
+  const cases: [string, Partial<World>, object][] = [
+    ["finding the phones", { failing: /from app_devices/ }, { attempted: 1, accepted: 0, failed: 1 }],
+    ["the sender", { apple: () => { throw new Error(`Bad token ${phone(1).token}`); } }, { attempted: 2, accepted: 0, failed: 2 }],
+    ["forgetting a token", { apple: () => gone, failing: /update app_devices/ }, { attempted: 2, accepted: 0, failed: 2 }],
+    // Apple has the alert, so it isn't sent again as a text.
+    ["the delivery log", { failing: /into notification_deliveries/ }, { attempted: 2, accepted: 2, failed: 0 }],
+  ];
+  for (const [what, change, counts] of cases) {
+    start({ phones: [phone(1), phone(2)], ...change });
+    assert.deepEqual(await deliver(), counts, what);
+    assert.equal(world.reports.length, 1, what);
+    const { message, stack, cause } = world.reports[0];
+    assert.doesNotMatch(`${message} ${stack} ${cause}`, /(\d)\1{63}|Juniper|Sample|Failing row|0000-4000/, what);
+  }
+});
+
+// The router
+
+const NO_IPHONES = { attempted: 0, accepted: 0, failed: 0 };
+/** What the router answers for ride_matched when no push arrives, with the iPhone counts apart. */
+const fellBack = (push: object) => ({
+  correlationId: CORRELATION, notificationType: "ride_matched", urgency: "important",
+  plan: { pushAllowed: true, emailAllowed: true, smsAllowed: true, smsImmediate: false, smsFallback: true, emailAlways: false },
+  push,
+  email: { attempted: true, accepted: true, skipped: false },
+  messaging: { attempted: true, accepted: true, sid: "SM1", estimatedCostCents: 1 },
+});
+const pushArrived = (push: object) => ({ ...fellBack(push), email: { attempted: false, accepted: false, skipped: false }, messaging: { attempted: false, accepted: false } });
+
+test("an iPhone that got the alert means no text and no email", async () => {
+  start();
+  assert.deepEqual(await routeNotification(request), pushArrived({ attempted: 1, accepted: 1, failed: 0, iphones: { attempted: 1, accepted: 1, failed: 0 } }));
+  assert.deepEqual([world.sent.length, world.texts, world.emails], [1, [], []]);
+});
+
+test("when Apple can't take it, the text and the email go as if there were no push", async () => {
+  for (const apple of [() => busy, () => gone, () => { throw new Error("no"); }]) {
+    start({ apple });
+    assert.deepEqual(await routeNotification(request), fellBack({ attempted: 1, accepted: 0, failed: 1, iphones: { attempted: 1, accepted: 0, failed: 1 } }));
+    assert.equal(world.texts[0].body, request.body);
+    assert.equal(world.emails[0].subject, request.title);
+  }
+});
+
+test("both kinds of push are added up, and either one counts as delivered", async () => {
+  start({ subscriptions: [{ endpoint: "one" }, { endpoint: "two" }], apple: () => busy });
+  assert.deepEqual(await routeNotification(request), pushArrived({ attempted: 3, accepted: 2, failed: 1, iphones: { attempted: 1, accepted: 0, failed: 1 } }));
+  start({ subscriptions: [{ endpoint: "one" }], webPushWorks: false });
+  assert.deepEqual(await routeNotification(request), pushArrived({ attempted: 2, accepted: 1, failed: 1, iphones: { attempted: 1, accepted: 1, failed: 0 } }));
+});
+
+test("with no iPhone, or with Apple push off, the answer is what it always was", async () => {
+  for (const change of [{ phones: [] }, { mode: "off" as const }]) {
+    start(change);
+    assert.deepEqual(await routeNotification(request), fellBack({ attempted: 0, accepted: 0, failed: 0, iphones: NO_IPHONES }));
+    start({ ...change, subscriptions: [{ endpoint: "one" }] });
+    assert.deepEqual(await routeNotification(request), pushArrived({ attempted: 1, accepted: 1, failed: 0, iphones: NO_IPHONES }));
+    assert.deepEqual([world.sent, logged()], [[], []]);
+  }
+});
+
+test("push turned off, a type that's never pushed and a community-wide alert send nothing to Apple", async () => {
+  start({ preferences: { push_enabled: false } });
+  assert.deepEqual((await routeNotification(request)).push, { attempted: 0, accepted: 0, failed: 0, iphones: NO_IPHONES });
+  start({ preferences: { reminder_push_enabled: false } });
+  await routeNotification({ ...request, notificationType: "reminder_24h" });
+  await routeNotification({ ...request, notificationType: "otp" });
+  await routeNotification({ ...request, personId: null });
+  assert.deepEqual(world.sent, []);
+});
+
+// The test alert
+
+const identity = { sessionId: "00000000-0000-4000-8000-00000000000d", personId: PERSON };
+const problemFrom = (error: any) => [error.code, error.message];
+const refusal = async () => problemFrom(await sendTestAlert(identity).then(() => assert.fail("it was sent"), (error) => error));
+
+test("a test alert goes to the phone that asked, whatever the person's push setting", async () => {
+  start({ preferences: { push_enabled: false } });
+  assert.deepEqual(await sendTestAlert(identity), { sent: true });
+  assert.deepEqual([world.queries[0].params[0], world.queries[0].params[2]], [PERSON, identity.sessionId]);
+  const [{ target, alert }] = world.sent;
+  assert.equal(target.deviceId, phone(1).device_id);
+  assert.deepEqual({ ...alert, correlationId: "" }, { type: "platform_test", callerBody: "", organizationId: null, urgency: "important", correlationId: "" });
+  assert.equal(logged().length, 1);
+  assert.deepEqual(logged()[0].slice(0, 6), [PERSON, null, "platform_test", phone(1).device_id, "apple-made-this", "accepted"]);
+});
+
+test("a test alert that can't be sent says why in plain words", async () => {
+  start({ phones: [] });
+  assert.deepEqual(await refusal(), ["not_allowed", "Turn On Alerts on This iPhone First"]);
+  start({ phones: [], mode: "off" });
+  assert.deepEqual(await refusal(), ["not_allowed", "Turn On Alerts on This iPhone First"]);
+  start({ mode: "off" });
+  assert.deepEqual(await refusal(), ["unavailable", "Alerts Are Not Turned On for This Server Yet"]);
+  assert.deepEqual(world.sent, []);
+  for (const reason of ["busy", "refused", "unreachable"] as const) {
+    start({ apple: () => ({ ok: false, reason }) });
+    assert.deepEqual(await refusal(), ["unavailable", "Apple Did Not Accept the Test Alert. Try Again in a Minute."], reason);
+    assert.deepEqual(cleared(), []);
+  }
+  start({ apple: () => gone });
+  assert.deepEqual(await refusal(), ["not_allowed", "This iPhone Needs to Turn Alerts On Again"]);
+  assert.deepEqual(cleared(), [[phone(1).device_id, phone(1).token]]);
+});

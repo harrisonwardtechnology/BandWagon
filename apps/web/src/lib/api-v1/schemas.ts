@@ -186,6 +186,8 @@ export const devicesResponse = z.object({ devices: z.array(deviceOnAccount) }).s
 
 export const deviceResponse = z.object({ device: deviceOnAccount.describe("The phone that's asking.") }).strict();
 
+export const testAlertResponse = z.object({ sent: z.literal(true).describe("Apple accepted the alert for the phone that's asking.") }).strict();
+
 export const accountResponse = z.object({
   requests: z.array(z.object({
     id,

@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import { test, expect, request, type APIRequestContext } from "@playwright/test";
-import { deviceResponse, devicesResponse } from "../src/lib/api-v1/schemas";
+import { deliverToIphones, iphonesFor } from "../src/lib/apns-delivery";
+import { deviceResponse, devicesResponse, testAlertResponse } from "../src/lib/api-v1/schemas";
+import { sendTestAlert } from "../src/lib/api-v1/test-alert";
 import { clearPushTokensOf } from "../src/lib/api-v1/push-token";
 import { setManagedStudentAccountAccess, updateManagedStudentSettings } from "../src/lib/onboarding";
 import { processPrivacyMaintenance } from "../src/lib/privacy-maintenance";
@@ -352,4 +354,173 @@ test("the 21st push token change in a minute is refused, counted for each accoun
   expect(await storedOn(busy.deviceId)).toEqual(before);
   expect((await register(await seedPhone("Calm Phone"), newPushToken())).status()).toBe(200);
   expect((await api.get("/api/v1/devices", { headers: bearer(busy.token) })).status()).toBe(200);
+});
+
+/** The device IDs an alert for this person would go to. */
+const alerted = async (account: string) => (await iphonesFor(await personIdFor(account))).map((phone) => phone.deviceId);
+
+test("an alert goes to a person's own signed-in iPhones with alerts on, newest first and ten at most", async () => {
+  const phone = await seedPhoneWithAlerts("Alerted Parent");
+  const stranger = await seedPhoneWithAlerts("Somebody Else");
+  const second = await seedAppSession(phone.account, "Second iPhone");
+  const pushToken = newPushToken();
+  await register(second, pushToken, "sandbox");
+  expect(await iphonesFor(await personIdFor(phone.account))).toEqual([
+    { deviceId: second.deviceId, token: pushToken, environment: "sandbox" },
+    { deviceId: phone.deviceId, token: phone.pushToken, environment: "production" },
+  ]);
+  expect(await alerted(stranger.account)).toEqual([stranger.deviceId]);
+
+  const more = [];
+  for (let i = 0; i < 9; i++) {
+    more.unshift(await seedAppSession(phone.account, `iPhone ${i}`));
+    await register(more[0], newPushToken());
+  }
+  expect(await alerted(phone.account)).toEqual([...more.map((one) => one.deviceId), second.deviceId]);
+});
+
+test("an alert never goes to a phone or a person that couldn't use the app now", async () => {
+  // Each leaves the token on the row, as a phone nothing has tidied up yet would.
+  const changes: [string, string][] = [
+    ["session revoked", "update auth_sessions set revoked_at=now() where device_id=$1"],
+    ["session expired", "update auth_sessions set expires_at=now()-interval '1 minute' where device_id=$1"],
+    ["session idle", "update auth_sessions set last_seen_at=now()-interval '400 days' where device_id=$1"],
+    ["session of another kind of app", "update auth_sessions set client_kind='android' where device_id=$1"],
+    ["no session", "delete from auth_sessions where device_id=$1"],
+    ["phone removed", "update app_devices set revoked_at=now() where id=$1"],
+    ["alerts off", "update app_devices set alerts_enabled=false where id=$1"],
+    ["no token", "update app_devices set apns_token=null where id=$1"],
+    ["not an iPhone", "update app_devices set platform='android' where id=$1"],
+    ["account not active", "update user_accounts set status='deleting' where id=(select user_account_id from app_devices where id=$1)"],
+    ["person not active", "update people set status='inactive' where id=(select ua.person_id from user_accounts ua join app_devices d on d.user_account_id=ua.id where d.id=$1)"],
+  ];
+  for (const [what, change] of changes) {
+    const phone = await seedPhoneWithAlerts(`Left Out ${what}`);
+    expect(await alerted(phone.account), what).toEqual([phone.deviceId]);
+    expect((await pool.query(change, [phone.deviceId])).rowCount, what).toBe(1);
+    expect(await alerted(phone.account), what).toEqual([]);
+  }
+});
+
+test("an alert goes to a managed student only while their sign-in and a consent are on", async () => {
+  const student = await seedStudentPhone("Alerted Student");
+  const reached = async () => (await iphonesFor(student.studentId)).length;
+  // Not managed: sign-in asks for no consent, so neither does this.
+  expect(await reached()).toBe(1);
+  const email = await pool.query("insert into emails(person_id,normalized_email,visibility) values($1,$2,'hidden') returning id", [student.studentId, `${crypto.randomUUID()}@example.invalid`]);
+  await pool.query("insert into managed_student_account_access(person_id,login_email_id,enabled,authorized_by_guardian_person_id,authorized_at) values($1,$2,true,$3,now())", [student.studentId, email.rows[0].id, student.parentId]);
+  expect(await reached()).toBe(1);
+  await pool.query("update managed_student_account_access set enabled=false where person_id=$1", [student.studentId]);
+  expect(await reached()).toBe(0);
+  await pool.query("update managed_student_account_access set enabled=true where person_id=$1", [student.studentId]);
+  await pool.query("update guardian_consents set status='revoked' where minor_person_id=$1", [student.studentId]);
+  expect(await reached()).toBe(0);
+  await pool.query("update guardian_consents set status='active',consent_type='another_kind' where minor_person_id=$1", [student.studentId]);
+  expect(await reached()).toBe(0);
+});
+
+/** Apple push settings with a key made here. Nothing is sent with them: every test that uses them brings its own sender. */
+async function withAppleOn(run: () => Promise<void>) {
+  const saved = { ...process.env };
+  const key = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  Object.assign(process.env, { APNS_MODE: "on", APNS_KEY_ID: "KEY1234567", APNS_PRIVATE_KEY: key, APPLE_TEAM_ID: "ABCDE12345", IOS_BUNDLE_ID: "club.bandwagon.app" });
+  try {
+    await run();
+  } finally {
+    process.env = saved;
+  }
+}
+
+const deliveriesTo = async (personId: string) => (await pool.query("select * from notification_deliveries where person_id=$1 order by id", [personId])).rows;
+
+test("a dead token is forgotten unless the phone has a new one, and each phone gets a row in the log", async () => {
+  const dead = await seedPhoneWithAlerts("Dead Token");
+  const changed = await seedAppSession(dead.account, "Changed iPhone");
+  await register(changed, newPushToken());
+  const working = await seedAppSession(dead.account, "Working iPhone");
+  await register(working, newPushToken());
+  const personId = await personIdFor(dead.account);
+  const next = newPushToken();
+  const correlationId = crypto.randomUUID();
+
+  await withAppleOn(async () => {
+    const counts = await deliverToIphones({ notificationType: "ride_matched", title: "Juniper Example", body: "Juniper Example at 12 Sample Street", personId, organizationId: org }, { urgency: "important" }, correlationId, {
+      async send({ deviceId }) {
+        if (deviceId === working.deviceId) return { ok: true, apnsId: "apple-made-this" };
+        // This one registers a new token while Apple is answering about the old one.
+        if (deviceId === changed.deviceId) await register(changed, next);
+        return { ok: false, reason: "gone", status: 410 };
+      },
+    });
+    expect(counts).toEqual({ attempted: 3, accepted: 1, failed: 2 });
+  });
+
+  expect(await storedOn(dead.deviceId)).toEqual(NOTHING_STORED);
+  expect(await storedOn(changed.deviceId)).toMatchObject({ apns_token: next, alerts_enabled: true });
+  expect((await storedOn(working.deviceId)).alerts_enabled).toBe(true);
+
+  const rows = await deliveriesTo(personId);
+  expect(Object.fromEntries(rows.map((row) => [row.destination_ref, [row.status, row.provider_message_id, row.metadata]]))).toEqual({
+    [dead.deviceId]: ["revoked", null, { provider: "apns", reason: "gone" }],
+    [changed.deviceId]: ["revoked", null, { provider: "apns", reason: "gone" }],
+    [working.deviceId]: ["accepted", "apple-made-this", { provider: "apns" }],
+  });
+  for (const row of rows) expect(row).toMatchObject({ organization_id: org, notification_type: "ride_matched", channel: "push", urgency: "important", correlation_id: correlationId });
+  expect(JSON.stringify(rows)).not.toMatch(/Juniper|Sample|[0-9a-f]{64}/);
+});
+
+const TEST_ALERT = "/api/v1/alert-settings/test";
+const askForTest = (phone: { token: string }) => api.post(TEST_ALERT, { headers: bearer(phone.token) });
+
+test("a test alert goes to the phone that's asking and to no other", async () => {
+  const phone = await seedPhoneWithAlerts("Testing Parent");
+  const other = await seedAppSession(phone.account, "Newer iPhone");
+  await register(other, newPushToken());
+  const personId = await personIdFor(phone.account);
+  await pool.query("insert into notification_preferences(person_id,push_enabled) values($1,false)", [personId]);
+  const { id: sessionId } = (await pool.query("select id from auth_sessions where device_id=$1", [phone.deviceId])).rows[0];
+  const sentTo: string[] = [];
+  await withAppleOn(async () => {
+    const answer = await sendTestAlert({ sessionId, personId }, { send: async ({ deviceId }) => { sentTo.push(deviceId); return { ok: true, apnsId: null }; } });
+    expect(testAlertResponse.parse(answer)).toEqual({ sent: true });
+  });
+  expect(sentTo).toEqual([phone.deviceId]);
+  expect((await deliveriesTo(personId)).map((row) => [row.destination_ref, row.notification_type, row.status])).toEqual([[phone.deviceId, "platform_test", "accepted"]]);
+});
+
+test("a test alert is refused for a phone with alerts off, and on a server that can't send any", async () => {
+  const off = await seedPhone("Test With Alerts Off");
+  // Another of the person's phones having alerts on doesn't help this one.
+  await register(await seedAppSession(off.account, "Other iPhone"), newPushToken());
+  const refused = await askForTest(off);
+  expect(refused.status()).toBe(403);
+  expect(await refused.json()).toEqual({ error: { code: "not_allowed", message: "Turn On Alerts on This iPhone First" } });
+
+  // The server these tests run against has no Apple key.
+  const on = await seedPhoneWithAlerts("Test With Apple Off");
+  const unavailable = await askForTest(on);
+  expect(unavailable.status()).toBe(503);
+  expect(unavailable.headers()["cache-control"]).toBe("no-store, private");
+  expect(await unavailable.json()).toEqual({ error: { code: "unavailable", message: "Alerts Are Not Turned On for This Server Yet" } });
+  expect(await deliveriesTo(await personIdFor(on.account))).toEqual([]);
+
+  const web = (await seedWebSession(on.account)).token;
+  for (const headers of [{}, bearer(web), webCookie(web)] as Record<string, string>[]) expect((await api.post(TEST_ALERT, { headers })).status()).toBe(401);
+});
+
+test("the 4th test alert in an hour is refused, counted for each account", async () => {
+  test.skip(!process.env.REDIS_URL, "needs Redis");
+  test.setTimeout(120_000);
+  const secondsLeft = 3600 - (Date.now() / 1000) % 3600;
+  if (secondsLeft < 30) await new Promise((resolve) => setTimeout(resolve, (secondsLeft + 0.5) * 1000));
+  const phone = await seedPhoneWithAlerts("Eager Tester");
+  const sibling = await seedAppSession(phone.account, "Sibling iPhone");
+  for (const [one, status] of [[phone, 503], [sibling, 403], [phone, 503]] as const) expect((await askForTest(one)).status()).toBe(status);
+  for (const one of [phone, sibling]) {
+    const res = await askForTest(one);
+    expect(res.status()).toBe(429);
+    expect((await res.json()).error.code).toBe("too_many_requests");
+    expect(Number(res.headers()["retry-after"])).toBeGreaterThan(0);
+  }
+  expect((await askForTest(await seedPhoneWithAlerts("Calm Tester"))).status()).toBe(503);
 });

@@ -41,6 +41,17 @@ How to read the columns:
 - **SMS/RCS "Fallback"**: sent only when no push reached a device, and only for people who turned off "SMS for critical only" (it is on by default). So by default these go out as push, or email when push is not available.
 - Household delegate (trusted adult) notices and event proposal notices are never texted. Delegate invitations are sent by email straight from `household-delegates.ts`; the policy row keeps them email-only if they are ever routed.
 
+## Push to iPhones
+
+Push has two paths, and an alert uses both: web push to the person's browsers, then Apple push to their iPhones (`apps/web/src/lib/apns-delivery.ts`). A push that arrives by either path counts as push available, so the fallback email and text aren't sent. When no push arrives by either, they go as they always did.
+
+- It's off until the Apple settings are in place, and it does nothing for a person with no iPhone registered. Either way the routing is the same as before.
+- Push preferences apply to both paths. Each iPhone also has its own switch.
+- Only alerts for one person go to iPhones. An alert with only a community and no person doesn't.
+- Apple gets fixed words picked by the event, never the title or body the rest of BandWagon wrote. See [What an Alert Says to Apple](API-V1.md#what-an-alert-says-to-apple).
+- The router's result counts both paths together in `push`, and the iPhones alone in `push.iphones`.
+- A failure in the iPhone path counts as a push that didn't arrive. It never stops the text, the email or the ride change that caused the alert. The wait for Apple is at most 5 seconds to connect and 10 for an answer, for all of a person's phones together.
+
 ## Brand Prefix On Texts
 
 Every SMS/RCS body starts with the brand: `BandWagon: Your driver is on the way.` The prefix is added in one place, `enforceMobileMessageIntent` in `apps/web/src/lib/messaging-policy.ts` (`withSmsBrandPrefix`), which every text passes through. A body that already starts with "BandWagon" (sign-in codes, the welcome text, the platform test) is left alone, so nothing is prefixed twice. Push and email keep the body as written.
@@ -70,6 +81,8 @@ Every channel writes to `notification_deliveries` with:
 - estimated channel cost
 - urgency
 - correlation ID
+
+For iPhones there is one row for each phone, with channel `push`, the device ID as the destination and `{"provider":"apns"}` in `metadata`, plus a one-word `reason` when it failed. The status is `accepted`, `failed`, or `revoked` when Apple says the phone's token is dead, the same as web push. No row holds a push token or the alert's words.
 
 The correlation ID ties push/email/SMS attempts for the same logical notification together and will feed the future cost/savings dashboard.
 

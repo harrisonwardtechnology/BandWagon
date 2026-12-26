@@ -2052,6 +2052,8 @@ test("every v1 route answers a method it doesn't have as a bad request", async (
 });
 
 test("no real v1 route or method is answered by the catch-all", async () => {
+  // It visits every route, and a development server builds each one the first time.
+  test.setTimeout(120_000);
   // Nobody is signed in and nothing is sent, so none of these can change anything.
   for (const { method, path } of v1Routes) {
     const res = await api.fetch(madeUpPath(path), { method });

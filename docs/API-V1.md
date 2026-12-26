@@ -173,6 +173,7 @@ None of the API's answers may be cached. Each one carries `cache-control: no-sto
 - **Adding a passkey:** 10 tries an hour for each account, shared with the website.
 - **Data exports:** 5 an hour for each account through the app.
 - **Turning alerts on or off:** 20 a minute for each account, both routes and all of its phones together. If Redis is down, changes are let through.
+- **Test alerts:** 3 an hour for each account, all of its phones together. Every try counts, sent or not. If Redis is down, tests are let through.
 - **Exact addresses:** 30 views an hour for each account. If Redis is down, views are let through, because a driver needs the address on ride day, and each one is still recorded.
 - **Trusted adult invitations:** 10 tries an hour for each account. The library's own count, 10 in any hour for a person and 20 in a day for a household, takes in the website's too and holds when Redis is down.
 - **Problem reports:** 20 an hour for each account, or for each registered key when nobody is signed in. With the gate off, reports with neither share 60 an hour. If Redis is down, reports are let through.
@@ -200,6 +201,7 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 | DELETE | `/api/v1/devices/{id}` | Yes | No | Removes a phone and signs it out |
 | PUT | `/api/v1/devices/current/push-token` | Yes | No | Turns alerts on for this phone |
 | DELETE | `/api/v1/devices/current/push-token` | Yes | No | Turns alerts off for this phone and forgets its push token |
+| POST | `/api/v1/alert-settings/test` | Yes | No | Sends a test alert to this phone |
 | GET | `/api/v1/account` | Yes | No | Export and deletion requests, and what blocks deletion |
 | GET | `/api/v1/account/export` | Yes | No | Downloads the account's data |
 | POST | `/api/v1/account/deletion` | Yes | No | Schedules the account for deletion |
@@ -447,15 +449,37 @@ The website does the same from **Settings, Security**, under **Your Phones**, so
 
 ### Alerts on a Phone
 
-`PUT /api/v1/devices/current/push-token` with `{ "token": "...", "environment": "production" }` turns alerts on for the phone that's asking. The token is the one Apple gave the app, as 64 to 200 lowercase hex characters, and `environment` is `production` or `sandbox`. `DELETE` on the same path turns alerts off and forgets the token. Both answer with `{ "device": ... }`, the phone as the list shows it. Nothing is sent to Apple yet. These routes only keep the token. They're for iPhones: any other kind of phone gets `bad_request` with "Alerts on This Kind of Phone Are Not Ready Yet", and nothing is stored.
+`PUT /api/v1/devices/current/push-token` with `{ "token": "...", "environment": "production" }` turns alerts on for the phone that's asking. The token is the one Apple gave the app, as 64 to 200 lowercase hex characters, and `environment` is `production` or `sandbox`. `DELETE` on the same path turns alerts off and forgets the token. Both answer with `{ "device": ... }`, the phone as the list shows it. These routes are for iPhones: any other kind of phone gets `bad_request` with "Alerts on This Kind of Phone Are Not Ready Yet", and nothing is stored.
 
 - **One Phone, One Token.** Apple gives an iPhone the same token whoever is signed in. When a second account registers it, the first account's phone loses it and its alerts are off, in the same step.
-- **It Ends With the Sign-In.** The token is cleared when the phone signs out, when it's removed in the app or on the website, when a guardian turns off a student's sign-in or ends consent, and when the account is deleted. Deleting the account of the guardian who gave a student's only consent signs the student out and clears their token too. When a sign-in expires or isn't used for too long, the hourly privacy upkeep clears it. Until that runs, the row still holds the token, so anything that sends alerts has to check for a working session first.
+- **It Ends With the Sign-In.** The token is cleared when the phone signs out, when it's removed in the app or on the website, when a guardian turns off a student's sign-in or ends consent, and when the account is deleted. Deleting the account of the guardian who gave a student's only consent signs the student out and clears their token too. When a sign-in expires or isn't used for too long, the hourly privacy upkeep clears it. Until that runs, the row still holds the token, so the sender checks for a working session every time.
 - **It's Never Shown.** No answer, export, log, report or audit row holds a token. The data export lists `alertsOn` for each phone.
+
+### Which Phones an Alert Goes To
+
+Every alert goes through the [notification router](NOTIFICATION-ROUTING.md), which sends to the person's iPhones beside web push when their push setting allows it. A phone gets alerts only when all of this is true at that moment, up to the 10 newest phones:
+
+- It's an iPhone on that person's own account. It hasn't been removed, its alerts are on and it has a token.
+- It has a working session. One that's revoked, expired or unused for too long doesn't count.
+- The person could sign in now: their account and profile are active, and a student with a managed sign-in has it turned on and has a guardian's active consent.
+
+All of a person's phones are sent to at once. Each gets one row in the delivery log with its device ID, and never the token or the words. When Apple says a token is dead, that phone's token is forgotten and its alerts are off, unless it registered a new token in the meantime.
+
+### Sending a Test Alert
+
+`POST /api/v1/alert-settings/test` sends "This Is a Test Alert. Alerts Are Working on This iPhone." to the phone that's asking, and to no other. It takes no body and no community header, and one that's sent is ignored. It works with the person's push setting off, because they asked for it, but not with the phone's own alerts off. The answer is `{ "sent": true }` once Apple accepts it, or one of these:
+
+| Code | Message | When |
+| --- | --- | --- |
+| `not_allowed` | "Turn On Alerts on This iPhone First" | Alerts are off on this phone |
+| `not_allowed` | "This iPhone Needs to Turn Alerts On Again" | Apple says the token is dead, so it was forgotten. Register again |
+| `unavailable` | "Alerts Are Not Turned On for This Server Yet" | Apple push isn't set up on the server |
+| `unavailable` | "Apple Did Not Accept the Test Alert. Try Again in a Minute." | Apple is busy, couldn't be reached or refused our settings |
+| `too_many_requests` | "You've sent a few test alerts already. Try again later." | The 4th try in a clock hour, with `retry-after` |
 
 ### What an Alert Says to Apple
 
-The part that talks to Apple is built and tested, but nothing uses it yet. It sends straight to Apple's own push service, with no company in between.
+Alerts go straight to Apple's own push service, with no company in between.
 
 - **Pinned Words Only.** The title and body come from a fixed table in `apps/web/src/lib/apns-copy.ts`, picked by the alert's type. What the rest of BandWagon writes for an alert can hold a name, an event or a time, so it's never sent. The two exceptions are "Your driver is on the way." and "Your driver has arrived.", matched exactly. The sender picks the words itself, so no other code can hand it a title or a body to send. Besides the words, Apple gets the alert's type when it's in that table and `other` when it isn't, the community's ID, and a random ID for the alert. An ID that isn't a UUID is left out.
 - **Off Until It's Set Up.** `APNS_MODE` has to be exactly `on`, and `APNS_KEY_ID`, `APNS_PRIVATE_KEY`, `APPLE_TEAM_ID` and `IOS_BUNDLE_ID` have to be there and well formed. Otherwise nothing is sent.

@@ -10,6 +10,7 @@ export const v1Methods: Record<string, readonly V1Method[]> = {
   "/api/v1/account/deletion": ["POST"],
   "/api/v1/account/deletion/[id]": ["DELETE"],
   "/api/v1/account/export": ["GET"],
+  "/api/v1/alert-settings/test": ["POST"],
   "/api/v1/attest/challenge": ["POST"],
   "/api/v1/attest/register": ["POST"],
   "/api/v1/auth/code/request": ["POST"],
