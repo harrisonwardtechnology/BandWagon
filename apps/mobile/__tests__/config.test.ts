@@ -28,3 +28,119 @@ test("build profiles: store build auto-increments, nothing secret in the file", 
   expect(eas.build.preview.distribution).toBe("internal");
   expect(JSON.stringify(eas)).not.toMatch(/p8|PRIVATE KEY|ascApiKey|password/i);
 });
+
+test("App Attest and Face ID are set up for the store", () => {
+  expect(expo.ios?.entitlements?.["com.apple.developer.devicecheck.appattest-environment"]).toBe("production");
+  expect(expo.ios?.infoPlist?.NSFaceIDUsageDescription).toBe("Use Face ID to Unlock BandWagon");
+});
+
+test("each build profile names its own server", () => {
+  expect(eas.build.preview.env.EXPO_PUBLIC_API_BASE_URL).toBe("https://staging.bandwagon.club");
+  expect(eas.build.production.env.EXPO_PUBLIC_API_BASE_URL).toBe("https://bandwagon.club");
+});
+
+test.each([
+  ["https://staging.bandwagon.club", "https://staging.bandwagon.club"],
+  [undefined, "https://bandwagon.club"],
+  ["", "https://bandwagon.club"],
+])("the app config takes the server from the build (%s)", (set, expected) => {
+  const before = process.env.EXPO_PUBLIC_API_BASE_URL;
+  if (set === undefined) delete process.env.EXPO_PUBLIC_API_BASE_URL;
+  else process.env.EXPO_PUBLIC_API_BASE_URL = set;
+  try {
+    jest.isolateModules(() => {
+      const fresh = jest.requireActual<{ default: typeof config }>("../app.config").default;
+      expect(fresh.extra?.apiBaseUrl).toBe(expected);
+    });
+  } finally {
+    if (before === undefined) delete process.env.EXPO_PUBLIC_API_BASE_URL;
+    else process.env.EXPO_PUBLIC_API_BASE_URL = before;
+  }
+});
+
+/** What the Phase 0 template brought in, with Expo's own ranges. Never add to this list. */
+const FROM_THE_TEMPLATE = [
+  "expo",
+  "expo-constants",
+  "expo-font",
+  "expo-linking",
+  "expo-router",
+  "expo-splash-screen",
+  "expo-status-bar",
+  "expo-symbols",
+  "react-native-gesture-handler",
+  "react-native-safe-area-context",
+  "react-native-screens",
+  "@testing-library/react-native",
+  "@types/jest",
+  "@types/react",
+  "jest",
+  "jest-expo",
+  "typescript",
+];
+
+test("every package added since the template is pinned exactly", () => {
+  const all: Record<string, string> = { ...pkg.dependencies, ...pkg.devDependencies };
+  const added = Object.entries(all).filter(([name]) => !FROM_THE_TEMPLATE.includes(name));
+  expect(added.map(([name]) => name)).toEqual(
+    expect.arrayContaining([
+      "@expo/app-integrity",
+      "@types/node",
+      "expo-application",
+      "expo-device",
+      "expo-file-system",
+      "expo-local-authentication",
+      "expo-secure-store",
+      "expo-sharing",
+      "react-native-passkeys",
+    ]),
+  );
+  expect(added.filter(([, version]) => !/^\d+\.\d+\.\d+$/.test(version))).toEqual([]);
+});
+
+test("the staging profile is a store build, for TestFlight, that talks to staging", () => {
+  const { staging, production } = eas.build;
+  // The same as production apart from the server: no "distribution", so it can go to TestFlight.
+  expect(staging).toEqual({ ...production, env: { EXPO_PUBLIC_API_BASE_URL: "https://staging.bandwagon.club" } });
+  expect(staging).not.toHaveProperty("distribution");
+  // --auto-submit looks for a submit profile with the build profile's name.
+  expect(eas.submit.staging).toEqual({ extends: "production" });
+
+  const before = process.env.EXPO_PUBLIC_API_BASE_URL;
+  process.env.EXPO_PUBLIC_API_BASE_URL = staging.env.EXPO_PUBLIC_API_BASE_URL;
+  try {
+    jest.isolateModules(() => {
+      const fresh = jest.requireActual<{ default: typeof config }>("../app.config").default;
+      expect(fresh.ios?.associatedDomains).toContain("webcredentials:staging.bandwagon.club");
+    });
+  } finally {
+    if (before === undefined) delete process.env.EXPO_PUBLIC_API_BASE_URL;
+    else process.env.EXPO_PUBLIC_API_BASE_URL = before;
+  }
+});
+
+const PRODUCT = "webcredentials:bandwagon.club";
+
+test.each([
+  ["unset", undefined, [PRODUCT]],
+  ["staging", "https://staging.bandwagon.club", [PRODUCT, "webcredentials:staging.bandwagon.club"]],
+  ["production", "https://bandwagon.club", [PRODUCT]],
+  ["a foreign host", "https://example.test", [PRODUCT]],
+  ["a look-alike host", "https://notbandwagon.club", [PRODUCT]],
+  ["a suffix trick", "https://bandwagon.club.example.test", [PRODUCT]],
+  ["plain http", "http://staging.bandwagon.club", [PRODUCT]],
+  ["not an address", "staging", [PRODUCT]],
+])("passkeys are associated with the build's server (%s)", (_name, set, expected) => {
+  const before = process.env.EXPO_PUBLIC_API_BASE_URL;
+  if (set === undefined) delete process.env.EXPO_PUBLIC_API_BASE_URL;
+  else process.env.EXPO_PUBLIC_API_BASE_URL = set;
+  try {
+    jest.isolateModules(() => {
+      const fresh = jest.requireActual<{ default: typeof config }>("../app.config").default;
+      expect(fresh.ios?.associatedDomains).toEqual(expected);
+    });
+  } finally {
+    if (before === undefined) delete process.env.EXPO_PUBLIC_API_BASE_URL;
+    else process.env.EXPO_PUBLIC_API_BASE_URL = before;
+  }
+});

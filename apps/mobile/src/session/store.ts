@@ -1,0 +1,123 @@
+// What the phone keeps about a sign-in (the token and the last community picked),
+// and the one way to make a signed-in request.
+import * as SecureStore from "expo-secure-store";
+
+import { request, type RequestOptions } from "../api/client";
+import { ApiError } from "../api/problem";
+import { t } from "../strings";
+import { KEYS, type KeychainKey } from "./keys";
+
+let lastAccess: Promise<unknown> = Promise.resolve();
+
+/** Keychain work runs one piece at a time, so a slow delete can't remove a newer token. */
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const result = lastAccess.then(work, work);
+  lastAccess = result.catch(() => {});
+  return result;
+}
+
+const save = (name: KeychainKey, value: string) =>
+  inTurn(() =>
+    SecureStore.setItemAsync(name, value, { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY }),
+  );
+
+/**
+ * Removes the token, trying the delete twice and then blanking it, which reads as
+ * no token. Throws only if the Keychain refuses all three. Call inside inTurn().
+ */
+async function removeToken() {
+  const remove = () => SecureStore.deleteItemAsync(KEYS.sessionToken);
+  await remove()
+    .catch(remove)
+    .catch(() =>
+      SecureStore.setItemAsync(KEYS.sessionToken, "", { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY }),
+    );
+}
+
+export const saveToken = (token: string) => save(KEYS.sessionToken, token);
+export const readToken = () => inTurn(() => SecureStore.getItemAsync(KEYS.sessionToken));
+export const clearToken = () => inTurn(removeToken);
+
+/** Clears the token unless a newer one has taken its place. True means this call cleared it. */
+export function clearTokenIfCurrent(token: string): Promise<boolean> {
+  return inTurn(async () => {
+    if ((await SecureStore.getItemAsync(KEYS.sessionToken)) !== token) return false;
+    await removeToken();
+    return true;
+  });
+}
+
+export const saveLastCommunity = (id: string) => save(KEYS.lastCommunity, id);
+export const readLastCommunity = () => inTurn(() => SecureStore.getItemAsync(KEYS.lastCommunity));
+
+let passesEnded = 0;
+
+/** Call when the app locks or signs out, so work already under way can stop. */
+export function endSessionPass() {
+  passesEnded += 1;
+}
+
+/**
+ * Taken before something slow or left waiting, such as a download or an alert.
+ * The answer stays true only while the app hasn't locked or signed out since.
+ */
+export function sessionPass(): () => boolean {
+  const taken = passesEnded;
+  return () => taken === passesEnded;
+}
+
+let usable = false;
+
+/** Whether the app is signed in and not locked, as SessionProvider last said. */
+export const sessionUsable = () => usable;
+
+export function setSessionUsable(now: boolean) {
+  usable = now;
+}
+
+let requestCommunity: string | null = null;
+
+/** The community that signed-in requests are about. */
+export function setRequestCommunity(id: string | null) {
+  requestCommunity = id;
+}
+
+const signedOutListeners = new Set<() => void>();
+
+/** Calls `listener` when the token is refused or missing. Returns how to stop. */
+export function onSignedOut(listener: () => void): () => void {
+  signedOutListeners.add(listener);
+  return () => void signedOutListeners.delete(listener);
+}
+
+const tellSignedOut = () => signedOutListeners.forEach((listener) => listener());
+
+type AuthedOptions = Omit<RequestOptions, "token">;
+
+/**
+ * request() with the token and the community header. If the server answers
+ * not_signed_in, the token is cleared and the app signs out. Nothing is retried.
+ * While the app is locked or signed out, nothing is sent.
+ */
+export async function authedRequest<T>(path: string, options: AuthedOptions = {}): Promise<T> {
+  if (!usable) throw new ApiError({ code: "not_signed_in", message: t("lockedMeanwhile") });
+  return sessionRequest<T>(path, options);
+}
+
+/** authedRequest() without the check, for SessionProvider's own load and sign-out. Nothing else may use it. */
+export async function sessionRequest<T>(path: string, options: AuthedOptions = {}): Promise<T> {
+  const token = await readToken();
+  if (!token) {
+    tellSignedOut();
+    throw new ApiError({ code: "not_signed_in", message: t("signInToContinue") });
+  }
+  try {
+    return await request<T>(path, { organizationId: requestCommunity ?? undefined, ...options, token });
+  } catch (error) {
+    if (error instanceof ApiError && error.problem.code === "not_signed_in") {
+      // A Keychain that fails here still signs the app out: the server has refused the token.
+      if (await clearTokenIfCurrent(token).catch(() => true)) tellSignedOut();
+    }
+    throw error;
+  }
+}

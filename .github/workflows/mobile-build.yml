@@ -3,6 +3,14 @@ name: Mobile Build
 # Started by hand only. A fork or a pull request can never start a build or read the token.
 on:
   workflow_dispatch:
+    inputs:
+      profile:
+        description: "Server the app talks to: production is bandwagon.club, staging is staging.bandwagon.club"
+        type: choice
+        options:
+          - production
+          - staging
+        default: production
 
 permissions:
   contents: read
@@ -63,4 +71,14 @@ jobs:
         if: steps.config.outputs.configured == 'true'
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-        run: eas build --platform ios --profile production --non-interactive --no-wait --auto-submit
+          BUILD_PROFILE: ${{ inputs.profile }}
+        # The choice list is only the form's. Anything else is refused before it gets near a command.
+        run: |
+          case "$BUILD_PROFILE" in
+            production | staging) ;;
+            *)
+              echo "::error::The build profile has to be production or staging."
+              exit 1
+              ;;
+          esac
+          eas build --platform ios --profile "$BUILD_PROFILE" --non-interactive --no-wait --auto-submit
