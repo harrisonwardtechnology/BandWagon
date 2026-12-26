@@ -45,6 +45,13 @@ export function createV1Seeds() {
     return { token, deviceId: device.rows[0].id };
   }
 
+  /** Signs in on the website. Send the token as the bw_session cookie. */
+  async function seedWebSession(userAccountId: string): Promise<{ token: string }> {
+    const token = crypto.randomBytes(32).toString("base64url");
+    await pool.query("insert into auth_sessions(user_account_id,token_hash,expires_at) values($1,$2,now()+interval '1 day')", [userAccountId, tokenHash(token)]);
+    return { token };
+  }
+
   const personIdFor = async (userAccountId: string) => (await pool.query("select person_id from user_accounts where id=$1", [userAccountId])).rows[0].person_id as string;
 
   async function seedEvent(organizationId: string, title: string) {
@@ -83,5 +90,5 @@ export function createV1Seeds() {
     if (createdHouseholds.length) await pool.query("delete from households where id=any($1::uuid[])", [createdHouseholds]);
   }
 
-  return { pool, createdPeople, createdHouseholds, remove, personIdFor, seedOrganization, seedAccount, seedAppSession, seedEvent, seedRideRequest, seedRide };
+  return { pool, createdPeople, createdHouseholds, remove, personIdFor, seedOrganization, seedAccount, seedAppSession, seedWebSession, seedEvent, seedRideRequest, seedRide };
 }

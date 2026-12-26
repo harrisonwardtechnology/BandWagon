@@ -11,7 +11,7 @@ import { appSignInDailyCap } from "../auth-policy.ts";
 import { getDb } from "../db.ts";
 import { getRedis } from "../redis.ts";
 import { signInUnavailable, V1Problem } from "./policy.ts";
-import { peekToken, takeToken, type LimitAnswer } from "./rate-limit.ts";
+import { peekToken, redisFailedSignIn, redisOutage, takeToken, type LimitAnswer } from "./rate-limit.ts";
 
 const HOUR = 60 * 60;
 const DAY = 24 * HOUR;
@@ -54,8 +54,16 @@ export function requireSignInCounters(counters: SignInCounters = redisCounters):
   if (!counters.configured() && integrityMode(process.env) === "enforce") throw signInUnavailable(new Error("REDIS_URL is required when APP_ATTEST_MODE is enforce"));
 }
 
-/** Fails closed: when a count can't be read or written, nobody gets past it. */
-const counted = <T>(answer: Promise<T>) => answer.catch((error) => { throw signInUnavailable(error); });
+/** Fails closed: when a count can't be read or written, nobody gets past it. An outage is one report, shared with the other limits. */
+async function counted<T>(answer: Promise<T>): Promise<T> {
+  try {
+    const result = await answer;
+    redisOutage.answered();
+    return result;
+  } catch (error) {
+    throw redisFailedSignIn(error, "sign_in_count");
+  }
+}
 
 const DAY_TOTAL = "app-codes:day:all";
 const keyWrongCodes = (attestKeyId: string) => `app-wrong-codes:day:${attestKeyId}`;

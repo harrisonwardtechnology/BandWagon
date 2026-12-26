@@ -1,3 +1,4 @@
+import { signInUnavailable } from "./policy.ts";
 import { getRedis, withRedisTimeout } from "../redis.ts";
 
 export type LimitAnswer = { allowed: boolean; retryAfterSeconds: number };
@@ -65,8 +66,20 @@ export function createOutageWatch() {
   };
 }
 
-/** One for the whole server process, shared by the account limit and the used challenges, so an outage is one report. */
+/** One for the whole server process, shared by the account limit, the sign-in counts and the used challenges, so an outage is one report. */
 export const redisOutage = createOutageWatch();
+
+/**
+ * What app sign-in throws when Redis fails, because nobody gets past a check
+ * that couldn't be made. Only the failure that starts an outage has a cause, so
+ * only that one is reported. The ones before it leave a line in the server's log
+ * that says which check it was and nothing about who asked.
+ */
+export function redisFailedSignIn(error: unknown, check: "used_challenge" | "sign_in_count") {
+  const startsOutage = redisOutage.failed();
+  if (!redisOutage.ongoing()) console.warn("Redis failed for app sign-in", { reason: check });
+  return signInUnavailable(startsOutage ? error : undefined);
+}
 
 /**
  * takeToken for the limit on every signed-in request. A Redis outage never stops

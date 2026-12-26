@@ -74,6 +74,59 @@ test("the domain change guide uses a reserved example domain", async () => {
   assert.match(guide, /TENANT_BASE_DOMAIN=example\.org/);
 });
 
+const WEB_BUILD = new URL("../../../.github/workflows/web-build.yml", import.meta.url);
+
+/** Each step of the Web Build job by name, in order, as it's written in the file. */
+async function webBuildSteps() {
+  const workflow = await readFile(WEB_BUILD, "utf8");
+  const steps = new Map<string, string>();
+  for (const block of workflow.slice(workflow.indexOf("    steps:")).split(/^(?= {6}- name: )/m).slice(1)) {
+    steps.set(block.match(/- name: (.+)/)![1].trim(), block);
+  }
+  return { workflow, steps };
+}
+/** The variables a step sets, without its comments. */
+const stepEnv = (step: string) => Object.fromEntries([...step.slice(step.indexOf("env:"), step.indexOf("run:")).matchAll(/^ {10}([A-Z0-9_]+): (.*)$/gm)].map(([, name, value]) => [name, value.replace(/^"(.*)"$/, "$1")]));
+
+const CLOSED_GATE = "Production load smoke";
+const STAGING_BUILD = "Staging build for the open app gate";
+const OPEN_GATE = "App route tests with the gate open";
+
+test("Web Build tests the closed gate on a production build, then the open gate on a staging one", async () => {
+  const { workflow, steps } = await webBuildSteps();
+  const names = [...steps.keys()];
+  const order = ["Production build", CLOSED_GATE, STAGING_BUILD, OPEN_GATE].map((name) => names.indexOf(name));
+  assert.ok(order[0] >= 0 && order.every((at, i) => i === 0 || at > order[i - 1]), names.join(", "));
+
+  // The first run has no label and no gate setting, which is how production starts. It runs every spec.
+  for (const name of ["Production build", CLOSED_GATE]) assert.doesNotMatch(steps.get(name)!, /NEXT_PUBLIC_ENVIRONMENT|APP_ATTEST_MODE|E2E_EXPECT_APP_GATE|APPLE_TEAM_ID|IOS_BUNDLE_ID/);
+  assert.match(steps.get(CLOSED_GATE)!, /^ +npm run test:e2e$/m);
+
+  // integrityMode opens the gate for exactly these values on a server built like production. tests/app-integrity.test.ts has that rule.
+  // It isn't imported here, because Mobile Check runs this file without the website's packages.
+  const open = stepEnv(steps.get(OPEN_GATE)!);
+  assert.equal(stepEnv(steps.get(STAGING_BUILD)!).NEXT_PUBLIC_ENVIRONMENT, "staging");
+  assert.deepEqual(
+    [open.NEXT_PUBLIC_ENVIRONMENT, open.APP_ATTEST_MODE, open.E2E_EXPECT_APP_GATE, open.APPLE_TEAM_ID, open.IOS_BUNDLE_ID],
+    ["staging", "off", "open", "ABCDE12345", "club.bandwagon.app"],
+  );
+  // Neither step may pass without its tests, and nothing here needs a secret or a Mac.
+  assert.doesNotMatch(workflow, /continue-on-error|secrets\.|macos/);
+});
+
+test("the open gate run has every app route spec and no browser spec", async () => {
+  const { steps } = await webBuildSteps();
+  const filter = steps.get(OPEN_GATE)!.match(/^ +npm run test:e2e -- (\S+)$/m)?.[1];
+  assert.equal(filter, "api-v1");
+  const specs = (await readdir(new URL("../e2e/", import.meta.url))).filter((file) => file.endsWith(".spec.ts"));
+  for (const spec of specs) {
+    const text = await readFile(new URL(`../e2e/${spec}`, import.meta.url), "utf8");
+    const opensBrowser = /async \(\{[^}]*\b(page|browser|context)\b/.test(text);
+    // The filter picks files by name, so an app route spec has to be named like one and never open a browser.
+    assert.equal(spec.includes(filter!), !opensBrowser, spec);
+  }
+});
+
 test("mobile checks run on Linux only when apps/mobile changes", async () => {
   const wf = await readFile(new URL("../../../.github/workflows/mobile-check.yml", import.meta.url), "utf8");
   assert.match(wf, /pull_request:\s+paths:\s+- "apps\/mobile\/\*\*"/);

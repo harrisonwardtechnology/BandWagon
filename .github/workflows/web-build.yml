@@ -146,6 +146,53 @@ jobs:
           npm run release:smoke
           npm run perf:smoke
 
+      # The run above can't open the app gate, because a server is a production one unless it's labelled staging.
+      # The gate reads that label when the server runs, and other code has it built in, so this is a build of its own.
+      # The first build is removed, or its files would mix with this one's.
+      - name: Staging build for the open app gate
+        env:
+          NEXT_PUBLIC_ENVIRONMENT: staging
+          NEXT_PUBLIC_VAPID_PUBLIC_KEY: ci-only-vapid-public-key
+        run: |
+          rm -rf .next
+          npm run build
+
+      # The app's route specs only, which never open a browser. Every value here is made up.
+      - name: App route tests with the gate open
+        env:
+          NEXT_PUBLIC_ENVIRONMENT: staging
+          APP_ATTEST_MODE: "off"
+          E2E_EXPECT_APP_GATE: open
+          APPLE_TEAM_ID: ABCDE12345
+          IOS_BUNDLE_ID: club.bandwagon.app
+          DATABASE_URL: postgresql://bandwagon:bandwagon-test-only@localhost:5432/bandwagon_test
+          DATABASE_SSL: "false"
+          REDIS_URL: redis://localhost:6379
+          DATA_ENCRYPTION_KEY: ci-only-data-encryption-key-with-at-least-32-characters
+          AUTH_SECRET: ci-only-auth-secret-with-at-least-32-characters
+          APP_URL: http://127.0.0.1:3000
+          NEXT_PUBLIC_VAPID_PUBLIC_KEY: ci-only-vapid-public-key
+          VAPID_PRIVATE_KEY: ci-only-vapid-private-key
+          VAPID_SUBJECT: mailto:ci@example.invalid
+          RIDE_REMINDER_CRON_SECRET: ci-only-ride-reminder-secret-at-least-32-characters
+          PLATFORM_BUDGET_CRON_SECRET: ci-only-platform-budget-secret-at-least-32-characters
+          SAFETY_CRON_SECRET: ci-only-safety-secret-at-least-32-characters
+          PRIVACY_MAINTENANCE_CRON_SECRET: ci-only-privacy-secret-at-least-32-characters
+          E2E_BASE_URL: http://127.0.0.1:3000
+        run: |
+          cp -a public .next/standalone/public
+          mkdir -p .next/standalone/.next
+          cp -a .next/static .next/standalone/.next/static
+          node .next/standalone/server.js > "$RUNNER_TEMP/bandwagon-staging-server.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:3000/api/health/live > /dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:3000/api/health/live > /dev/null || { cat "$RUNNER_TEMP/bandwagon-staging-server.log"; exit 1; }
+          npm run test:e2e -- api-v1
+
       - name: Upload end-to-end diagnostics
         if: failure()
         uses: actions/upload-artifact@v4

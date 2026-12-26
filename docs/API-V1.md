@@ -151,7 +151,7 @@ None of the API's answers may be cached. Each one carries `cache-control: no-sto
 
 ## Limits
 
-- **Signed-in requests:** 120 a minute for each account, shared by all of that account's phones. Limits are never counted by network address. If Redis is down, requests are let through. After 3 failures in a row the server stops asking Redis for 30 seconds, then tries it with one request at a time. An outage is reported once, when that starts, and not again until Redis has answered. The App Attest check shares that report.
+- **Signed-in requests:** 120 a minute for each account, shared by all of that account's phones. Limits are never counted by network address. If Redis is down, requests are let through. After 3 failures in a row the server stops asking Redis for 30 seconds, then tries it with one request at a time. An outage is reported once, when that starts, and not again until Redis has answered. The App Attest check and the sign-in counts share that report.
 - **Codes for one address:** 5 in 15 minutes for one email address or mobile number. The app and the website count their own, so neither uses up the other's.
 - **Wrong codes for one address:** 10 in 24 hours through the app, across all of its codes and every phone. After that even a right code gets the usual "That code didn't work" answer until the oldest wrong ones are a day past expiring. The website isn't affected, so the person can still sign in there. These are counted in the database, even when Redis fails.
 - **One registered key:** 10 codes an hour, 30 codes a day and 10 wrong codes a day. These apply when the gate is set to `enforce`.
@@ -165,7 +165,7 @@ None of the API's answers may be cached. Each one carries `cache-control: no-sto
 
 A registered key isn't the same as a phone. App Attest proves that a key was made by our app on a real iPhone, but doesn't tie it to one device, so one phone can register many keys and get a new count for each. Against someone doing that, the limits that hold are the ones for each address and the daily total. Using up the daily total stops sign-in by code in the app until midnight UTC. Passkeys in the app and everything on the website keep working.
 
-Asking for too many codes is `too_many_requests` with `retry-after`. The hourly and daily counts are for clock hours and UTC days, and they live in Redis. If Redis is down, nobody gets past a sign-in or export count that can't be checked, and the answer is `unavailable`. Every limit and the used-challenge check wait 150 ms for Redis at most, so a hung Redis counts as down and can't hold a request or a database connection. With `enforce`, the App Attest check needs Redis first, and answers `unavailable` too. With `enforce` and no `REDIS_URL`, both code routes and both passkey sign-in routes answer `unavailable`. With the gate off and no `REDIS_URL`, the counts kept in Redis are skipped.
+Asking for too many codes is `too_many_requests` with `retry-after`. The hourly and daily counts are for clock hours and UTC days, and they live in Redis. If Redis is down, nobody gets past a sign-in or export count that can't be checked, and the answer is `unavailable`. Every limit and the used-challenge check wait 150 ms for Redis at most, so a hung Redis counts as down and can't hold a request or a database connection. With `enforce`, the App Attest check needs Redis first, and answers `unavailable` too. When Redis fails a sign-in count or the used-challenge check fewer than 3 times in a row, there's no report, but each failure leaves one line in the server's log, "Redis failed for app sign-in", with `sign_in_count` or `used_challenge` as the reason and nothing about who asked. With `enforce` and no `REDIS_URL`, both code routes and both passkey sign-in routes answer `unavailable`. With the gate off and no `REDIS_URL`, the counts kept in Redis are skipped.
 
 ## Routes
 
@@ -347,6 +347,27 @@ The overview also holds the children the person helps as an active trusted adult
 - **Paused or Removed.** The child, their requests and their rides are gone from the next answer on, and their IDs are `not_found`, even for repeating something done before.
 - **Members Only.** The community header still has to name a community the adult belongs to. A trusted adult who isn't a member of the child's community uses the website.
 
+## A Whole Ride
+
+A ride from asking to Complete is these calls, in this order. Each needs the person's bearer token and the community header, and each POST answers with the caller's new overview, which holds the IDs the next call needs.
+
+| Step | Who | Call | What Both Sides See Next |
+| --- | --- | --- | --- |
+| 1 | Both | `GET /api/v1/dashboard` | The family's `people` and `events`. The driver's `driver.ready` is true. |
+| 2 | Family | `POST /api/v1/ride-requests` | The request is `open` in the family's `requests` and is in the driver's `openRequests` |
+| 3 | Driver | `POST /api/v1/ride-requests/{id}/offers` | The request has an offer that's `offered`, with the driver's name |
+| 4 | Family | `POST /api/v1/ride-requests/{id}/offers/{offerId}/accept` | The request is `matched`, and both have the ride, `confirmed`, in `rides` |
+| 5 | Driver | `POST /api/v1/rides/{id}/status` with `driver_en_route` | On My Way |
+| 6 | Driver | The same with `arrived` | Arrived |
+| 7 | Driver | The same with `picked_up` | Picked Up. When `pickupVerificationRequired` is true and the pickup hasn't been checked, the answer is `not_allowed` with "This Pickup Needs to Be Checked First" and the ride stays `arrived`. |
+| 8 | Driver | The same with `completed` | The ride and the request are both `completed` |
+
+- **A Student Who Asks.** A request that needs a guardian's approval is `pending_approval` after step 2, and no driver sees it until the guardian sends `POST /api/v1/ride-requests/{id}/approval`.
+- **App and Website Together.** Either side can do its steps on the website instead. Both use the same rides, so each step shows up in the other.
+- **Anyone Else.** Someone from another community gets `not_allowed` with this community's header and `not_found` with their own, at every step, and nothing changes.
+
+`apps/web/e2e/api-v1-whole-ride.spec.ts` runs all of this through the public routes.
+
 ## Seeing an Exact Address
 
 `POST /api/v1/locations/{id}/view` is the only route that returns the exact address of a family's pickup or drop-off place, and each view is recorded: who asked, for which place and ride, when, and whether it was shown. It calls what the website's View Pickup and View Drop-Off buttons call. The one other place an address appears is `GET /api/v1/account/export`, the person's own data download, which holds the places they saved themself.
@@ -393,7 +414,7 @@ Each export, scheduled deletion and cancellation writes the same audit row as on
 
 - Signed in, send the bearer token as usual. Not signed in, send `X-BandWagon-Attest-Key` with the registered key's ID. The request isn't signed, so the key only decides whose count it goes on.
 - With neither, or with a key that's unknown or revoked, the answer is `not_allowed`. Only a server with the gate off takes those.
-- The report goes to GlitchTip and isn't stored in BandWagon. The server removes tokens, email addresses, phone numbers and six digit codes, the same way as for the website's reports. It can't recognize names or street addresses, so the app must remove those before sending. Nothing says which account or key a report came from.
+- The report goes to GlitchTip and isn't stored in BandWagon. The server removes tokens, email addresses, phone numbers and six digit codes, the same way as for the website's reports. Any run of 32 or more token characters counts as a token, except a UUID and a run of only lowercase letters and underscores, which is how database constraints are named. It can't recognize names or street addresses, so the app must remove those before sending. Nothing says which account or key a report came from.
 
 ## Failed Code Deliveries
 
@@ -428,6 +449,7 @@ App sign-in is closed in production today, so none of this is live. All of these
 - [ ] Passkey sign-in and adding a passkey are proven on a real iPhone. The tests use made-up passkeys.
 - [x] Unknown v1 paths and wrong methods answer in the v1 shape.
 - [x] The Redis limit check has a short timeout and a circuit breaker, and sends one error report for each outage instead of one for each request.
+- [ ] CI runs the app's route tests with the gate open, on a build labelled staging. The step is in `web-build.yml` and the same commands pass by hand. Check this off after its first green run on GitHub.
 - [x] Phones with no live session are hidden or marked in the device list.
 - [x] The OpenAPI document is polished before the app builds a client from it: `challengeId` and `{id}` marked as UUIDs, operation IDs and the `retry-after` header.
 
@@ -475,9 +497,9 @@ Older code doesn't check what kind of session it's looking at, so it would accep
 
 ## Running the Route Tests
 
-The route tests are in `apps/web/e2e/api-v1.spec.ts`, and the ride routes have their own in `apps/web/e2e/api-v1-rides.spec.ts`, `api-v1-rides-waitlists.spec.ts` and `api-v1-trusted-adults.spec.ts` (run one with `npm run test:e2e -- api-v1-trusted-adults`). They run with the gate closed or open, and [App Sign-In Gate: Two Ways to Run](TEST_AUTOMATION.md#app-sign-in-gate-two-ways-to-run) shows both.
+The route tests are in `apps/web/e2e/api-v1.spec.ts`, and the ride routes have their own in `apps/web/e2e/api-v1-rides.spec.ts`, `api-v1-rides-waitlists.spec.ts`, `api-v1-trusted-adults.spec.ts` and `api-v1-whole-ride.spec.ts` (run one with `npm run test:e2e -- api-v1-trusted-adults`). They run with the gate closed or open, and [App Sign-In Gate: Two Ways to Run](TEST_AUTOMATION.md#app-sign-in-gate-two-ways-to-run) shows both. CI does both too.
 
-With the gate open (your own computer only). The team ID is made up, and the App Attest tests need it on both sides:
+With the gate open, on your own computer. The team ID is made up, and the App Attest tests need it on both sides:
 
 ```sh
 APP_ATTEST_MODE=off APPLE_TEAM_ID=ABCDE12345 IOS_BUNDLE_ID=club.bandwagon.app npm run dev

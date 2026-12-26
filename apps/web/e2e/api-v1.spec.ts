@@ -13,6 +13,7 @@ import { GET as appPing } from "../src/app/api/v1/ping/route";
 import { POST as appPasskeyOptions } from "../src/app/api/v1/auth/passkey/options/route";
 import { POST as appPasskeyVerify } from "../src/app/api/v1/auth/passkey/verify/route";
 import { v1Routes } from "../src/lib/api-v1/openapi";
+import { redisOutage } from "../src/lib/api-v1/rate-limit";
 import * as schemas from "../src/lib/api-v1/schemas";
 import { issueChallenge, markChallengeUsed, registerKey, verifyRequestAssertion } from "../src/lib/app-attest/store";
 import { identityForSessionToken } from "../src/lib/auth";
@@ -38,7 +39,7 @@ const slugB = `${runId}-b`;
 test.skip(!databaseUrl || !authSecret, "DATABASE_URL and AUTH_SECRET are required");
 
 const seeds = createV1Seeds();
-const { pool, createdPeople, createdHouseholds, personIdFor, seedOrganization, seedAccount, seedAppSession, seedEvent, seedRideRequest, seedRide } = seeds;
+const { pool, createdPeople, createdHouseholds, personIdFor, seedOrganization, seedAccount, seedAppSession, seedWebSession, seedEvent, seedRideRequest, seedRide } = seeds;
 const createdChallenges: string[] = [];
 let api: APIRequestContext;
 let orgA = "";
@@ -58,12 +59,6 @@ let rideBothA = "";
 let rideBothB = "";
 let rideRequestBothA = "";
 let rideRequestBothB = "";
-
-async function seedWebSession(userAccountId: string): Promise<{ token: string }> {
-  const token = crypto.randomBytes(32).toString("base64url");
-  await pool.query("insert into auth_sessions(user_account_id,token_hash,expires_at) values($1,$2,now()+interval '1 day')", [userAccountId, tokenHash(token)]);
-  return { token };
-}
 
 /** A student whose guardian turned on sign-in and gave consent, signed in on a phone. */
 async function seedManagedStudentWithAppSession(organizationId: string): Promise<{ token: string; personId: string }> {
@@ -1212,6 +1207,20 @@ async function forgetCounts() {
   if (keys.length) await redis.del(keys);
 }
 
+/** Runs something and returns the warnings the server's code logged meanwhile, which aren't printed. */
+async function linesLogged(run: () => Promise<void>): Promise<unknown[][]> {
+  const realWarn = console.warn;
+  const lines: unknown[][] = [];
+  console.warn = (...line: unknown[]) => { lines.push(line); };
+  try {
+    await run();
+  } finally {
+    console.warn = realWarn;
+  }
+  return lines;
+}
+const redisLines = (count: number, reason: string) => Array(count).fill(["Redis failed for app sign-in", { reason }]);
+
 /** Breaks one method for as long as run takes. */
 async function withBroken<K extends string>(target: Record<K, unknown>, method: K, broken: (original: (...args: unknown[]) => unknown, ...args: unknown[]) => unknown, run: () => Promise<void>) {
   const original = (target[method] as (...args: unknown[]) => unknown).bind(target);
@@ -1387,18 +1396,22 @@ test("the first app code past half of the daily cap is reported once, with nothi
   }
 });
 
-test("with Redis down, the app's code request answers unavailable and the failure is reported", async () => {
+test("with Redis down, the app's code request answers unavailable and the outage is one report", async () => {
   test.skip(!process.env.REDIS_URL, "needs Redis");
   const identifier = `down-${runId}@example.org`;
   const outage = "connect ECONNREFUSED for a test";
-  await withBroken(getRedis() as never, "incr", () => Promise.reject(new Error(outage)), async () => {
-    const res = await sendWithGateOff(appCodeRequest, { identifier });
-    expect(res.status).toBe(503);
-    expect(await res.json()).toEqual({ error: { code: "unavailable", message: "Sign-in isn't available right now. Try again in a few minutes." } });
+  await forgetReport(outage);
+  redisOutage.answered();
+  const lines = await linesLogged(() => withBroken(getRedis() as never, "incr", () => Promise.reject(new Error(outage)), async () => {
+    for (let i = 0; i < 5; i++) {
+      const res = await sendWithGateOff(appCodeRequest, { identifier });
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({ error: { code: "unavailable", message: "Sign-in isn't available right now. Try again in a few minutes." } });
+    }
     expect(await challengesFor(identifier)).toBe(0);
-  });
-  const reported = await pool.query("delete from application_errors where message=$1", [outage]);
-  expect(reported.rowCount).toBe(1);
+  }));
+  expect((await forgetReport(outage)).rows).toEqual([{ route_path: "/api/v1/auth/code/request", times: 1, metadata: {} }]);
+  expect(lines).toEqual(redisLines(2, "sign_in_count"));
 });
 
 test("a signed request is counted for its copy of the app, and needs Redis", async () => {
@@ -2077,22 +2090,27 @@ test("with Redis hung, app sign-in answers unavailable soon and holds no databas
     await run();
     expect(performance.now() - startedAt).toBeLessThan(1500);
   };
-  await withBroken(getRedis() as never, "incr", hung, async () => {
-    await soon(async () => {
-      const res = await sendWithGateOff(appCodeRequest, { identifier });
-      expect(res.status).toBe(503);
-      expect((await res.json()).error.code).toBe("unavailable");
+  redisOutage.answered();
+  await linesLogged(async () => {
+    await withBroken(getRedis() as never, "incr", hung, async () => {
+      for (let i = 0; i < 4; i++) {
+        await soon(async () => {
+          const res = await sendWithGateOff(appCodeRequest, { identifier });
+          expect(res.status).toBe(503);
+          expect((await res.json()).error.code).toBe("unavailable");
+        });
+      }
+      // The right code needs no count written, so only a wrong one gets this far.
+      await soon(() => expect(verify(wrongCode)).rejects.toMatchObject({ code: "unavailable" }));
     });
-    // The right code needs no count written, so only a wrong one gets this far.
-    await soon(() => expect(verify(wrongCode)).rejects.toMatchObject({ code: "unavailable" }));
+    await withBroken(getRedis() as never, "get", hung, () => soon(() => expect(verify(code)).rejects.toMatchObject({ code: "unavailable" })));
   });
-  await withBroken(getRedis() as never, "get", hung, () => soon(() => expect(verify(code)).rejects.toMatchObject({ code: "unavailable" })));
   expect(await challengesFor(identifier)).toBe(0);
   // The wrong code still counts against the address.
   expect(await challengeRow(challengeId)).toEqual({ consumed_at: null, attempts: 1, failed_attempts: 1 });
   const db = getDb()!;
   expect(db.totalCount - db.idleCount).toBe(0);
-  expect((await forgetReport(redisHung)).rows).toHaveLength(1);
+  expect((await forgetReport(redisHung)).rows).toEqual([{ route_path: "/api/v1/auth/code/request", times: 1, metadata: {} }]);
 });
 
 test("wrong codes count against the address when Redis can't count them", async () => {
@@ -2100,22 +2118,24 @@ test("wrong codes count against the address when Redis can't count them", async 
   const address = `uncounted-${runId}@example.org`;
   const codes = await Promise.all([1, 2, 3].map(() => seedCode(accountA, { address })));
   const verify = (i: number, code: string) => verifyOtp({ challengeId: codes[i % 3].challengeId, code, channel: "app", attestKeyId: `uncounted-${runId}` });
-  await withBroken(getRedis() as never, "incr", () => Promise.reject(new Error("connect ECONNREFUSED")), async () => {
+  await linesLogged(() => withBroken(getRedis() as never, "incr", () => Promise.reject(new Error("connect ECONNREFUSED")), async () => {
     for (let i = 0; i < 10; i++) await expect(verify(i, codes[i % 3].wrongCode)).rejects.toMatchObject({ code: "unavailable" });
     const counted = await pool.query("select sum(failed_attempts)::int as failed,sum(attempts)::int as attempts from auth_otp_challenges where identifier_lookup=$1", [address]);
     expect(counted.rows).toEqual([{ failed: 10, attempts: 10 }]);
     // So the cap for the address holds through the outage.
     await expect(verify(1, codes[1].code)).rejects.toMatchObject({ code: "too_many_requests" });
-  });
+  }));
 });
 
-test("a challenge can't be used while Redis is hung", async () => {
+test("a challenge can't be used while Redis is hung, which leaves one line in the log", async () => {
   test.skip(!process.env.REDIS_URL, "needs Redis");
-  await withBroken(getRedis() as never, "set", hung, async () => {
+  redisOutage.answered();
+  const lines = await linesLogged(() => withBroken(getRedis() as never, "set", hung, async () => {
     const startedAt = performance.now();
     await expect(markChallengeUsed(issueChallenge())).rejects.toMatchObject({ code: "unavailable" });
     expect(performance.now() - startedAt).toBeLessThan(1000);
-  });
+  }));
+  expect(lines).toEqual(redisLines(1, "used_challenge"));
 });
 
 test("with the gate enforcing and Redis hung, signed requests answer unavailable and are reported once", async () => {
@@ -2125,7 +2145,7 @@ test("with the gate enforcing and Redis hung, signed requests answer unavailable
     // This also uses a challenge, so Redis has answered since any earlier outage.
     expect(await registerKey(attestInput("valid"), attestTrust)).toBe(true);
     await forgetReport(redisHung);
-    await withBroken(getRedis() as never, "set", hung, async () => {
+    const lines = await linesLogged(() => withBroken(getRedis() as never, "set", hung, async () => {
       for (let i = 0; i < 5; i++) {
         const res = await send(appCodeRequest, Buffer.from(signed.first.body, "base64").toString(), {
           "x-bandwagon-attest-key": keyId,
@@ -2135,7 +2155,8 @@ test("with the gate enforcing and Redis hung, signed requests answer unavailable
         expect(res.status).toBe(503);
         expect(await res.json()).toEqual({ error: { code: "unavailable", message: "Sign-in isn't available right now. Try again in a few minutes." } });
       }
-    });
+    }));
+    expect(lines).toEqual(redisLines(2, "used_challenge"));
     expect((await attestKeyRow(keyId)).sign_count).toBe("0");
     expect((await forgetReport(redisHung)).rows).toEqual([{ route_path: "/api/v1/auth/code/request", times: 1, metadata: {} }]);
   }));

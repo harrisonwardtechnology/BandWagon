@@ -39,7 +39,7 @@ Every event carries:
 ### What never gets sent
 
 - No user IDs, names, emails, phone numbers, IP addresses, cookies, headers, or request bodies.
-- Messages and stacks go through `redactApplicationErrorText`, which strips emails, phone-like numbers, six-digit codes, bearer tokens, app session tokens, any run of 32 or more letters, digits, `-` and `_`, database URLs, and sensitive query parameters. A UUID on its own is kept, because it's only an ID.
+- Messages and stacks go through `redactApplicationErrorText`, which strips emails, phone-like numbers, six-digit codes, bearer tokens, app session tokens, any run of 32 or more letters, digits, `-` and `_`, database URLs, and sensitive query parameters. A UUID on its own is kept, because it's only an ID, and so is a run of only lowercase letters and underscores, because that's how database constraints and indexes are named.
 - Route query strings are dropped entirely.
 - Browser reports:
   - are accepted only from the same origin
