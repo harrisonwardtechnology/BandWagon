@@ -21,6 +21,8 @@ const POLICIES:Record<string,Policy>={
   reminder_24h:{urgency:"routine",push:true,emailFallback:true,smsFallback:false,smsImmediate:false},
   reminder_1h:{urgency:"important",push:true,emailFallback:false,smsFallback:true,smsImmediate:false},
   driver_arriving:{urgency:"critical",push:true,emailFallback:false,smsFallback:false,smsImmediate:true},
+  // The driver scanned a rider's pass or badge. Push, then email. A text only as a fallback.
+  rider_checked_in:{urgency:"important",push:true,emailFallback:true,smsFallback:true,smsImmediate:false},
   last_minute_cancellation:{urgency:"critical",push:true,emailFallback:true,smsFallback:false,smsImmediate:true},
   pickup_changed:{urgency:"critical",push:true,emailFallback:false,smsFallback:false,smsImmediate:true},
   safety_alert:{urgency:"critical",push:true,emailFallback:true,smsFallback:false,smsImmediate:true},

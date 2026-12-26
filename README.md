@@ -71,7 +71,7 @@ BandWagon helps families in the same school, band, team, or club share rides to 
 4. Drivers see the general area and timing, then offer seats. RouteAssist can suggest good fits.
 5. The parent accepts one offer. The exact pickup address is shared with that driver only.
 6. Reminders go out the day before and an hour before.
-7. On ride day the driver taps through the ride steps, and both sides can confirm the pickup with a QR code or a four digit code.
+7. On ride day the driver taps through the ride steps, and the driver scans each rider's ride pass. Both screens turn green. ([Ride Passes](docs/RIDE-PASSES.md))
 8. The ride is marked complete (or cancelled, or a no show) and kept on record.
 
 ## Features
@@ -138,7 +138,8 @@ BandWagon helps families in the same school, band, team, or club share rides to 
 
 - Each community sets its own driver rules: minimum age, driver license, district volunteer approval, manual admin approval, and whether eligibility is paused when a document expires.
 - Credential vault: drivers upload documents to private storage. Optional automatic reading pulls out facts like expiration dates, but a person always makes the approval call.
-- Verified Pickup: the rider scans a one-time QR code (or types a four digit code) and both screens show the same color, word, and icon. Both sides must confirm.
+- Ride Passes: the rider shows a QR, the assigned driver scans it, and the family gets an alert. Kids without a phone can carry a printed badge with no name on it.
+- Two-Sided Pickup Check: the rider scans a one-time QR code (or types a four digit code) and both screens show the same color, word, and icon. Both sides must confirm.
 - Emergency Assist: alert your ride's safety circle during an active ride and mark alerts resolved. It always reminds you to call 911 for real emergencies.
 - Exact addresses are encrypted and only shown to the matched driver. Before that, others see a rough area.
 - Every look at an exact address is logged.

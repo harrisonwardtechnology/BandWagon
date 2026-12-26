@@ -24,4 +24,12 @@
 9. Review driver offers and accept/decline.
 10. Use the PWA, email or RCS/SMS for reminders, cancellation, pickup/drop-off and arrival confirmation.
 
+## On ride day
+
+1. Open **Rides**. Tap **Show Ride Pass**.
+2. Let your driver scan it.
+3. Get in after the screen says **You're Checked In**.
+
+No phone for your child? Print a badge from **Household**. See [Ride Passes](RIDE-PASSES.md).
+
 Exact addresses and contact details are hidden until needed and allowed. BandWagon does not live-track rides.

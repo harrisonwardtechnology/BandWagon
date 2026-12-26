@@ -34,7 +34,7 @@ export async function transitionRide(input:{rideId:string;actorPersonId:string;t
 
     if(input.toStatus==='picked_up'){
       const required=(await client.query(`select case when o.pickup_verification_mode='required' or exists(select 1 from guardian_relationships gr where gr.minor_person_id=rr.passenger_person_id and gr.require_verified_pickup=true) then true else false end as required from rides r join ride_requests rr on rr.id=r.ride_request_id join organizations o on o.id=r.organization_id where r.id=$1`,[ride.id])).rows[0]?.required;
-      if(required){const verified=await client.query(`select 1 from ride_pickup_handshakes where ride_id=$1 and status='verified' limit 1`,[ride.id]);if(!verified.rowCount)throw new Error('Verified pickup is required before marking this rider picked up');}
+      if(required){const verified=await client.query(`select 1 from ride_pickup_handshakes where ride_id=$1 and status='verified' union all select 1 from ride_passes where ride_id=$1 and person_id=$2 and check_in_method='pass' limit 1`,[ride.id,ride.passenger_person_id]);if(!verified.rowCount)throw new Error('Verified pickup is required before marking this rider picked up');}
     }
 
     if(input.toStatus==='cancelled'){

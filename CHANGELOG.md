@@ -36,6 +36,22 @@
 - **Uploads.** EAS uploads follow the root `.gitignore`, which keeps signing keys and local settings out. There is deliberately no `.easignore`, and a test fails if one appears.
 - **Packages.** Added `expo-secure-store` 58.0.4, `expo-local-authentication` 58.0.3, `@expo/app-integrity` 58.0.2 and `react-native-passkeys` 0.4.2, pinned exactly, for the sign-in work that follows. Removed template packages the app didn't use.
 
+### Ride Passes
+
+- **Rider shows a QR, driver scans it.** New `/app/rides/pass` and `/app/rides/scan`, `/api/ride-pass`, migration `063_ride_passes.sql`. Each carpool rider has their own one-time pass. The ride moves to Picked Up when everyone is in. `docs/RIDE-PASSES.md`.
+- **Printed rider badges** for kids without a phone, at `/app/household/badge`. Guardian only, no name on it, can be replaced or turned off.
+- **Verified Pickup** now accepts the primary rider's scanned pass as well as the two-sided check. Badges and names tapped from the list don't count.
+- **Fix:** the driver now gets a Picked Up button once a required pickup is verified. Before, only the automatic step could move the ride on.
+- **Camera allowed on one page.** `Permissions-Policy` is `camera=(self)` on `/app/rides/scan` only.
+- **New notification type** `rider_checked_in` (important: push, then email, with a text only for people who chose texts for more than critical alerts).
+- **New dependency:** `jsqr` 1.4.0 (Apache-2.0, no dependencies of its own), loaded only when the camera opens.
+
+### Bills and Renewals Check
+
+- **New private health route: `GET /api/health/upkeep`.** Checks the renewal date of the `APP_URL` domain and any in `WATCH_DOMAINS` (public RDAP), and whether GitHub actually ran the last build on `GITHUB_BRANCH` (read-only `GITHUB_STATUS_TOKEN`). Names billing in plain words when GitHub never started the jobs. 200 when all is well, 503 when something is red, cached 6 hours. A plain 404 unless the request carries `Authorization: Bearer <UPKEEP_TOKEN>` (24+ characters, constant-time compare). `apps/web/src/lib/upkeep.ts`.
+- **Settings.** `UPKEEP_TOKEN`, `GITHUB_STATUS_TOKEN`, `GITHUB_REPO`, `GITHUB_BRANCH` and `WATCH_DOMAINS` in the compose examples, `config/env.schema.example.ts` and `docs/COOLIFY.md`. Uptime Kuma setup in `docs/operations/UPTIME-KUMA-PLAYBOOK.md`.
+- **Tests.** `tests/upkeep.test.ts` (all network mocked).
+
 ### BandWagon for iPhone: API Foundation
 
 - **App Sessions and Devices.** Migration `063_app_devices.sql` adds an `app_devices` table and marks every session as website, iPhone, or Android. A website session never works as an app session, an app session never works as the site's cookie, and removing a device ends its sessions. Website and passkey sign-in work as before.
