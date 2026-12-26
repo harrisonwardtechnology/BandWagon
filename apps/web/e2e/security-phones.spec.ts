@@ -32,8 +32,8 @@ async function seedWebPerson(displayName: string) {
   return { account: account.rows[0].id as string, token };
 }
 
-async function seedPhone(userAccountId: string, label: string, expiresIn: string) {
-  const device = await pool.query("insert into app_devices(user_account_id,platform,label) values($1,'ios',$2) returning id", [userAccountId, label]);
+async function seedPhone(userAccountId: string, label: string, expiresIn: string, pushToken: string | null = null) {
+  const device = await pool.query("insert into app_devices(user_account_id,platform,label,apns_token,apns_environment,alerts_enabled) values($1,'ios',$2,$3,case when $3::text is null then null else 'production' end,$3::text is not null) returning id", [userAccountId, label, pushToken]);
   await pool.query("insert into auth_sessions(user_account_id,token_hash,expires_at,client_kind,device_id) values($1,$2,now()+$3::interval,'ios',$4)", [userAccountId, crypto.randomUUID(), expiresIn, device.rows[0].id]);
 }
 
@@ -53,7 +53,8 @@ test.afterAll(async () => {
 test("the Security page lists phones and removes one after a confirm step", async ({ page, context }) => {
   const person = await seedWebPerson(`Phones ${runId}`);
   await seedPhone(person.account, "Old Test iPhone", "-1 day");
-  await seedPhone(person.account, "Lost Test iPhone", "1 day");
+  const pushToken = crypto.randomBytes(32).toString("hex");
+  await seedPhone(person.account, "Lost Test iPhone", "1 day", pushToken);
   await openSecurityPage(page, context, person.token);
 
   await expect(page.getByRole("heading", { name: "Your Phones" })).toBeVisible();
@@ -64,6 +65,8 @@ test("the Security page lists phones and removes one after a confirm step", asyn
   await expect(lost).toContainText("Last used");
   await expect(lost.getByText("Signed Out", { exact: true })).toBeHidden();
   await expect(phones.filter({ hasText: "Old Test iPhone" }).getByText("Signed Out", { exact: true })).toBeVisible();
+  await expect(lost.getByText("Alerts On", { exact: true })).toBeVisible();
+  await expect(phones.filter({ hasText: "Old Test iPhone" }).getByText("Alerts Off", { exact: true })).toBeVisible();
 
   const remove = list.getByRole("button", { name: "Remove Lost Test iPhone" });
   expect((await remove.boundingBox())!.height).toBeGreaterThanOrEqual(44);
@@ -76,6 +79,7 @@ test("the Security page lists phones and removes one after a confirm step", asyn
   await remove.click();
   await expect(phones).toHaveCount(1);
   await expect(page.getByRole("status")).toContainText("Removed");
+  expect((await pool.query("select 1 from app_devices where apns_token=$1", [pushToken])).rowCount).toBe(0);
 });
 
 test("the Security page says when no phones are signed in", async ({ page, context }) => {

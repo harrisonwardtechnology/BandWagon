@@ -15,6 +15,8 @@ export type V1Device = {
   current: boolean;
   /** False when the phone has no working session left. It stays listed until it's removed. */
   signedIn: boolean;
+  /** True when alerts are on and there's a push token to send them to. The token itself is never in an answer. */
+  alertsOn: boolean;
 };
 
 function dbRequired() {
@@ -30,7 +32,8 @@ export async function listDevices(identity: SessionIdentity): Promise<V1Device[]
     `select d.id,d.label,d.platform,d.app_version,d.created_at,
             coalesce(max(s.last_seen_at),d.last_seen_at,d.created_at) as last_seen_at,
             coalesce(bool_or(s.id::text=$2),false) as current,
-            coalesce(bool_or(s.revoked_at is null and s.expires_at>now() and s.last_seen_at>now()-($3||' days')::interval),false) as signed_in
+            coalesce(bool_or(s.revoked_at is null and s.expires_at>now() and s.last_seen_at>now()-($3||' days')::interval),false) as signed_in,
+            (d.alerts_enabled and d.apns_token is not null) as alerts_on
        from app_devices d
        left join auth_sessions s on s.device_id=d.id and s.user_account_id=d.user_account_id
       where d.user_account_id=$1 and d.revoked_at is null
@@ -48,12 +51,13 @@ export async function listDevices(identity: SessionIdentity): Promise<V1Device[]
     lastSeenAt: row.last_seen_at.toISOString(),
     current: row.current,
     signedIn: row.signed_in,
+    alertsOn: row.alerts_on,
   }));
 }
 
 /**
- * Remove a phone: the device, every session on it and the audit row, all or
- * nothing. False when the id isn't one of this account's phones.
+ * Remove a phone: the device, its push token, every session on it and the audit
+ * row, all or nothing. False when the id isn't one of this account's phones.
  */
 export async function revokeDevice(identity: SessionIdentity, deviceId: string): Promise<boolean> {
   const id = parseUuid(deviceId);
@@ -64,7 +68,8 @@ export async function revokeDevice(identity: SessionIdentity, deviceId: string):
     // Sessions first, then the device: the order app sign-out takes them in, so the two can't deadlock.
     await client.query(`select 1 from auth_sessions where device_id=$1 and user_account_id=$2 order by id for update`, [id,identity.userAccountId]);
     const removed = await client.query(
-      `update app_devices set revoked_at=now() where id=$1 and user_account_id=$2 and revoked_at is null`,
+      `update app_devices set revoked_at=now(),apns_token=null,apns_environment=null,apns_token_updated_at=null,alerts_enabled=false
+        where id=$1 and user_account_id=$2 and revoked_at is null`,
       [id,identity.userAccountId]
     );
     if (removed.rowCount) {

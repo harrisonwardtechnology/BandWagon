@@ -28,6 +28,7 @@ type Phone = {
   label: string;
   lastSeenAt: string;
   signedIn: boolean;
+  alertsOn: boolean;
 };
 
 type Phones = { devices: Phone[]; readOnly: boolean };
@@ -226,6 +227,7 @@ export default function SecuritySettingsPage() {
             <div>
               <div style={{ fontWeight: 850 }}>{phone.label}</div>
               <div style={{ fontSize: 13, color: "var(--text-muted)", marginTop: 3 }}>Last used {formatDate(phone.lastSeenAt)}</div>
+              <div style={{ fontSize: 13, color: "var(--text-muted)", marginTop: 3 }}>{phone.alertsOn ? "Alerts On" : "Alerts Off"}</div>
               {!phone.signedIn && <div style={{ fontSize: 13, fontWeight: 750, color: "var(--text-muted)", marginTop: 3 }}>Signed Out</div>}
             </div>
             {!phones.readOnly && <button onClick={() => removePhone(phone)} disabled={working === `phone:${phone.id}`} aria-label={`Remove ${phone.label}`} style={{ ...secondary, color: "var(--text-danger)", borderColor: "var(--line-danger)" }}>Remove</button>}

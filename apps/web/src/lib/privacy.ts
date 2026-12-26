@@ -272,11 +272,13 @@ export async function buildMyDataExport(identity: SessionIdentity) {
          from webauthn_credentials where person_id=$1 order by created_at`,
       [identity.personId]
     );
-    // Removed phones are included until the account is deleted.
+    // Removed phones are included until the account is deleted. A push token is
+    // an address for the phone's alerts and is left out.
     const appDevices = await db.query(
       `select d.label,d.platform,d.app_version,d.created_at,
               coalesce((select max(s.last_seen_at) from auth_sessions s where s.device_id=d.id),d.last_seen_at,d.created_at) as last_seen_at,
-              d.revoked_at as removed_at
+              d.revoked_at as removed_at,
+              (d.alerts_enabled and d.apns_token is not null) as "alertsOn"
          from app_devices d where d.user_account_id=$1 order by d.created_at`,
       [identity.userAccountId]
     );

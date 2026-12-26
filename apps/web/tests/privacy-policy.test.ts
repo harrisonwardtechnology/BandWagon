@@ -31,5 +31,7 @@ test("the data export includes the account's own app devices", () => {
   assert.match(query, /from app_devices d/);
   assert.match(query, /where d\.user_account_id=\$1/);
   for (const field of ["d.label", "d.platform", "d.app_version", "d.created_at", "as last_seen_at", "d.revoked_at as removed_at"]) assert.ok(query.includes(field), field);
+  assert.match(query, /\(d\.alerts_enabled and d\.apns_token is not null\) as "alertsOn"/);
+  assert.equal(query.match(/apns_token/g)?.length, 1, "the push token itself is never selected");
   assert.match(exportBuilder, /appDevices: appDevices\.rows/);
 });

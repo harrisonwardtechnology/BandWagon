@@ -172,6 +172,7 @@ None of the API's answers may be cached. Each one carries `cache-control: no-sto
 - **Passkey sign-ins:** one registered key can start 20 an hour, when the gate is set to `enforce`.
 - **Adding a passkey:** 10 tries an hour for each account, shared with the website.
 - **Data exports:** 5 an hour for each account through the app.
+- **Turning alerts on or off:** 20 a minute for each account, both routes and all of its phones together. If Redis is down, changes are let through.
 - **Exact addresses:** 30 views an hour for each account. If Redis is down, views are let through, because a driver needs the address on ride day, and each one is still recorded.
 - **Trusted adult invitations:** 10 tries an hour for each account. The library's own count, 10 in any hour for a person and 20 in a day for a household, takes in the website's too and holds when Redis is down.
 - **Problem reports:** 20 an hour for each account, or for each registered key when nobody is signed in. With the gate off, reports with neither share 60 an hour. If Redis is down, reports are let through.
@@ -197,6 +198,8 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 | DELETE | `/api/v1/session` | Yes | No | Signs this phone out |
 | GET | `/api/v1/devices` | Yes | No | Lists the phones signed in to the account |
 | DELETE | `/api/v1/devices/{id}` | Yes | No | Removes a phone and signs it out |
+| PUT | `/api/v1/devices/current/push-token` | Yes | No | Turns alerts on for this phone |
+| DELETE | `/api/v1/devices/current/push-token` | Yes | No | Turns alerts off for this phone and forgets its push token |
 | GET | `/api/v1/account` | Yes | No | Export and deletion requests, and what blocks deletion |
 | GET | `/api/v1/account/export` | Yes | No | Downloads the account's data |
 | POST | `/api/v1/account/deletion` | Yes | No | Schedules the account for deletion |
@@ -434,13 +437,21 @@ Three more rules apply to every answer. Events for a group and private events ar
 
 ## Phones on an Account
 
-`GET /api/v1/devices` lists the account's phones, newest first, with each one's name, platform, app version, when it was added and when it was last seen. `current` marks the phone that's asking. `signedIn` is false when the phone has no working session left: every one is revoked, expired or unused for too long. Such a phone stays listed until it's removed.
+`GET /api/v1/devices` lists the account's phones, newest first, with each one's name, platform, app version, when it was added and when it was last seen. `current` marks the phone that's asking. `signedIn` is false when the phone has no working session left: every one is revoked, expired or unused for too long. Such a phone stays listed until it's removed. `alertsOn` is true when the phone has alerts on and has registered a push token.
 
 `DELETE /api/v1/devices/{id}` removes a phone, which signs that phone out. It can be the phone that's asking. Someone else's phone and one that doesn't exist get the same `not_found` answer.
 
 Signing out with `DELETE /api/v1/session` also takes the phone off the list. The sign-out and its `app_signed_out` audit row happen together or not at all. Sign-out and removal lock the session before the phone, so the two can run at once.
 
 The website does the same from **Settings, Security**, under **Your Phones**, so a lost phone can be signed out without it. It uses `GET /api/auth/devices` and `DELETE /api/auth/devices/{id}`, which take the website sign-in cookie and never a bearer token. Removal follows the same rules and writes the same audit row. In Support Mode the list is read-only. These two routes are for the website and aren't part of version 1.
+
+### Alerts on a Phone
+
+`PUT /api/v1/devices/current/push-token` with `{ "token": "...", "environment": "production" }` turns alerts on for the phone that's asking. The token is the one Apple gave the app, as 64 to 200 lowercase hex characters, and `environment` is `production` or `sandbox`. `DELETE` on the same path turns alerts off and forgets the token. Both answer with `{ "device": ... }`, the phone as the list shows it. Nothing is sent to Apple yet. These routes only keep the token.
+
+- **One Phone, One Token.** Apple gives an iPhone the same token whoever is signed in. When a second account registers it, the first account's phone loses it and its alerts are off, in the same step.
+- **It Ends With the Sign-In.** The token is cleared when the phone signs out, when it's removed in the app or on the website, when a guardian turns off a student's sign-in or ends consent, and when the account is deleted. When a sign-in expires or isn't used for too long, the hourly privacy upkeep clears it. Until that runs, the row still holds the token, so anything that sends alerts has to check for a working session first.
+- **It's Never Shown.** No answer, export, log, report or audit row holds a token. The data export lists `alertsOn` for each phone.
 
 ## The Account's Data and Deletion
 
@@ -513,6 +524,7 @@ Run the database migrations before the new code takes traffic. All of these are 
 - **`063`:** every signed-in website request reads what it adds, so all of them fail if the new code runs first.
 - **`064`:** the App Attest routes need it.
 - **`065`:** asking for a sign-in code and checking one, on the website too, write and read the `channel` it adds. Nobody can sign in with a code if the new code runs first.
+- **`066`:** the phone lists, removing a phone, signing out in the app, turning off a student's sign-in, the data export and the privacy upkeep all use the columns it adds, so they fail if the new code runs first.
 
 Which compose file you use decides who runs them:
 
@@ -520,6 +532,14 @@ Which compose file you use decides who runs them:
 - `docker-compose.coolify.example.yml` doesn't. Run them yourself before you deploy, as in [Upgrading With the Basic Compose File](COOLIFY.md#upgrading-with-the-basic-compose-file).
 
 ## Rolling Back
+
+Code from before migration `066` works with it applied, so leave it in place. That code doesn't clear push tokens when a phone signs out or is removed, so clear them all after you roll back:
+
+```sql
+update app_devices set apns_token = null, apns_environment = null, apns_token_updated_at = null, alerts_enabled = false;
+```
+
+A phone's alerts stay off until the app registers its token again.
 
 Going back to the Phase 1 code (migration `063` and app sessions, before `064`) is safe with `064` and `065` applied. Leave them in place. That code ignores what they add, and its gate treats `enforce` as closed, so app sign-in stops until you roll forward.
 
@@ -542,7 +562,7 @@ Older code doesn't check what kind of session it's looking at, so it would accep
 
 ## Running the Route Tests
 
-The route tests are in `apps/web/e2e/api-v1.spec.ts`, and the ride routes have their own in `apps/web/e2e/api-v1-rides.spec.ts`, `api-v1-rides-waitlists.spec.ts`, `api-v1-repeats.spec.ts`, `api-v1-trusted-adults.spec.ts` and `api-v1-whole-ride.spec.ts` (run one with `npm run test:e2e -- api-v1-trusted-adults`). They run with the gate closed or open, and [App Sign-In Gate: Two Ways to Run](TEST_AUTOMATION.md#app-sign-in-gate-two-ways-to-run) shows both. CI does both too.
+The route tests are in `apps/web/e2e/api-v1.spec.ts`, and the ride routes have their own in `apps/web/e2e/api-v1-rides.spec.ts`, `api-v1-rides-waitlists.spec.ts`, `api-v1-repeats.spec.ts`, `api-v1-trusted-adults.spec.ts` and `api-v1-whole-ride.spec.ts`. Alerts have `api-v1-alerts.spec.ts` (run one with `npm run test:e2e -- api-v1-trusted-adults`). They run with the gate closed or open, and [App Sign-In Gate: Two Ways to Run](TEST_AUTOMATION.md#app-sign-in-gate-two-ways-to-run) shows both. CI does both too.
 
 With the gate open, on your own computer. The team ID is made up, and the App Attest tests need it on both sides:
 

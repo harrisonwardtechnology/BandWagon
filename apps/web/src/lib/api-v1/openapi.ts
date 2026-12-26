@@ -5,8 +5,8 @@ import { zodToJsonSchema } from "zod-to-json-schema";
 import type { V1Method } from "./route-methods.ts";
 import {
   accountResponse, attestChallengeResponse, attestRegisterRequest, clientErrorRequest, codeRequest, codeRequestResponse, codeVerifyRequest, codeVerifyResponse,
-  dashboardResponse, deletionRequest, deletionResponse, devicesResponse, exportResponse, locationViewRequest, locationViewResponse, okResponse, openApiResponse, passkeyOptionsResponse, passkeyRegisterRequest,
-  passkeyRegisterResponse, passkeyVerifyRequest, pingResponse, problem, rideApprovalRequest, rideOfferRequest, rideRequestRequest, rideSeatsRequest, rideStatusRequest, standbyAnswerRequest, trustedAdultInviteRequest, trustedAdultInviteResponse, trustedAdultsResponse, trustedAdultStatusRequest, waitlistJoinRequest, sessionResponse,
+  dashboardResponse, deletionRequest, deletionResponse, deviceResponse, devicesResponse, exportResponse, locationViewRequest, locationViewResponse, okResponse, openApiResponse, passkeyOptionsResponse, passkeyRegisterRequest,
+  passkeyRegisterResponse, passkeyVerifyRequest, pingResponse, problem, pushTokenRequest, rideApprovalRequest, rideOfferRequest, rideRequestRequest, rideSeatsRequest, rideStatusRequest, standbyAnswerRequest, trustedAdultInviteRequest, trustedAdultInviteResponse, trustedAdultsResponse, trustedAdultStatusRequest, waitlistJoinRequest, sessionResponse,
 } from "./schemas.ts";
 
 /** The one parameter that many routes share. */
@@ -49,6 +49,8 @@ export const v1Routes: V1Route[] = [
   { method: "DELETE", path: "/api/v1/session", operationId: "signOut", summary: "Sign this phone out", auth: "session", organization: false, response: okResponse },
   { method: "GET", path: "/api/v1/devices", operationId: "listDevices", summary: "List the phones signed in to the account", auth: "session", organization: false, response: devicesResponse },
   { method: "DELETE", path: "/api/v1/devices/{id}", operationId: "removeDevice", summary: "Remove a phone and sign it out", auth: "session", organization: false, response: okResponse },
+  { method: "PUT", path: "/api/v1/devices/current/push-token", operationId: "setPushToken", summary: "Turn alerts on for this phone", auth: "session", organization: false, request: pushTokenRequest, response: deviceResponse },
+  { method: "DELETE", path: "/api/v1/devices/current/push-token", operationId: "clearPushToken", summary: "Turn alerts off for this phone and forget its push token", auth: "session", organization: false, response: deviceResponse },
   { method: "GET", path: "/api/v1/account", operationId: "getAccount", summary: "Export and deletion requests, and what blocks deletion", auth: "session", organization: false, response: accountResponse },
   { method: "GET", path: "/api/v1/account/export", operationId: "exportAccountData", summary: "Download the account's data", auth: "session", organization: false, response: exportResponse },
   { method: "POST", path: "/api/v1/account/deletion", operationId: "scheduleAccountDeletion", summary: "Schedule the account for deletion", auth: "session", organization: false, request: deletionRequest, response: deletionResponse },

@@ -93,7 +93,7 @@ Users can use the supported privacy process to access, correct, export or delete
 
 ## Your Phones
 
-Settings, Security lists the phones signed in to BandWagon for iPhone, with each one's name and when it was last used. A phone marked **Signed Out** can't reach your account any more, and stays listed until you remove it. BandWagon for iPhone isn't open yet, so the list says **No Phones Are Signed In** for now.
+Settings, Security lists the phones signed in to BandWagon for iPhone, with each one's name, when it was last used, and **Alerts On** or **Alerts Off**. A phone marked **Signed Out** can't reach your account any more, and stays listed until you remove it. BandWagon for iPhone isn't open yet, so the list says **No Phones Are Signed In** for now.
 
 ### Sign Out a Lost Phone
 

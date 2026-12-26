@@ -20,6 +20,7 @@ export const v1Methods: Record<string, readonly V1Method[]> = {
   "/api/v1/dashboard": ["GET"],
   "/api/v1/devices": ["GET"],
   "/api/v1/devices/[id]": ["DELETE"],
+  "/api/v1/devices/current/push-token": ["PUT", "DELETE"],
   "/api/v1/locations/[id]/view": ["POST"],
   "/api/v1/openapi.json": ["GET"],
   "/api/v1/passkeys/options": ["POST"],

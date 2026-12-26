@@ -2,6 +2,10 @@
 
 ## v1.0.0-rc1 - Unreleased
 
+### BandWagon for iPhone: Alerts
+
+- **A Phone's Push Token.** The app can turn alerts on for its own iPhone with `PUT /api/v1/devices/current/push-token` and off with `DELETE`. Migration `066_app_device_push.sql` keeps Apple's token on the phone's row, one phone for each token. It's cleared when the phone signs out, is removed, loses its sign-in or its account is deleted, and when another account registers the same iPhone. No answer, export or log holds it. Your Phones on the website and the data export show whether alerts are on. Nothing is sent to Apple yet. `docs/API-V1.md`.
+
 ### BandWagon for iPhone: Rides in the App
 
 - **Staging Can Look Up Addresses.** The staging compose file now passes `GOOGLE_MAPS_SERVER_API_KEY` to the app, so asking for a ride with an address can work there once the key is set in Coolify.

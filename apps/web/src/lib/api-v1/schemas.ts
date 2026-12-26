@@ -44,6 +44,11 @@ export const attestRegisterRequest = z.object({
   challenge: z.string().min(1).max(200).describe("The challenge from POST /api/v1/attest/challenge that was attested, exactly as it was sent."),
 }).strict();
 
+export const pushTokenRequest = z.object({
+  token: z.string().min(64).max(200).regex(/^[0-9a-f]+$/).describe("The phone's Apple push token, in lowercase hex. It's never sent back."),
+  environment: z.enum(["production", "sandbox"]).describe("Which of Apple's push services gave out the token."),
+}).strict();
+
 export const deletionRequest = z.object({
   confirmation: z.string().max(100).describe("The words DELETE MY ACCOUNT, typed by the person."),
 }).strict();
@@ -164,18 +169,21 @@ export const codeVerifyResponse = z.object({
   session: sessionResponse,
 }).strict();
 
-export const devicesResponse = z.object({
-  devices: z.array(z.object({
-    id,
-    label: z.string(),
-    platform: z.enum(["ios", "android"]),
-    appVersion: z.string().nullable(),
-    createdAt: moment,
-    lastSeenAt: moment,
-    current: z.boolean(),
-    signedIn: z.boolean().describe("False when the phone has no working session left."),
-  }).strict()),
+const deviceOnAccount = z.object({
+  id,
+  label: z.string(),
+  platform: z.enum(["ios", "android"]),
+  appVersion: z.string().nullable(),
+  createdAt: moment,
+  lastSeenAt: moment,
+  current: z.boolean(),
+  signedIn: z.boolean().describe("False when the phone has no working session left."),
+  alertsOn: z.boolean().describe("True when the phone has alerts on and has registered a push token."),
 }).strict();
+
+export const devicesResponse = z.object({ devices: z.array(deviceOnAccount) }).strict();
+
+export const deviceResponse = z.object({ device: deviceOnAccount.describe("The phone that's asking.") }).strict();
 
 export const accountResponse = z.object({
   requests: z.array(z.object({

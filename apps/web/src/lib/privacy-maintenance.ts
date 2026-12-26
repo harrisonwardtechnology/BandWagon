@@ -174,6 +174,18 @@ async function purgeExpiredAuthArtifacts() {
       [String(idleDays)]
     ),
   ]);
+  // A phone with no working session left keeps no push token. Rows are locked in
+  // ID order, the same as when a phone registers one.
+  const clearedPushTokens = await db.query(
+    `update app_devices set apns_token=null,apns_environment=null,apns_token_updated_at=null,alerts_enabled=false
+      where id in (
+        select d.id from app_devices d
+         where d.apns_token is not null
+           and not exists(select 1 from auth_sessions s where s.device_id=d.id and s.revoked_at is null)
+         order by d.id for update
+      )
+      returning id`
+  );
   const removedSessions = await db.query(
     `delete from auth_sessions
       where coalesce(revoked_at,expires_at)<now()-interval '30 days'
@@ -189,6 +201,7 @@ async function purgeExpiredAuthArtifacts() {
     otpDeliveriesRedacted: redactedDeliveries.rowCount || 0,
     sessionsRevoked: revokedSessions.rowCount || 0,
     sessionsDeleted: removedSessions.rowCount || 0,
+    pushTokensCleared: clearedPushTokens.rowCount || 0,
   };
 }
 
