@@ -17,6 +17,8 @@ Request
   → Completed
 ```
 
+At pickup the driver can scan each rider's pass. The ride moves to Picked Up when everyone is in. See [RIDE-PASSES.md](RIDE-PASSES.md).
+
 Cancellation and no-show states are recorded explicitly rather than deleting records.
 
 ## Minor / guardian behavior

@@ -40,7 +40,8 @@ const sections = [
       ["Become a Driver", "Enable your driver profile for the organization, provide the required organization-specific information, and wait for any required approval."],
       ["RouteAssist", "Optional RouteAssist can suggest open requests that fit your route and detour limits. It never automatically accepts a ride for you."],
       ["Offer a Ride", "Choose an open request, offer available seats, and confirm the plan with the parent or guardian."],
-      ["Pickup Verification", "When enabled or required, use the one-time pickup handshake before marking the passenger picked up."],
+      ["Scan Ride Passes", "At pickup, open Rides and tap Scan Riders. Point your camera at each rider's pass. Green means they're in. Red means stop."],
+      ["Verified Pickup", "When a family or organization requires it, scan the rider's pass or use Verify Pickup before marking them picked up."],
     ],
   },
   {

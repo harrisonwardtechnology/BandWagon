@@ -5,6 +5,7 @@ export const MOBILE_NOTIFICATION_TYPES = [
   "reminder_24h",
   "reminder_1h",
   "driver_arriving",
+  "rider_checked_in",
   "last_minute_cancellation",
   "pickup_changed",
   "ride_no_show",
