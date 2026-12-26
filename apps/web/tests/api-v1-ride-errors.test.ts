@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
 import { problemFromError, V1Problem } from "../src/lib/api-v1/policy.ts";
-import { rideFailure, rideProblem } from "../src/lib/api-v1/ride-errors.ts";
+import { isDriverNotCleared, isRequestClosed, rideFailure, rideProblem } from "../src/lib/api-v1/ride-errors.ts";
 import { TooManyRequestsError } from "../src/lib/auth-policy.ts";
 
 const answer = (message: string) => {
@@ -191,6 +191,32 @@ test("every message the ride library throws has a row in the table", async () =>
   const reasons = refusalReasons(await library("ride-waitlist-policy"));
   assert.ok(reasons.length > 10);
   assert.deepEqual(reasons.filter((reason) => !answer(reason)), []);
+});
+
+test("no ride route holds the library's words, and the ones a route acts on are still thrown", async () => {
+  const words = new Set<string>();
+  for (const name of LIBRARY) for (const message of thrownMessages(await library(name))) words.add(message);
+  const migrations = new URL("../database/migrations/", import.meta.url);
+  const raised = (await Promise.all((await readdir(migrations)).filter((file) => file.endsWith(".sql")).map((file) => readFile(new URL(file, migrations), "utf8")))).join("\n");
+
+  assert.ok([...words].some((message) => isRequestClosed(new Error(message))));
+  assert.equal([...words].filter((message) => isRequestClosed(new Error(message))).every((message) => answer(message)), true);
+  // Raised by the database when an offer or a ride is saved.
+  const notCleared = [...raised.matchAll(/RAISE EXCEPTION '([^']+)'/gi)].map(([, message]) => message).filter((message) => isDriverNotCleared(new Error(message)));
+  assert.ok(notCleared.length > 0);
+  for (const message of notCleared) assert.ok(answer(message), message);
+
+  const routes = new URL("../src/app/api/v1/", import.meta.url);
+  for (const file of (await readdir(routes, { recursive: true })).filter((path) => path.endsWith("route.ts"))) {
+    const source = await readFile(new URL(file, routes), "utf8");
+    if (!source.includes("rideRoute(")) continue;
+    assert.doesNotMatch(source, /error\.message/, file);
+    for (const message of [...words, ...notCleared]) assert.ok(!source.includes(`"${message}"`), `${file} holds "${message}"`);
+  }
+});
+
+test("the seats a v1 driver may choose are the ones the refusal names", () => {
+  assert.equal(answer("Seats must be between 1 and 12")?.message, "Choose Between 1 and 8 Seats");
 });
 
 test("an ID that belongs to someone else answers like one that doesn't exist", () => {

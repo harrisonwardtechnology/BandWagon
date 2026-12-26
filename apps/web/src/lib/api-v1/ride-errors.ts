@@ -43,6 +43,13 @@ const ENTRY_CHANGED = new Set([NO_LONGER_WAITING, OFFER_UNAVAILABLE, ENTRY_JUST_
 /** Whether the library refused because the place in line has moved on, as a second tap finds it. */
 export const isEntryChanged = (error: unknown) => error instanceof Error && ENTRY_CHANGED.has(error.message);
 const NEEDS_GUARDIAN: Answer = ["not_allowed", "A Parent or Guardian Needs to Approve This Ride First"];
+// The library's words for accepting an offer that a route also acts on.
+const REQUEST_NOT_OPEN = "Ride request is no longer open";
+/** Whether the library found the request already matched or closed, as a second tap finds it. */
+export const isRequestClosed = (error: unknown) => error instanceof Error && error.message === REQUEST_NOT_OPEN;
+const DRIVER_NOT_CLEARED = "Driver is not eligible for this organization";
+/** Whether the database refused an offer or a ride because its driver isn't cleared. */
+export const isDriverNotCleared = (error: unknown) => error instanceof Error && error.message === DRIVER_NOT_CLEARED;
 const REQUEST_CLOSED: Answer = ["bad_request", "That Ride Request Isn't Open Anymore"];
 const DRIVER_CANNOT_DRIVE: Answer = ["bad_request", "That Driver Can't Drive Right Now. Choose Another Offer."];
 /** For the family accepting an offer. The library's "not eligible" words are for the driver. */
@@ -104,11 +111,11 @@ const ANSWERS = new Map<string, Answer>(Object.entries({
   // ---- Driving ----
   "Enable your driver profile for this organization before offering a ride": DRIVER_SETUP,
   "Driver is not enabled for this organization": DRIVER_SETUP,
-  "Driver is not eligible for this organization": DRIVER_SETUP, // raised by the database when an offer is saved
+  [DRIVER_NOT_CLEARED]: DRIVER_SETUP, // raised by the database when an offer is saved
   "Driver does not have enough seats for this request": ["bad_request", "That's Not Enough Seats for This Request"],
   "Driver is no longer enabled for this organization": DRIVER_CANNOT_DRIVE,
   "Passenger cannot be the driver for this request": ["not_allowed", "You Can't Drive for Your Own Ride Request"],
-  "Seats must be between 1 and 12": ["bad_request", "Choose Between 1 and 12 Seats"],
+  "Seats must be between 1 and 12": ["bad_request", "Choose Between 1 and 8 Seats"],
   "Seats can only change before the driver leaves": ["bad_request", "Seats Can Only Change Before the Driver Leaves"],
 
   // ---- Ride day ----
@@ -121,7 +128,7 @@ const ANSWERS = new Map<string, Answer>(Object.entries({
   // ---- Asking and approving ----
   "Active guardian consent is required before coordinating rides for this student": ["not_allowed", "A Parent or Guardian Needs to Give Consent on the Website First"],
   "Ride request can no longer be approved": REQUEST_CLOSED,
-  "Ride request is no longer open": REQUEST_CLOSED,
+  [REQUEST_NOT_OPEN]: REQUEST_CLOSED,
   "This ride request is no longer open.": REQUEST_CLOSED,
   "Ride request is not open for matching": REQUEST_CLOSED,
   "Ride request requires guardian approval before matching": NEEDS_GUARDIAN,
