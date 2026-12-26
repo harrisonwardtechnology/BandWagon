@@ -12,6 +12,17 @@ export type WhatsNewEntry = {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    date: "2026-12-25",
+    title: "Ride Passes",
+    items: [
+      "Show your ride pass and your driver scans it. Both screens turn green when you're in.",
+      "Everyone in a carpool gets their own pass.",
+      "Parents get an alert when their rider is checked in.",
+      "No phone? Print a badge for a backpack. It has no name on it, and you can turn it off any time.",
+      "The wrong driver gets a red Stop screen and sees no names.",
+    ],
+  },
+  {
     date: "2026-10-04",
     title: "A Fresh Look, Day Or Night",
     items: [

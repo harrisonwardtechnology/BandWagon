@@ -16,6 +16,7 @@ Straight from `POLICIES` in `apps/web/src/lib/notification-router.ts`:
 | `reminder_24h` | Routine | Yes | If push unavailable | No |
 | `reminder_1h` | Important | Yes | No | Fallback, if reminder SMS is on |
 | `driver_arriving` | Critical | Yes | No | Immediately |
+| `rider_checked_in` | Important | Yes | If push unavailable | Fallback, only if the person turned off "SMS for critical only" |
 | `last_minute_cancellation` | Critical | Yes | Always | Immediately |
 | `pickup_changed` | Critical | Yes | No | Immediately |
 | `safety_alert` | Critical | Yes | Always | Immediately |

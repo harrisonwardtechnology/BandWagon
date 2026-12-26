@@ -2,6 +2,16 @@
 
 ## v1.0.0-rc1 - Unreleased
 
+### Ride Passes
+
+- **Rider shows a QR, driver scans it.** New `/app/rides/pass` and `/app/rides/scan`, `/api/ride-pass`, migration `063_ride_passes.sql`. Each carpool rider has their own one-time pass. The ride moves to Picked Up when everyone is in. `docs/RIDE-PASSES.md`.
+- **Printed rider badges** for kids without a phone, at `/app/household/badge`. Guardian only, no name on it, can be replaced or turned off.
+- **Verified Pickup** now accepts the primary rider's scanned pass as well as the two-sided check. Badges and names tapped from the list don't count.
+- **Fix:** the driver now gets a Picked Up button once a required pickup is verified. Before, only the automatic step could move the ride on.
+- **Camera allowed on one page.** `Permissions-Policy` is `camera=(self)` on `/app/rides/scan` only.
+- **New notification type** `rider_checked_in` (important: push, then email, with a text only for people who chose texts for more than critical alerts).
+- **New dependency:** `jsqr` 1.4.0 (Apache-2.0, no dependencies of its own), loaded only when the camera opens.
+
 ### Bills and Renewals Check
 
 - **New private health route: `GET /api/health/upkeep`.** Checks the renewal date of the `APP_URL` domain and any in `WATCH_DOMAINS` (public RDAP), and whether GitHub actually ran the last build on `GITHUB_BRANCH` (read-only `GITHUB_STATUS_TOKEN`). Names billing in plain words when GitHub never started the jobs. 200 when all is well, 503 when something is red, cached 6 hours. A plain 404 unless the request carries `Authorization: Bearer <UPKEEP_TOKEN>` (24+ characters, constant-time compare). `apps/web/src/lib/upkeep.ts`.
