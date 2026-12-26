@@ -67,6 +67,12 @@ test.each([
   ["a quoted name, single quotes", "Cannot show 'Pat Doe' here", "Cannot show '[removed]' here"],
   ["a quoted name with an apostrophe", 'Cannot show "Pat\'s Band" here', 'Cannot show "[removed]" here'],
   ["a single quoted name with an apostrophe", "Cannot show 'St Mary's Band' here", "Cannot show '[removed]' here"],
+  ["a number with the country code run in", "Texting 12145550100 failed", "Texting [removed] failed"],
+  ["a number right after a colon", "phone:2145550100", "phone:[removed]"],
+  ["a number in a tel link", "tel:+12145550100", "tel:[removed]"],
+  ["a number with a spaced country code", "1 214 555 0100", "[removed]"],
+  ["a code right after a colon", "code:123456", "code:[removed]"],
+  ["a one-time code right after a colon", "otp:123456", "otp:[removed]"],
 ])("scrub removes %s", (_name, text, expected) => {
   expect(scrub(text)).toBe(expected);
 });
@@ -76,8 +82,18 @@ test.each([
   "Can't reach it, and it isn't there",
   "    at Home (index.ios.bundle:1:1234567)",
   "    at render (address at /main.jsbundle:12:345)",
+  "    at f (file.js:123:45)",
+  "    at f (index.ios.bundle:123456:1234567)",
 ])("scrub leaves ordinary error text alone: %s", (text) => {
   expect(scrub(text)).toBe(text);
+});
+
+// A pattern that rescans the rest of the text from every character takes many times longer.
+test.each(["a", "a."])("scrub gets through 20,000 characters of %s with no spaces quickly", (piece) => {
+  const long = piece.repeat(20_000 / piece.length);
+  const started = performance.now();
+  scrub(long);
+  expect(performance.now() - started).toBeLessThan(100);
 });
 
 test("a signed-in report has the token, the route and the app version, and nothing else", async () => {
