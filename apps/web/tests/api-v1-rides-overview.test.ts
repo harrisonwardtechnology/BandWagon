@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mapRideOverview, nextStatusesFor, type RideOverviewFacts } from "../src/lib/api-v1/ride-overview-map.ts";
-import { dashboardResponse } from "../src/lib/api-v1/schemas.ts";
+import { dashboardResponse, rideSeatsRequest } from "../src/lib/api-v1/schemas.ts";
 import { RIDE_STATUSES } from "../src/lib/ride-policy.ts";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -387,4 +387,12 @@ test("a request says when its event is, only where the person may see the event"
 test("a helped child's request says nothing about when its event is", () => {
   const overview = withChildren(helped({ requests: [helpedRequest({ event_id: EVENT })] }));
   assert.deepEqual([overview.requests[1].eventStartsAt, overview.requests[1].eventAllDay], [null, false]);
+});
+
+test("a driven ride with 10 seats says 10, which a seat change takes back", () => {
+  const input = rows();
+  input.rides[1].capacity_snapshot = 10;
+  const { seatsTotal } = mapRideOverview(input, facts()).rides[1];
+  assert.equal(seatsTotal, 10);
+  assert.equal(rideSeatsRequest.safeParse({ seats: seatsTotal }).success, true);
 });

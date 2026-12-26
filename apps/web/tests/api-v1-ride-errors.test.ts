@@ -216,7 +216,7 @@ test("no ride route holds the library's words, and the ones a route acts on are 
 });
 
 test("the seats a v1 driver may choose are the ones the refusal names", () => {
-  assert.equal(answer("Seats must be between 1 and 12")?.message, "Choose Between 1 and 8 Seats");
+  assert.equal(answer("Seats must be between 1 and 12")?.message, "Choose Between 1 and 12 Seats");
 });
 
 test("an ID that belongs to someone else answers like one that doesn't exist", () => {

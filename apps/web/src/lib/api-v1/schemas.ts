@@ -90,7 +90,7 @@ export const rideStatusRequest = z.object({
 }).strict();
 
 export const rideSeatsRequest = z.object({
-  seats: z.number().int().min(1).max(8).describe("Every seat for riders in the car, the taken ones included."),
+  seats: z.number().int().min(1).max(12).describe("Every seat for riders in the car, the taken ones included."),
 }).strict();
 
 export const locationViewRequest = z.object({

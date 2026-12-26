@@ -968,7 +968,14 @@ test("a driver changes the seats, and the same number again changes nothing", as
 
   const rider = await setSeats(parent, day.id, { seats: 2 });
   expect([rider.status, rider.body]).toEqual([403, DRIVER_ONLY]);
-  for (const body of [{ seats: 0 }, { seats: 9 }, { seats: "2" }, { seats: 2, rideId: day.id }]) expect((await setSeats(day.driver, day.id, body)).status).toBe(400);
+  for (const seats of [0, 13]) {
+    const refused = await setSeats(day.driver, day.id, { seats });
+    expect([refused.status, refused.body.error.message]).toEqual([400, "Choose Between 1 and 12 Seats"]);
+  }
+  for (const body of [{ seats: "2" }, { seats: 2.5 }, { seats: 13, rideId: day.id }, { seats: 2, rideId: day.id }]) {
+    const refused = await setSeats(day.driver, day.id, body);
+    expect([refused.status, refused.body.error.message]).toEqual([400, "Check what you entered and try again."]);
+  }
   expect(await rideState(day.id)).toEqual(after);
 
   await seatInRide(day.id, await seedOpenRequest("Second Seat", neighbor));
@@ -1004,6 +1011,22 @@ async function withChangeBeforeCheck<T>(check: string, change: () => Promise<unk
     db.query = realQuery;
   }
 }
+
+test("a ride with more seats than an offer takes keeps them when its total is sent back", async () => {
+  const day = await seedRideDay("Ten Seats");
+  // As the website's own seat control can.
+  await pool.query("update rides set capacity_snapshot=10 where id=$1", [day.id]);
+  const before = await rideState(day.id);
+  const seen = await overview(day.driver);
+  const { seatsTotal } = seen.rides.find((r: { id: string }) => r.id === day.id);
+  expect(seatsTotal).toBe(10);
+  expect((await setSeats(day.driver, day.id, { seats: seatsTotal })).status).toBe(200);
+  expect(await rideState(day.id)).toEqual(before);
+  const most = await setSeats(day.driver, day.id, { seats: 12 });
+  expect(most.status).toBe(200);
+  expect(rideIn(most.body.dashboard, day.id)).toMatchObject({ seatsTotal: 12 });
+  expect(await rideState(day.id)).toMatchObject({ seats: 12, seat_changes: 1 });
+});
 
 test("a second cancel that overlaps the first answers with the ride gone, not as it was", async () => {
   const family = await seedPerson("Overlapping Family");
@@ -1246,14 +1269,17 @@ test("a ride, a carpool, a place in line and an open request say whether their e
 
 test("a request says when its event is, if the person may see the event", async () => {
   const soon = (days: number) => new Date(Math.ceil(Date.now() / 86_400_000 + days) * 86_400_000);
+  // Read once, so a run that crosses midnight asserts what it seeded. The timed one is at 17:30.
+  const timedStart = new Date(soon(2).getTime() + 17.5 * 3_600_000);
+  const allDayStart = soon(3);
   const timed = await seedEvent(org, `Scrimmage ${runId}`);
   const allDay = await seedEvent(org, `Field Day ${runId}`);
-  await pool.query("update events set starts_at=$2 where id=$1", [timed, soon(2)]);
-  await pool.query("update events set starts_at=$2,all_day=true where id=$1", [allDay, soon(3)]);
+  await pool.query("update events set starts_at=$2 where id=$1", [timed, timedStart]);
+  await pool.query("update events set starts_at=$2,all_day=true where id=$1", [allDay, allDayStart]);
   const family = await seedPerson("Asking Family");
   const cases = [
-    ["Timed", timed, soon(2).toISOString(), false],
-    ["All Day", allDay, soon(3).toISOString(), true],
+    ["Timed", timed, timedStart.toISOString(), false],
+    ["All Day", allDay, allDayStart.toISOString(), true],
     ["No Event", null, null, false],
     ["Private Event", privateEvent, null, false],
   ] as const;
