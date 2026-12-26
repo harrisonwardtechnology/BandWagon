@@ -104,7 +104,6 @@ test("Apple push is off until every setting is there and well formed", () => {
   assert.deepEqual(apnsProblems(good), []);
   // The way a PEM looks after being pasted into a one-line setting.
   assert.equal(apnsMode({ ...good, APNS_PRIVATE_KEY: pem.trim().replaceAll("\n", "\\n") }), "on");
-  for (const environment of ["", "production", "sandbox"]) assert.equal(apnsMode({ ...good, APNS_ENVIRONMENT: environment }), "on", environment);
 
   assert.equal(apnsMode({}), "off");
   const rsa = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
@@ -115,7 +114,6 @@ test("Apple push is off until every setting is there and well formed", () => {
     ["APNS_PRIVATE_KEY", [undefined, "", "not a key", pem.slice(0, 80), rsa, publicPem, makeKey("secp384r1").pem]],
     ["APPLE_TEAM_ID", [undefined, "", "abcde12345", "ABCDE1234"]],
     ["IOS_BUNDLE_ID", [undefined, "", "club bandwagon"]],
-    ["APNS_ENVIRONMENT", ["Sandbox", "staging"]],
   ];
   for (const [name, values] of wrong) {
     for (const value of values) {
@@ -191,12 +189,18 @@ test("each of Apple's answers has one meaning", async (t) => {
     [410, "Unregistered", "gone"],
     [410, undefined, "gone"],
     [400, "BadDeviceToken", "gone"],
-    [400, "DeviceTokenNotForTopic", "gone"],
     [429, "TooManyRequests", "busy"],
     [500, "InternalServerError", "busy"],
     [503, undefined, "busy"],
+    // The topic is our bundle ID, so these are the server's fault. The phone must keep its token.
+    [400, "DeviceTokenNotForTopic", "refused"],
     [400, "BadTopic", "refused"],
+    [400, "TopicDisallowed", "refused"],
+    [400, "MissingTopic", "refused"],
+    [400, "BadExpirationDate", "refused"],
+    [400, "PayloadTooLarge", "refused"],
     [413, "PayloadTooLarge", "refused"],
+    [403, "BadDeviceToken", "refused"],
   ];
   for (const [status, reason, meaning] of meanings) {
     apple.state.reply = answer(status, reason);
@@ -217,7 +221,7 @@ test("a 403 drops the provider token, and one outage is one report", async (t) =
   await apple.send();
   assert.notEqual(jwtOf(apple.seen[1]), jwtOf(apple.seen[0]));
   assert.equal(apple.reports.length, 1);
-  assert.equal(apple.reports[0].message, "Apple refused an alert. Check the APNS settings, APPLE_TEAM_ID and IOS_BUNDLE_ID.");
+  assert.equal(apple.reports[0].message, "Apple refused an alert (ExpiredProviderToken). Check the APNS settings, APPLE_TEAM_ID and IOS_BUNDLE_ID.");
 
   // Being busy says nothing about the key, so the outage goes on.
   apple.state.reply = answer(503);
@@ -330,19 +334,44 @@ test("an alert already on its way when Apple says goodbye still gets its answer"
   assert.equal((await waiting).ok, true);
 });
 
-test("a server set to sandbox talks only to Apple's sandbox", async (t) => {
-  const apple = await fakeApple(t, { APNS_ENVIRONMENT: "sandbox" });
-  assert.equal((await sendApns({ ...target, environment: "sandbox" }, alert, apple.options)).ok, true);
-  assert.deepEqual(apple.hosts, ["api.sandbox.push.apple.com"]);
+test("a wrong topic is one report that names Apple's reason, and keeps the provider token", async (t) => {
+  const apple = await fakeApple(t);
+  for (const reason of ["DeviceTokenNotForTopic", "BadTopic", "TopicDisallowed", "MissingTopic"]) {
+    apple.reports.length = 0;
+    apple.state.reply = answer(400, reason);
+    await apple.send();
+    apple.state.now += 1000;
+    await apple.send();
+    assert.deepEqual(apple.reports.map((error) => error.message), [`Apple refused an alert (${reason}). Check the APNS settings, APPLE_TEAM_ID and IOS_BUNDLE_ID.`]);
+    apple.state.reply = answer(200);
+    await apple.send();
+  }
+  assert.equal(new Set(apple.seen.map(jwtOf)).size, 1);
 });
 
-test("a phone from Apple's other environment is not sent to, so its token isn't mistaken for a dead one", async (t) => {
+test("a report never repeats an answer that isn't one plain word", async (t) => {
   const apple = await fakeApple(t);
-  apple.state.reply = answer(400, "BadDeviceToken");
-  assert.deepEqual(await sendApns({ ...target, environment: "sandbox" }, alert, apple.options), { ok: false, reason: "off" });
-  process.env.APNS_ENVIRONMENT = "sandbox";
-  assert.deepEqual(await apple.send(), { ok: false, reason: "off" });
-  assert.deepEqual(apple.hosts, []);
+  for (const reason of [undefined, `Bad token ${DEVICE_TOKEN}`, DEVICE_TOKEN, "a".repeat(41)]) {
+    apple.reports.length = 0;
+    apple.state.reply = answer(400, reason);
+    await apple.send();
+    assert.deepEqual(apple.reports.map((error) => error.message), ["Apple refused an alert (status 400). Check the APNS settings, APPLE_TEAM_ID and IOS_BUNDLE_ID."]);
+    apple.state.reply = answer(200);
+    await apple.send();
+  }
+});
+
+test("each phone's own environment picks the host, with one connection and one provider token to share", async (t) => {
+  const apple = await fakeApple(t);
+  const production = { ...target, environment: "production" as const };
+  const sandbox = { ...target, environment: "sandbox" as const };
+  assert.equal((await sendApns(production, alert, apple.options)).ok, true);
+  assert.deepEqual(apple.hosts, ["api.push.apple.com"]);
+  assert.equal((await sendApns(sandbox, alert, apple.options)).ok, true);
+  assert.deepEqual(apple.hosts, ["api.push.apple.com", "api.sandbox.push.apple.com"]);
+  for (const phone of [production, sandbox]) assert.equal((await sendApns(phone, alert, apple.options)).ok, true);
+  assert.equal(apple.hosts.length, 2);
+  assert.equal(new Set(apple.seen.map(jwtOf)).size, 1);
 });
 
 test("with Apple push off nothing is sent", async (t) => {

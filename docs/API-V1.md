@@ -459,9 +459,10 @@ The part that talks to Apple is built and tested, but nothing uses it yet. It se
 
 - **Pinned Words Only.** The title and body come from a fixed table in `apps/web/src/lib/apns-copy.ts`, picked by the alert's type. What the rest of BandWagon writes for an alert can hold a name, an event or a time, so it's never sent. The two exceptions are "Your driver is on the way." and "Your driver has arrived.", matched exactly. Besides the words, Apple gets the alert's type, the community's ID and a random ID for the alert.
 - **Off Until It's Set Up.** `APNS_MODE` has to be exactly `on`, and `APNS_KEY_ID`, `APNS_PRIVATE_KEY`, `APPLE_TEAM_ID` and `IOS_BUNDLE_ID` have to be there and well formed. Otherwise nothing is sent.
-- **One Apple Environment for Each Server.** A server sends to Apple's production service, or to its sandbox when `APNS_ENVIRONMENT` is `sandbox`. A phone whose token is from the other one isn't sent to, because Apple would call its token bad.
+- **Each Phone Picks the Apple Service.** The `environment` a phone registered with decides it: `production` goes to `api.push.apple.com` and `sandbox` to `api.sandbox.push.apple.com`. One key works for both.
+- **What Apple's Answer Means.** 200 is sent. 410, or 400 with `BadDeviceToken`, means the phone's token is dead. 429 or a 5xx means Apple is busy. 403 and every other 400, such as a wrong topic, mean our key or settings are wrong, and never that a phone's token is dead.
 - **It Can't Wait Forever.** Apple gets 5 seconds to connect and 10 to answer.
-- **The Key Stays Secret.** The key, the signed token made from it and a phone's push token are never logged or reported. When Apple refuses the key or the settings, that's one error report until Apple accepts an alert again.
+- **The Key Stays Secret.** The key, the signed token made from it and a phone's push token are never logged or reported. When Apple refuses the key or the settings, that's one error report, with Apple's one-word reason, until Apple accepts an alert again.
 
 ## The Account's Data and Deletion
 

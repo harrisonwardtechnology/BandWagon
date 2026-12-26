@@ -12,7 +12,7 @@ import { isUuid } from "./error-monitoring-policy.ts";
 export type ApnsEnvironment = "production" | "sandbox";
 export type ApnsTarget = { deviceId: string; token: string; environment: ApnsEnvironment };
 export type ApnsAlert = { title: string; body: string; type: string; organizationId: string | null; urgency: "routine" | "important" | "critical"; correlationId: string };
-/** gone: the phone's token is dead. busy: Apple can't take it now. refused: our key or settings are wrong. off: not sent. */
+/** gone: the phone's token is dead. busy: Apple can't take it now. refused: our key or settings are wrong. off: Apple push is not turned on for this server. */
 export type ApnsOutcome = { ok: true; apnsId: string | null } | { ok: false; reason: "gone" | "busy" | "refused" | "unreachable" | "off"; status?: number };
 /** Only unit tests pass these. */
 export type ApnsOptions = {
@@ -29,12 +29,10 @@ const TIMEOUTS = { connectMs: 5_000, answerMs: 10_000 };
 const PROVIDER_TOKEN_MS = 50 * 60_000;
 const HOUR_SECONDS = 60 * 60;
 const KEY_ID = /^[A-Z0-9]{10}$/;
-const DEAD_TOKEN_REASONS = ["BadDeviceToken", "DeviceTokenNotForTopic"];
-const REFUSED_MESSAGE = "Apple refused an alert. Check the APNS settings, APPLE_TEAM_ID and IOS_BUNDLE_ID.";
 
 // Settings
 
-type Config = { keyId: string; key: crypto.KeyObject; teamId: string; bundleId: string; environment: ApnsEnvironment };
+type Config = { keyId: string; key: crypto.KeyObject; teamId: string; bundleId: string };
 
 /** Apple's push keys are P-256. Anything else, or anything that can't be read, is null. */
 function readPrivateKey(value: string | undefined): crypto.KeyObject | null {
@@ -53,8 +51,6 @@ function readConfig(env: ApnsEnv): { config: Config | null; problems: string[] }
   const key = readPrivateKey(env.APNS_PRIVATE_KEY);
   // The same test of the two values that the app integrity gate makes. It answers "<team>.<bundle>", and a team ID has no dot.
   const appId = buildAppleAppSiteAssociation({ teamId: env.APPLE_TEAM_ID, bundleId: env.IOS_BUNDLE_ID })?.webcredentials.apps[0];
-  const environment = env.APNS_ENVIRONMENT || "production";
-  const environmentKnown = environment === "production" || environment === "sandbox";
 
   const problems: string[] = [];
   // Compared exactly, like APP_ATTEST_MODE, so a typo leaves it off.
@@ -62,10 +58,9 @@ function readConfig(env: ApnsEnv): { config: Config | null; problems: string[] }
   if (!KEY_ID.test(keyId)) problems.push("APNS_KEY_ID is missing or is not 10 capital letters and digits.");
   if (!key) problems.push("APNS_PRIVATE_KEY is missing or is not a P-256 private key in PEM form.");
   if (!appId) problems.push("APPLE_TEAM_ID or IOS_BUNDLE_ID is missing or badly formed.");
-  if (!environmentKnown) problems.push("APNS_ENVIRONMENT is not production or sandbox.");
-  if (problems.length || !key || !appId || !environmentKnown) return { config: null, problems };
+  if (problems.length || !key || !appId) return { config: null, problems };
   const dot = appId.indexOf(".");
-  return { config: { keyId, key, teamId: appId.slice(0, dot), bundleId: appId.slice(dot + 1), environment }, problems };
+  return { config: { keyId, key, teamId: appId.slice(0, dot), bundleId: appId.slice(dot + 1) }, problems };
 }
 
 /** Why Apple push is off, in plain words that never hold a setting's value. Empty when it's on. */
@@ -179,16 +174,19 @@ async function reportToMonitoring(error: Error) {
   await recordApplicationError(error, { routePath: "apns" });
 }
 
-function noteRefusal(host: string, report: (error: Error) => Promise<void>) {
+function noteRefusal(host: string, { status, reason }: Answer, report: (error: Error) => Promise<void>) {
   if (refusing.has(host)) return;
   refusing.add(host);
+  // Apple's reasons are one plain word. Anything else could quote what we sent, so it isn't repeated.
+  const why = reason !== null && /^[A-Za-z]{1,40}$/.test(reason) ? reason : `status ${status}`;
   // Not waited for. A report must never slow down or change an answer.
-  void report(new Error(REFUSED_MESSAGE)).catch(() => {});
+  void report(new Error(`Apple refused an alert (${why}). Check the APNS settings, APPLE_TEAM_ID and IOS_BUNDLE_ID.`)).catch(() => {});
 }
 
 function meaningOf({ status, reason, apnsId }: Answer): ApnsOutcome {
   if (status === 200) return { ok: true, apnsId };
-  if (status === 410 || (status === 400 && reason !== null && DEAD_TOKEN_REASONS.includes(reason))) return { ok: false, reason: "gone", status };
+  // Only these two say the phone's token is dead, and it's cleared for them. A topic error is about our bundle ID.
+  if (status === 410 || (status === 400 && reason === "BadDeviceToken")) return { ok: false, reason: "gone", status };
   if (status === 429 || status >= 500) return { ok: false, reason: "busy", status };
   return { ok: false, reason: "refused", status };
 }
@@ -196,9 +194,9 @@ function meaningOf({ status, reason, apnsId }: Answer): ApnsOutcome {
 export async function sendApns(target: ApnsTarget, alert: ApnsAlert, options: ApnsOptions = {}): Promise<ApnsOutcome> {
   const { connect = (host) => http2.connect(`https://${host}`), now = Date.now, timeouts = TIMEOUTS, report = reportToMonitoring } = options;
   const { config } = readConfig(process.env);
-  // Apple answers BadDeviceToken when a token is sent to its other environment, which would look like a dead phone.
-  if (!config || target.environment !== config.environment) return { ok: false, reason: "off" };
-  const host = HOSTS[config.environment];
+  if (!config) return { ok: false, reason: "off" };
+  // A token only works in the environment it came from. In the other one Apple calls it bad, like a dead one.
+  const host = HOSTS[target.environment];
   try {
     const connection = connectionTo(host, connect, timeouts.connectMs);
     if (!(await connection.ready)) return { ok: false, reason: "unreachable" };
@@ -221,7 +219,7 @@ export async function sendApns(target: ApnsTarget, alert: ApnsAlert, options: Ap
     else if (outcome.reason === "refused") {
       // Only the token that was refused. Another alert may have made a newer one since.
       if (answer.status === 403 && cachedProviderToken?.jwt === jwt) cachedProviderToken = null;
-      noteRefusal(host, report);
+      noteRefusal(host, answer, report);
     }
     return outcome;
   } catch {
