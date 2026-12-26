@@ -57,6 +57,8 @@ const TOO_MANY_INVITATIONS = "Too many invitations sent recently. Try again late
 export const INVITE_LIMIT_WORDS = "You've Sent a Lot of Invitations. Try Again Later.";
 /** Whether the library's own count of invitations refused one. */
 export const isInviteLimit = (error: unknown) => error instanceof Error && error.message === TOO_MANY_INVITATIONS;
+/** For an invitation by phone number. BandWagon never texts one, and its link to share is only on the website. */
+export const phoneInviteOnWebsite = () => new V1Problem("bad_request", "Invite by Email Here, or Use the Website to Invite by Phone Number");
 const WEBSITE_INVITE: Answer = ["not_allowed", "Open This Invitation on the Website"];
 const NEW_INVITE: Answer = ["bad_request", "Ask for a New Invitation"];
 

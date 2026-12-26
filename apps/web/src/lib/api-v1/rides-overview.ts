@@ -1,5 +1,5 @@
 import type { SessionIdentity } from "@/lib/auth";
-import { mapRideOverview, nextStatusesFor, type HelpedChild, type RideFacts, type RideOverview } from "@/lib/api-v1/ride-overview-map";
+import { mapRideOverview, nextStatusesFor, trustedAdultMayCancel, type HelpedChild, type RideFacts, type RideOverview } from "@/lib/api-v1/ride-overview-map";
 import { canActForChild } from "@/lib/child-access";
 import { getDb } from "@/lib/db";
 import { DELEGATE_SCOPES, type ChildAction } from "@/lib/household-delegate-policy";
@@ -40,11 +40,16 @@ async function eventsForMembers(eventIds: string[], organizationId: string) {
   return new Map<string, Date | null>(result.rows.map((row) => [row.id, row.starts_at]));
 }
 
-/** Which of these riders the person may do something for. canActForChild decides, as for every ride action. */
-async function ridersAllowed(identity: SessionIdentity, organizationId: string, passengerIds: string[], action: ChildAction) {
+/** What canActForChild says about each of these riders. It decides every ride action too. */
+async function decisionsFor(identity: SessionIdentity, organizationId: string, passengerIds: string[], action: ChildAction) {
   const unique = [...new Set(passengerIds)];
-  const decisions = await Promise.all(unique.map((id) => canActForChild(identity, id, action, { organizationId })));
-  return new Set(unique.filter((_, index) => decisions[index].allowed));
+  return new Map(await Promise.all(unique.map(async (id) => [id, await canActForChild(identity, id, action, { organizationId })] as const)));
+}
+
+/** Which of these riders the person may do something for. */
+async function ridersAllowed(identity: SessionIdentity, organizationId: string, passengerIds: string[], action: ChildAction) {
+  const decisions = await decisionsFor(identity, organizationId, passengerIds, action);
+  return new Set([...decisions].filter(([, decision]) => decision.allowed).map(([id]) => id));
 }
 
 const byId = (rows: Row[]) => [...new Map(rows.map((row) => [row.id, row])).values()];
@@ -87,7 +92,12 @@ async function childrenHelped(identity: SessionIdentity, organizationId: string,
   })).filter((child) => child.mayDo.length > 0);
 }
 
-/** What the person may do on each ride, and which riders they may be told about. */
+/**
+ * What the person may do on each ride, and which riders they may be told about. A
+ * trusted adult's own child can share a carpool that a child they help started. The
+ * library lets whoever asked for a ride cancel it, even after they've lost the child,
+ * so having asked counts here only for the person's own family.
+ */
 async function factsForRides(identity: SessionIdentity, organizationId: string, rides: Row[], familyIds: string[], children: HelpedChild[]) {
   if (!rides.length) return new Map<string, RideFacts>();
   const [primaries, safety] = await Promise.all([
@@ -102,19 +112,27 @@ async function factsForRides(identity: SessionIdentity, organizationId: string, 
     // The one page of the website that names a ride's rider to its driver.
     listMySafetyContext(identity),
   ]);
-  const active = new Set(rides.filter((ride) => nextStatusesFor(ride.status, { isDriver: true, managesPrimary: true }).length).map((ride) => ride.id));
-  const manageable = await ridersAllowed(
-    identity, organizationId,
-    primaries.rows.filter((row) => active.has(row.id) && row.requester_person_id !== identity.personId).map((row) => row.passenger_person_id),
-    "manage_ride_request",
-  );
+  const rideFor = new Map(rides.map((ride) => [ride.id, ride]));
+  const activePassengerIds = primaries.rows
+    .filter((row) => nextStatusesFor(rideFor.get(row.id)!.status, { isDriver: true, managesPrimary: true }).length)
+    .map((row) => row.passenger_person_id);
+  const [manage, view] = await Promise.all([
+    decisionsFor(identity, organizationId, activePassengerIds, "manage_ride_request"),
+    decisionsFor(identity, organizationId, activePassengerIds, "view_ride_details"),
+  ]);
   const named = new Map<string, string>(safety.rides.map((ride) => [ride.id, ride.passenger_name]));
   return new Map<string, RideFacts>(primaries.rows.map((row) => {
     const primaryInFamily = familyIds.includes(row.passenger_person_id);
-    const primaryName = primaryInFamily ? undefined : named.get(row.id);
+    const ride = rideFor.get(row.id)!;
+    const mayName = !primaryInFamily && (ride.driver_person_id === identity.personId || view.get(row.passenger_person_id)?.allowed);
+    const primaryName = mayName ? named.get(row.id) : undefined;
+    const decision = manage.get(row.passenger_person_id);
+    const managesPrimary = primaryInFamily
+      ? row.requester_person_id === identity.personId || Boolean(decision?.allowed)
+      : Boolean(decision?.allowed) && (decision?.via !== "delegate" || trustedAdultMayCancel(ride.status));
     const helped = children.filter((child) => child.rides.some((ride) => ride.id === row.id) && !(primaryName && child.id === row.passenger_person_id));
     return [row.id, {
-      managesPrimary: row.requester_person_id === identity.personId || manageable.has(row.passenger_person_id),
+      managesPrimary,
       primaryInFamily,
       passengerNames: [...(primaryName ? [primaryName] : []), ...row.family_names, ...helped.map((child) => child.name)],
     }];

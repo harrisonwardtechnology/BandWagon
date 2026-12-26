@@ -1,7 +1,7 @@
 import { report } from "@/lib/api-v1/handler";
 import { badInput } from "@/lib/api-v1/policy";
 import { createAccountLimit } from "@/lib/api-v1/rate-limit";
-import { INVITE_LIMIT_WORDS, isInviteLimit, rideNotFound } from "@/lib/api-v1/ride-errors";
+import { INVITE_LIMIT_WORDS, isInviteLimit, phoneInviteOnWebsite, rideNotFound } from "@/lib/api-v1/ride-errors";
 import { rideRoute } from "@/lib/api-v1/ride-route";
 import { trustedAdultInviteRequest } from "@/lib/api-v1/schemas";
 import { trustedAdults } from "@/lib/api-v1/trusted-adults";
@@ -29,8 +29,9 @@ async function areTheirChildren(personId: string, organizationId: string, childI
   return result.rows.length === childIds.length;
 }
 
-/** Invites a trusted adult as the website does. The invitation's link holds a token, so it isn't sent: only whether an email went out. */
+/** Invites a trusted adult by email, as the website does. The invitation's link holds a token, so it isn't sent: only whether an email went out. */
 export const POST = rideRoute({ auth: "session", organization: true }, async ({ request, identity, organizationId, body }) => {
+  if ((body as { contactType?: unknown } | null)?.contactType === "phone") throw phoneInviteOnWebsite();
   const input = trustedAdultInviteRequest.safeParse(body);
   if (!input.success) throw badInput();
   const { allowed, retryAfterSeconds } = await takeInviteToken(`trusted-adult-invite:${identity!.userAccountId}`, INVITES_PER_HOUR, HOUR, (error) => report(error, request));

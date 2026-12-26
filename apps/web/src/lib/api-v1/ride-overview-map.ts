@@ -12,7 +12,7 @@ type Row = Record<string, any>;
 export type DashboardRows = Record<"people" | "events" | "requests" | "rides" | "waitlists" | "carpools" | "openRequests", Row[]>;
 
 export type RideFacts = {
-  /** The person asked for the ride's first request, or may act on it as a guardian or trusted adult. */
+  /** The person may cancel for the ride's first rider now: as family, as a guardian, or as a trusted adult before the driver leaves. */
   managesPrimary: boolean;
   /** The ride's first rider is the person, or someone they manage. */
   primaryInFamily: boolean;
@@ -120,37 +120,43 @@ function mapRide(row: Row, facts: RideOverviewFacts): RideOverview["rides"][numb
   };
 }
 
-/** The offers as the household page lists them, which are all open ones. */
+/** Whether a ride is still at the only step where the household page has its Cancel Ride button. */
+export const trustedAdultMayCancel = (status: string) => status === "confirmed";
+
+/** The offers as the household page draws them: a button with the driver's name. All of them are open. */
 const helpedOffers = (row: Row) => row.offers.map((offer: Row) => ({
   id: offer.id,
   driverName: offer.driverName,
   status: "offered" as const,
-  seatsOffered: offer.seatsOffered,
-  proposedPickupAt: moment(offer.proposedPickupAt),
+  seatsOffered: null,
+  proposedPickupAt: null,
 }));
 
 /**
  * A child's requests as the household page draws them: the ones the adult may see,
  * and the ones waiting for their answer. A matched one is left to its ride, unless
  * the short view of the adult's own request is all they have.
+ *
+ * getDelegateOverview hands the page more than it draws, so only what's drawn is sent:
+ * the event, the status and the offers, and for a request waiting for the adult's
+ * answer also the pickup time and general area. The rest is null.
  */
 function mapHelpedRequests(child: HelpedChild): RideOverview["requests"] {
   const waiting = new Map(child.pendingApprovals.map((row) => [row.id, row]));
   const shown = new Map(child.requests.filter((row) => row.status !== "matched" || row.limitedView).map((row) => [row.id, row]));
   return [...new Map([...waiting, ...shown]).values()].map((row) => ({
     id: row.id,
-    publicRef: row.public_ref,
-    // The page doesn't say these three.
+    publicRef: null,
     eventId: null,
+    direction: null,
     seatsNeeded: null,
     dropoffArea: null,
     eventTitle: row.event_title,
     passengerPersonId: child.id,
     passengerName: child.name,
-    direction: row.direction,
     status: row.status,
-    requestedPickupAt: moment(row.requested_pickup_at),
-    pickupArea: row.pickup_area ?? waiting.get(row.id)?.pickup_area ?? null,
+    requestedPickupAt: moment(waiting.get(row.id)?.requested_pickup_at),
+    pickupArea: waiting.get(row.id)?.pickup_area ?? null,
     needsApproval: waiting.has(row.id),
     offers: shown.has(row.id) ? helpedOffers(row) : [],
   }));
@@ -177,8 +183,7 @@ function mapHelpedRides(children: readonly HelpedChild[], alreadyMapped: Readonl
       nextStatuses: [],
     };
     ride.passengerNames.push(child.name);
-    // The page has its one button, Cancel Ride, only before the driver leaves.
-    if (row.canManage && row.status === "confirmed" && child.startedRideIds.has(row.id)) ride.nextStatuses = ["cancelled"];
+    if (row.canManage && trustedAdultMayCancel(row.status) && child.startedRideIds.has(row.id)) ride.nextStatuses = ["cancelled"];
     rides.set(row.id, ride);
   }
   return [...rides.values()];

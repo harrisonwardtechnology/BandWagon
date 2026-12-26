@@ -87,6 +87,13 @@ async function seedOffer(requestId: string, driver: Person) {
   return row.rows[0].id as string;
 }
 
+/** Puts another request's rider into a ride, as pooling does. */
+async function seatInRide(rideId: string, requestId: string) {
+  await pool.query("insert into ride_request_assignments(ride_id,ride_request_id) values($1,$2)", [rideId, requestId]);
+  await pool.query("insert into ride_passengers(ride_id,person_id,ride_request_id) select $1,passenger_person_id,id from ride_requests where id=$2", [rideId, requestId]);
+  await pool.query("update ride_requests set status='matched' where id=$1", [requestId]);
+}
+
 const inCommunity = (person: Person, organizationId = org) => ({ ...bearer(person.token), "x-bandwagon-organization": organizationId });
 
 async function answerOf(res: { status(): number; text(): Promise<string>; headers(): Record<string, string> }) {
@@ -176,12 +183,8 @@ test("a guardian invites someone and cancels it, and no answer holds the link", 
   expect(waiting).toEqual({ id: expect.any(String), contactHint: "g***@example.org", relationshipLabel: "Grandma", sentAt: expect.any(String), expiresAt: expect.any(String) });
   expect((await list(guardian)).body.invitations).toEqual([waiting]);
 
-  // No text is ever sent, so nobody has been told.
-  const phone = await invite(guardian, { contactType: "phone", contact: "(972) 555-0147" });
-  expect([phone.status, phone.body.emailSent, phone.body.invitations.map((i: { contactHint: string }) => i.contactHint)]).toEqual([200, false, ["***-***-0147", "g***@example.org"]]);
-
   for (const answer of await Promise.all([cancelInvitation(guardian, waiting.id), cancelInvitation(guardian, waiting.id)])) {
-    expect([answer.status, answer.body.invitations.length]).toEqual([200, 1]);
+    expect([answer.status, answer.body.invitations.length]).toEqual([200, 0]);
   }
   expect((await cancelInvitation(guardian, waiting.id.toUpperCase())).status).toBe(200);
   expect(await auditCount("household_delegate.invitation_canceled", guardian.id)).toBe(1);
@@ -242,6 +245,17 @@ test("an invitation that can't be sent says why in plain words", async () => {
   }
   const bad = await setStatus(guardian, crypto.randomUUID(), "expired");
   expect(bad.status).toBe(400);
+  expect(await invitationsBy(guardian)).toEqual([]);
+});
+
+test("an invitation by phone number is refused in the app, and none is made", async () => {
+  const guardian = await seedGuardian("Phone Parent");
+  await seedChild("Phone Child", guardian);
+  // No text is ever sent, so nobody would hear of it. That's so whatever else was sent.
+  for (const rest of [{}, { contact: "nonsense" }, { childIds: [crypto.randomUUID()] }]) {
+    const refused = await invite(guardian, { contactType: "phone", contact: "(972) 555-0147", ...rest });
+    expect([refused.status, refused.body]).toEqual([400, { error: { code: "bad_request", message: "Invite by Email Here, or Use the Website to Invite by Phone Number" } }]);
+  }
   expect(await invitationsBy(guardian)).toEqual([]);
 });
 
@@ -321,7 +335,7 @@ test("a trusted adult sees the child as the household page does, and nothing abo
     { id: adult.id, displayName: name("See Adult"), isSelf: true, actingFor: false, mayDo: [] },
     { id: child, displayName: name("See Child"), isSelf: false, actingFor: true, mayDo: ["request_rides", "view_ride_details"] },
   ]);
-  expect(seen.requests).toEqual([expect.objectContaining({ id: open.id, passengerPersonId: child, status: "open", pickupArea: AREA, seatsNeeded: null, needsApproval: false, offers: [expect.objectContaining({ id: offer, driverName: name("See Driver") })] })]);
+  expect(seen.requests).toEqual([expect.objectContaining({ id: open.id, passengerPersonId: child, status: "open", pickupArea: null, seatsNeeded: null, needsApproval: false, offers: [expect.objectContaining({ id: offer, driverName: name("See Driver") })] })]);
   expect(seen.rides).toEqual([expect.objectContaining({ id: ride, role: "rider", passengerNames: [name("See Child")], pickupLocationId: null, dropoffLocationId: null, remainingSeats: null, nextStatuses: ["cancelled"] })]);
   for (const hidden of ["See Parent", "See Sibling"]) expect(seen.text).not.toContain(name(hidden));
   // Not the exact address either.
@@ -423,8 +437,7 @@ test("a ride another family's request started, or one under way, can't be cancel
   const other = await seedFamily("Pooled Other");
   const ride = await seedRide(org, event, (await seedRequest(other.guardian, other.child, event)).id, driver.account);
   const second = await seedRequest(guardian, child, event);
-  await pool.query("insert into ride_request_assignments(ride_id,ride_request_id) values($1,$2)", [ride, second.id]);
-  await pool.query("insert into ride_passengers(ride_id,person_id,ride_request_id) values($1,$2,$3)", [ride, child, second.id]);
+  await seatInRide(ride, second.id);
   const seen = await overview(adult);
   expect(seen.rides).toEqual([expect.objectContaining({ id: ride, passengerNames: [name("Pooled Child")], nextStatuses: [] })]);
   expect(seen.text).not.toContain(name("Pooled Other"));
@@ -471,6 +484,79 @@ test("a paused or removed trusted adult loses the child at once", async () => {
     ]) expect([refused.status, refused.body]).toEqual([404, NOT_FOUND]);
   }
   expect([await statusOf("ride_requests", waiting.id), await statusOf("ride_requests", open.id), await statusOf("rides", ride)]).toEqual(["pending_approval", "open", "confirmed"]);
+});
+
+/** A carpool the helped child's request started, with the trusted adult's own child in it too. */
+async function seedSharedCarpool(who: string, family: Family, requester: Person) {
+  const event = await seedEvent(org, `${who} Practice ${runId}`);
+  const driver = await seedPerson(`${who} Driver`);
+  const own = await seedChild(`${who} Own Child`, family.adult);
+  const ride = await seedRide(org, event, (await seedRequest(requester, family.child, event)).id, driver.account);
+  await seatInRide(ride, (await seedRequest(family.adult, own, event)).id);
+  return ride;
+}
+
+for (const status of ["paused", "revoked"]) {
+  test(`a ${status} trusted adult who asked for a carpool their own child shares can't cancel it or see the other child`, async () => {
+    const who = `Shared ${status}`;
+    const family = await seedFamily(who);
+    const ride = await seedSharedCarpool(who, family, family.adult);
+    const names = [name(`${who} Child`), name(`${who} Own Child`)];
+    const before = (await overview(family.adult)).rides;
+    expect(before).toEqual([expect.objectContaining({ id: ride, nextStatuses: ["cancelled"] })]);
+    expect([...before[0].passengerNames].sort()).toEqual([...names].sort());
+
+    expect((await setStatus(family.guardian, family.grant, status)).status).toBe(200);
+    const after = await overview(family.adult);
+    expect(after.rides).toEqual([expect.objectContaining({ id: ride, passengerNames: [names[1]], nextStatuses: [] })]);
+    expect(after.text).not.toContain(names[0]);
+    const refused = await cancel(family.adult, ride);
+    expect([refused.status, refused.body]).toEqual([404, NOT_FOUND]);
+    expect(await statusOf("rides", ride)).toBe("confirmed");
+  });
+}
+
+test("a trusted adult needs to see ride details to be told whose carpool their own child shares", async () => {
+  const family = await seedFamily("Shared Unseen", ["request_rides"]);
+  await seedSharedCarpool("Shared Unseen", family, family.adult);
+  const seen = await overview(family.adult);
+  expect(seen.rides[0].passengerNames).toEqual([name("Shared Unseen Own Child")]);
+});
+
+test("a trusted adult can't cancel a carpool their own child shares once the driver has left", async () => {
+  const family = await seedFamily("Shared Late");
+  for (const [i, requester] of [family.adult, family.guardian].entries()) {
+    const ride = await seedSharedCarpool(`Shared Late ${i}`, family, requester);
+    const next = async () => (await overview(family.adult)).rides.find((r: { id: string }) => r.id === ride).nextStatuses;
+    expect(await next()).toEqual(["cancelled"]);
+    for (const status of ["driver_en_route", "arrived", "picked_up"]) {
+      await pool.query("update rides set status=$2 where id=$1", [ride, status]);
+      expect(await next()).toEqual([]);
+      const refused = await cancel(family.adult, ride);
+      expect([refused.status, refused.body]).toEqual([404, NOT_FOUND]);
+      expect(await statusOf("rides", ride)).toBe(status);
+    }
+    await pool.query("update rides set status='confirmed' where id=$1", [ride]);
+    expect((await cancel(family.adult, ride)).status).toBe(200);
+    expect(await statusOf("rides", ride)).toBe("cancelled");
+  }
+});
+
+test("a person's own rights to cancel a carpool don't stop when the driver leaves", async () => {
+  const family = await seedFamily("Own Rights");
+  const event = await seedEvent(org, `Own Rights Practice ${runId}`);
+  const driver = await seedPerson("Own Rights Driver");
+  const own = await seedChild("Own Rights Own Child", family.adult);
+  // Their own child came first, and the one they help shares the ride.
+  const first = await seedRide(org, event, (await seedRequest(family.adult, own, event)).id, driver.account);
+  await seatInRide(first, (await seedRequest(family.guardian, family.child, event)).id);
+  // A guardian who can't manage the profile, so the child isn't in their overview's people as family.
+  const second = await seedSharedCarpool("Own Rights Second", family, family.guardian);
+  await pool.query("insert into guardian_relationships(guardian_person_id,minor_person_id,can_manage_profile) values($1,$2,false)", [family.adult.id, family.child]);
+  await pool.query("update rides set status='driver_en_route' where id=any($1::uuid[])", [[first, second]]);
+  const seen = await overview(family.adult);
+  for (const ride of [first, second]) expect(seen.rides.find((r: { id: string }) => r.id === ride).nextStatuses).toEqual(["cancelled"]);
+  expect((await cancel(family.adult, first)).status).toBe(200);
 });
 
 test("a community that turned trusted adults off, and one the child isn't in, show no child", async () => {

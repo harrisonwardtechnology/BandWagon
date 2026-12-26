@@ -317,15 +317,16 @@ A trusted adult is someone outside the household whom a guardian lets help with 
 
 | Field | Needed | What It Takes |
 | --- | --- | --- |
-| `contactType` | Yes | `email` or `phone` |
-| `contact` | Yes | The email address or mobile number |
+| `contactType` | Yes | `email` |
+| `contact` | Yes | The email address |
 | `scopes` | Yes | `requestRides`, `approveRides`, `viewRideDetails` and `receiveNotifications`, with at least one true |
 | `childScope` | Yes | `all` or `selected` |
 | `childIds` | With `selected` | The person's own children from the overview's `people` |
 | `relationshipLabel` | No | One line of at most 80 characters |
 | `endsAt` | No | An ISO date and time in UTC when their access ends |
 
-- **The Link Is Never Sent.** An invitation's link holds its token, so no answer has it. `emailSent` says whether an email went out. BandWagon never texts an invitation, so for a mobile number it's always false and nobody has been told. The website shows a link to share when the invitation is made there.
+- **The Link Is Never Sent.** An invitation's link holds its token, so no answer has it. `emailSent` says whether the email went out. When it's false nobody has been told. Inviting the same person again on the website replaces the invitation and gives a link to share.
+- **By Email Only.** `phone` as the `contactType` is `bad_request` with "Invite by Email Here, or Use the Website to Invite by Phone Number". BandWagon never texts an invitation, so one made here would reach nobody. This try doesn't count toward the limit.
 - **Whose Child.** Every child named has to be one this person is a guardian of, in the header's community. Any other is `not_found`.
 - **Too Many.** The 11th try in a clock hour is `too_many_requests` with `retry-after`. Every try with a well formed body counts.
 
@@ -340,9 +341,9 @@ The overview also holds the children the person helps as an active trusted adult
 
 - **What They Can Do.** The usual ride routes work for that child, as far as `mayDo` goes: [ask for a ride](#asking-for-a-ride), approve or decline, accept an offer, and cancel. The library checks each one again. Anything else is `not_found`, as for a made-up ID, except a driver's step, which is "Only the Driver Can Do That" as for any rider.
 - **Asking.** For one seat, with no drop-off note or address, as on the website. Anything more is `bad_request`.
-- **Cancelling.** Only before the driver leaves, and only a ride the child's own request started.
+- **Cancelling.** Only before the driver leaves, and only a ride the child's own request started. That holds when the adult's own child shares the carpool too. Having asked for the ride doesn't keep the right to cancel it once access is paused or removed. A person's rights for their own family don't change.
 - **Waitlists and Exact Addresses.** The household page has neither for a trusted adult, so both are `not_found`.
-- **What's Missing.** With `view_ride_details`, the child's requests and rides are there. Without it, only the requests waiting for their answer and a short view of the ones they made. `eventId`, `seatsNeeded`, `dropoffArea`, `remainingSeats`, `pickupVerificationRequired` and the location IDs are null, because the page doesn't show them. A matched request is left out once its ride is there.
+- **What's Missing.** With `view_ride_details`, the child's requests and rides are there. Without it, only the requests waiting for their answer and a short view of the ones they made. The page draws a request as its event, its status and a button with the name of each driver who offered, so on a request `publicRef`, `eventId`, `direction`, `seatsNeeded` and `dropoffArea` are null, and so are an offer's `seatsOffered` and `proposedPickupAt`. `requestedPickupAt` and `pickupArea` are there only while the request waits for the adult's answer, when the page shows them. On a ride, `remainingSeats`, `pickupVerificationRequired` and the location IDs are null. A matched request is left out once its ride is there.
 - **Paused or Removed.** The child, their requests and their rides are gone from the next answer on, and their IDs are `not_found`, even for repeating something done before.
 - **Members Only.** The community header still has to name a community the adult belongs to. A trusted adult who isn't a member of the child's community uses the website.
 

@@ -225,9 +225,9 @@ test("a trusted adult's child, requests and rides hold only what the household p
   const overview = withChildren(helped({ requests: [helpedRequest()], rides: [helpedRide()] }));
   assert.deepEqual(overview.people.at(-1), { id: HELPED, displayName: "Harper", isSelf: false, actingFor: true, mayDo: ["request_rides", "view_ride_details"] });
   assert.deepEqual(overview.requests.slice(1), [{
-    id: HELPED_REQUEST, publicRef: "mno345", eventId: null, eventTitle: "Recital", passengerPersonId: HELPED, passengerName: "Harper", direction: "to_event", seatsNeeded: null, status: "open",
-    requestedPickupAt: AT, pickupArea: "Argyle, TX", dropoffArea: null, needsApproval: false,
-    offers: [{ id: uuid(41), driverName: "Dee Driver", status: "offered", seatsOffered: 2, proposedPickupAt: AT }],
+    id: HELPED_REQUEST, publicRef: null, eventId: null, eventTitle: "Recital", passengerPersonId: HELPED, passengerName: "Harper", direction: null, seatsNeeded: null, status: "open",
+    requestedPickupAt: null, pickupArea: null, dropoffArea: null, needsApproval: false,
+    offers: [{ id: uuid(41), driverName: "Dee Driver", status: "offered", seatsOffered: null, proposedPickupAt: null }],
   }]);
   assert.deepEqual(overview.rides.slice(2), [{
     id: HELPED_RIDE, eventTitle: "Recital", eventStartsAt: AT, status: "confirmed", role: "rider", driverName: "Dee Driver", passengerNames: ["Harper"], remainingSeats: null,
@@ -239,10 +239,14 @@ test("a request a trusted adult may approve is there once, without offers they m
   const waiting = helpedRequest({ status: "pending_approval" });
   // Without "See ride details", only the waiting list has it.
   const [alone] = withChildren(helped({ pendingApprovals: [waiting] })).requests.slice(1);
-  assert.deepEqual([alone.needsApproval, alone.offers, alone.pickupArea], [true, [], "Argyle, TX"]);
+  // The page says when and roughly where only while the adult has to decide.
+  assert.deepEqual([alone.needsApproval, alone.offers, alone.requestedPickupAt, alone.pickupArea], [true, [], AT, "Argyle, TX"]);
   const both = withChildren(helped({ pendingApprovals: [waiting], requests: [{ ...waiting, offers: [] }] })).requests.slice(1);
   assert.deepEqual(both.map((request: { id: string; needsApproval: boolean }) => [request.id, request.needsApproval]), [[HELPED_REQUEST, true]]);
-  assert.equal(withChildren(helped({ requests: [waiting] })).requests[1].needsApproval, false);
+  const [short] = withChildren(helped({ pendingApprovals: [waiting], requests: [{ id: HELPED_REQUEST, status: "pending_approval", event_title: "Recital", requested_pickup_at: at, offers: [], limitedView: true }] })).requests.slice(1);
+  assert.deepEqual([short.requestedPickupAt, short.pickupArea], [AT, "Argyle, TX"]);
+  const [undecidable] = withChildren(helped({ requests: [waiting] })).requests.slice(1);
+  assert.deepEqual([undecidable.needsApproval, undecidable.requestedPickupAt, undecidable.pickupArea], [false, null, null]);
 });
 
 test("a matched request is left to its ride, unless the short view is all the trusted adult has", () => {

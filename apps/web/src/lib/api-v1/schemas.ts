@@ -97,10 +97,10 @@ export const locationViewRequest = z.object({
   rideId: id.optional().describe("The ride the place is for. A driver has to send it."),
 }).strict();
 
-/** The same fields the website's invite form sends. */
+/** The fields of the website's invite form. The route refuses a phone number first, in words of its own. */
 export const trustedAdultInviteRequest = z.object({
-  contactType: z.enum(["email", "phone"]),
-  contact: typed(320).min(1).describe("Their email address or mobile number. No answer repeats it in full."),
+  contactType: z.enum(["email"]).describe("Inviting by phone number is only on the website."),
+  contact: typed(320).min(1).describe("Their email address. No answer repeats it in full."),
   relationshipLabel: typed(80).optional().describe("Like Grandma or Nanny."),
   scopes: z.object({
     requestRides: z.boolean().optional(),
@@ -234,23 +234,23 @@ export const rideOverviewSchema = z.object({
   }).strict()),
   requests: z.array(z.object({
     id,
-    publicRef: z.string(),
+    publicRef: z.string().nullable().describe("Null for a child the person helps."),
     eventId: id.nullable().describe("Null for a ride that isn't for an event, and always null for a child the person helps."),
     eventTitle,
     passengerPersonId: id,
     passengerName: z.string(),
-    direction,
+    direction: direction.nullable().describe("Null for a child the person helps."),
     seatsNeeded: seats.nullable().describe("Null for a child the person helps."),
     status: z.enum(["draft", "pending_approval", "open", "matched", "cancelled", "completed"]),
-    requestedPickupAt: moment.nullable(),
-    pickupArea: area,
+    requestedPickupAt: moment.nullable().describe("For a child the person helps, only while the request waits for their answer."),
+    pickupArea: area.describe("A general area, never an address. For a child the person helps, only while the request waits for their answer."),
     dropoffArea: area,
     needsApproval: z.boolean().describe("True when the request waits for approval and the person asking may give it."),
     offers: z.array(z.object({
       id,
       driverName: z.string(),
       status: z.enum(["offered", "accepted"]),
-      seatsOffered: seats,
+      seatsOffered: seats.nullable().describe("Null for a child the person helps."),
       proposedPickupAt: moment.nullable(),
     }).strict()).describe("Open offers and the accepted one. Offers that are over aren't sent."),
   }).strict()).describe("The family's own ride requests, and what a trusted adult may see of the ones for children they help."),
@@ -346,7 +346,7 @@ export const trustedAdultsResponse = z.object({
 }).strict();
 
 export const trustedAdultInviteResponse = trustedAdultsResponse.extend({
-  emailSent: z.boolean().describe("False when nobody has been told, which is always so for a mobile number. The link to share is only on the website."),
+  emailSent: z.boolean().describe("False when the email couldn't be sent, so nobody has been told. The website can make a link to share."),
 }).strict();
 
 /** The only ride answer that holds an exact address. Each view is recorded. */

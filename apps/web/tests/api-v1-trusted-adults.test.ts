@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { trustedAdultsResponse } from "../src/lib/api-v1/schemas.ts";
+import { trustedAdultInviteRequest, trustedAdultsResponse } from "../src/lib/api-v1/schemas.ts";
 import { mapTrustedAdults } from "../src/lib/api-v1/trusted-adults-map.ts";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -43,6 +43,12 @@ test("only what the household page shows is left, and it matches the schema", ()
     invitations: [{ id: uuid(20), contactHint: "g***@example.org", relationshipLabel: null, sentAt: AT, expiresAt: AT }],
     familiesHelped: [{ id: uuid(30), householdName: "The Other Family", status: "paused", mayDo, endsAt: AT }],
   });
+});
+
+test("an invitation takes an email address only", () => {
+  const invite = { contact: "gail@example.org", scopes: { requestRides: true }, childScope: "all" };
+  assert.equal(trustedAdultInviteRequest.safeParse({ ...invite, contactType: "email" }).success, true);
+  assert.equal(trustedAdultInviteRequest.safeParse({ ...invite, contactType: "phone" }).success, false);
 });
 
 test("someone who doesn't manage a household gets the families they help and nothing to manage", () => {
