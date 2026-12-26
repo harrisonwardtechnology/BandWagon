@@ -178,7 +178,7 @@ const deviceOnAccount = z.object({
   lastSeenAt: moment,
   current: z.boolean(),
   signedIn: z.boolean().describe("False when the phone has no working session left."),
-  alertsOn: z.boolean().describe("True when the phone has alerts on and has registered a push token."),
+  alertsOn: z.boolean().describe("True when the phone is signed in, has alerts on and has registered a push token."),
 }).strict();
 
 export const devicesResponse = z.object({ devices: z.array(deviceOnAccount) }).strict();

@@ -437,7 +437,7 @@ Three more rules apply to every answer. Events for a group and private events ar
 
 ## Phones on an Account
 
-`GET /api/v1/devices` lists the account's phones, newest first, with each one's name, platform, app version, when it was added and when it was last seen. `current` marks the phone that's asking. `signedIn` is false when the phone has no working session left: every one is revoked, expired or unused for too long. Such a phone stays listed until it's removed. `alertsOn` is true when the phone has alerts on and has registered a push token.
+`GET /api/v1/devices` lists the account's phones, newest first, with each one's name, platform, app version, when it was added and when it was last seen. `current` marks the phone that's asking. `signedIn` is false when the phone has no working session left: every one is revoked, expired or unused for too long. Such a phone stays listed until it's removed. `alertsOn` is true when the phone is signed in, has alerts on and has registered a push token.
 
 `DELETE /api/v1/devices/{id}` removes a phone, which signs that phone out. It can be the phone that's asking. Someone else's phone and one that doesn't exist get the same `not_found` answer.
 
@@ -447,10 +447,10 @@ The website does the same from **Settings, Security**, under **Your Phones**, so
 
 ### Alerts on a Phone
 
-`PUT /api/v1/devices/current/push-token` with `{ "token": "...", "environment": "production" }` turns alerts on for the phone that's asking. The token is the one Apple gave the app, as 64 to 200 lowercase hex characters, and `environment` is `production` or `sandbox`. `DELETE` on the same path turns alerts off and forgets the token. Both answer with `{ "device": ... }`, the phone as the list shows it. Nothing is sent to Apple yet. These routes only keep the token.
+`PUT /api/v1/devices/current/push-token` with `{ "token": "...", "environment": "production" }` turns alerts on for the phone that's asking. The token is the one Apple gave the app, as 64 to 200 lowercase hex characters, and `environment` is `production` or `sandbox`. `DELETE` on the same path turns alerts off and forgets the token. Both answer with `{ "device": ... }`, the phone as the list shows it. Nothing is sent to Apple yet. These routes only keep the token. They're for iPhones: any other kind of phone gets `bad_request` with "Alerts on This Kind of Phone Are Not Ready Yet", and nothing is stored.
 
 - **One Phone, One Token.** Apple gives an iPhone the same token whoever is signed in. When a second account registers it, the first account's phone loses it and its alerts are off, in the same step.
-- **It Ends With the Sign-In.** The token is cleared when the phone signs out, when it's removed in the app or on the website, when a guardian turns off a student's sign-in or ends consent, and when the account is deleted. When a sign-in expires or isn't used for too long, the hourly privacy upkeep clears it. Until that runs, the row still holds the token, so anything that sends alerts has to check for a working session first.
+- **It Ends With the Sign-In.** The token is cleared when the phone signs out, when it's removed in the app or on the website, when a guardian turns off a student's sign-in or ends consent, and when the account is deleted. Deleting the account of the guardian who gave a student's only consent signs the student out and clears their token too. When a sign-in expires or isn't used for too long, the hourly privacy upkeep clears it. Until that runs, the row still holds the token, so anything that sends alerts has to check for a working session first.
 - **It's Never Shown.** No answer, export, log, report or audit row holds a token. The data export lists `alertsOn` for each phone.
 
 ## The Account's Data and Deletion

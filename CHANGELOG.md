@@ -5,6 +5,7 @@
 ### BandWagon for iPhone: Alerts
 
 - **A Phone's Push Token.** The app can turn alerts on for its own iPhone with `PUT /api/v1/devices/current/push-token` and off with `DELETE`. Migration `066_app_device_push.sql` keeps Apple's token on the phone's row, one phone for each token. It's cleared when the phone signs out, is removed, loses its sign-in or its account is deleted, and when another account registers the same iPhone. No answer, export or log holds it. Your Phones on the website and the data export show whether alerts are on. Nothing is sent to Apple yet. `docs/API-V1.md`.
+- **A Student Is Signed Out With the Last Consent.** Deleting the account of the guardian who gave a student's only consent now signs the student out everywhere, as ending that consent already did.
 
 ### BandWagon for iPhone: Rides in the App
 

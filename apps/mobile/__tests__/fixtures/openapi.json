@@ -1355,7 +1355,7 @@
                           },
                           "alertsOn": {
                             "type": "boolean",
-                            "description": "True when the phone has alerts on and has registered a push token."
+                            "description": "True when the phone is signed in, has alerts on and has registered a push token."
                           }
                         },
                         "required": [
@@ -1576,7 +1576,7 @@
                         },
                         "alertsOn": {
                           "type": "boolean",
-                          "description": "True when the phone has alerts on and has registered a push token."
+                          "description": "True when the phone is signed in, has alerts on and has registered a push token."
                         }
                       },
                       "required": [
@@ -1690,7 +1690,7 @@
                         },
                         "alertsOn": {
                           "type": "boolean",
-                          "description": "True when the phone has alerts on and has registered a push token."
+                          "description": "True when the phone is signed in, has alerts on and has registered a push token."
                         }
                       },
                       "required": [

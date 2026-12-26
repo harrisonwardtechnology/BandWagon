@@ -15,7 +15,7 @@ export type V1Device = {
   current: boolean;
   /** False when the phone has no working session left. It stays listed until it's removed. */
   signedIn: boolean;
-  /** True when alerts are on and there's a push token to send them to. The token itself is never in an answer. */
+  /** True when the phone is signed in, has alerts on and has a push token to send them to. The token itself is never in an answer. */
   alertsOn: boolean;
 };
 
@@ -51,7 +51,7 @@ export async function listDevices(identity: SessionIdentity): Promise<V1Device[]
     lastSeenAt: row.last_seen_at.toISOString(),
     current: row.current,
     signedIn: row.signed_in,
-    alertsOn: row.alerts_on,
+    alertsOn: row.signed_in && row.alerts_on,
   }));
 }
 

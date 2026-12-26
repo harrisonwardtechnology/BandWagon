@@ -9,6 +9,7 @@ import { getDb } from "@/lib/db";
 
 export type PushToken = { token: string; environment: "production" | "sandbox" };
 
+const notAnIphone = () => new V1Problem("bad_request", "Alerts on This Kind of Phone Are Not Ready Yet");
 const signedOut = () => new V1Problem("not_signed_in", "Sign in to keep going.");
 
 /**
@@ -24,10 +25,13 @@ async function changeCurrentDevice(identity: SessionIdentity, change: (client: P
     await client.query("BEGIN");
     // The session first, then devices: the same order as sign-out and removal.
     const session = await client.query(
-      `select device_id from auth_sessions where id=$1 and user_account_id=$2 and device_id is not null and revoked_at is null for update`,
+      `select s.device_id,d.platform from auth_sessions s join app_devices d on d.id=s.device_id
+        where s.id=$1 and s.user_account_id=$2 and s.revoked_at is null for update of s`,
       [identity.sessionId,identity.userAccountId]
     );
     if (!session.rowCount) throw signedOut();
+    // The token is Apple's, so only an iPhone has one.
+    if (session.rows[0].platform !== "ios") throw notAnIphone();
     await change(client, session.rows[0].device_id);
     await client.query("COMMIT");
   } catch (error) {
@@ -71,6 +75,11 @@ export async function clearPushToken(identity: SessionIdentity): Promise<V1Devic
 
 /** Forgets the token of every phone a person has. For code that has just ended all of their sessions, in the same transaction. */
 export async function clearPushTokensOf(client: Pick<PoolClient, "query">, personId: string) {
+  // Locked in ID order, the same as registering and the upkeep job, so none of them can deadlock.
+  await client.query(
+    `select 1 from app_devices where user_account_id in(select id from user_accounts where person_id=$1) and apns_token is not null order by id for update`,
+    [personId]
+  );
   await client.query(
     `update app_devices set apns_token=null,apns_environment=null,apns_token_updated_at=null,alerts_enabled=false
       where user_account_id in(select id from user_accounts where person_id=$1) and apns_token is not null`,

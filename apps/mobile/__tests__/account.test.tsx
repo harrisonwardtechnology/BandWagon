@@ -75,6 +75,7 @@ const phone = (id: string, label: string, more: object = {}) => ({
   lastSeenAt: "2026-01-02T00:00:00.000Z",
   current: false,
   signedIn: true,
+  alertsOn: false,
   ...more,
 });
 const THIS = phone("this", "iPhone 17", { current: true });

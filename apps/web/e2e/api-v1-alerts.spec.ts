@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { test, expect, request, type APIRequestContext } from "@playwright/test";
 import { deviceResponse, devicesResponse } from "../src/lib/api-v1/schemas";
+import { clearPushTokensOf } from "../src/lib/api-v1/push-token";
 import { setManagedStudentAccountAccess, updateManagedStudentSettings } from "../src/lib/onboarding";
 import { processPrivacyMaintenance } from "../src/lib/privacy-maintenance";
 import { bearer, createV1Seeds } from "./v1-seeds";
@@ -238,6 +239,87 @@ test("deleting the account leaves no token", async () => {
   expect((await pool.query("select 1 from user_accounts where id=$1", [phone.account])).rowCount).toBe(0);
   expect(await storedOn(phone.deviceId)).toBeUndefined();
   expect(await holders(phone.pushToken)).toEqual([]);
+});
+
+test("deleting the account of a guardian who gave a student's only consent signs the student out and leaves no token", async () => {
+  const locked = await seedStudentPhone("Only Consent");
+  const kept = await seedStudentPhone("Two Consents");
+  for (const { parentId, studentId } of [locked, kept]) {
+    // A second guardian who can manage the student and the household, so nothing blocks the deletion.
+    const secondId = await personIdFor(await seedAccount(`Second Guardian ${studentId} ${runId}`, org));
+    await pool.query("insert into household_members(household_id,person_id,household_role,can_manage_household) select household_id,$2,'manager',true from people where id=$1", [parentId, secondId]);
+    await pool.query("insert into guardian_relationships(guardian_person_id,minor_person_id) values($1,$2)", [secondId, studentId]);
+    if (studentId === kept.studentId) await pool.query("insert into guardian_consents(minor_person_id,guardian_person_id,consent_type,status) values($1,$2,'platform_minor_use','active')", [studentId, secondId]);
+    const email = await pool.query("insert into emails(person_id,normalized_email,visibility) values($1,$2,'hidden') returning id", [studentId, `${crypto.randomUUID()}@example.invalid`]);
+    await pool.query("insert into managed_student_account_access(person_id,login_email_id,enabled,authorized_by_guardian_person_id,authorized_at) values($1,$2,true,$3,now())", [studentId, email.rows[0].id, parentId]);
+    const parent = await seedAppSession((await pool.query("select id from user_accounts where person_id=$1", [parentId])).rows[0].id);
+    const asked = await api.post("/api/v1/account/deletion", { headers: bearer(parent.token), data: { confirmation: "DELETE MY ACCOUNT" } });
+    expect(asked.status()).toBe(200);
+    await pool.query("update privacy_requests set scheduled_for=now()-interval '1 minute' where person_id=$1", [parentId]);
+  }
+  await processPrivacyMaintenance();
+  for (const { parentId } of [locked, kept]) expect((await pool.query("select status from people where id=$1", [parentId])).rows[0].status).toBe("deleted");
+
+  const endedAt = async (deviceId: string) => (await pool.query("select revoked_at from auth_sessions where device_id=$1", [deviceId])).rows[0].revoked_at;
+  expect(await endedAt(locked.deviceId)).not.toBeNull();
+  expect(await storedOn(locked.deviceId)).toEqual(NOTHING_STORED);
+  expect(await endedAt(kept.deviceId)).toBeNull();
+  expect((await storedOn(kept.deviceId)).alerts_enabled).toBe(true);
+  expect((await api.get("/api/v1/devices", { headers: bearer(kept.token) })).status()).toBe(200);
+});
+
+test("a phone whose sign-in ran out doesn't show alerts on, even while its token waits to be cleared", async () => {
+  const expired = await seedPhoneWithAlerts("Ran Out");
+  const asking = await seedAppSession(expired.account, "Asking iPhone");
+  const web = webCookie((await seedWebSession(expired.account)).token);
+  for (const change of ["expires_at=now()-interval '1 minute'", "expires_at=now()+interval '1 day',last_seen_at=now()-interval '400 days'"]) {
+    await pool.query(`update auth_sessions set ${change} where device_id=$1`, [expired.deviceId]);
+    expect(await holders(expired.pushToken)).toEqual([expired.deviceId]);
+    for (const res of [await api.get("/api/v1/devices", { headers: bearer(asking.token) }), await api.get("/api/auth/devices", { headers: web })]) {
+      expect((await res.json()).devices.find((d: { id: string }) => d.id === expired.deviceId)).toMatchObject({ signedIn: false, alertsOn: false });
+    }
+    const exported = await (await api.get("/api/v1/account/export", { headers: bearer(asking.token) })).json();
+    expect(exported.appDevices.map((d: { alertsOn: boolean }) => d.alertsOn)).toEqual([false, false]);
+  }
+});
+
+test("a phone that isn't an iPhone can't turn alerts on or off, and stores nothing", async () => {
+  const phone = await seedPhone("Android Parent");
+  await pool.query("update app_devices set platform='android' where id=$1", [phone.deviceId]);
+  await pool.query("update auth_sessions set client_kind='android' where device_id=$1", [phone.deviceId]);
+  for (const res of [await register(phone, newPushToken()), await api.delete(PATH, { headers: bearer(phone.token) })]) {
+    expect(res.status()).toBe(400);
+    expect(await res.json()).toEqual({ error: { code: "bad_request", message: "Alerts on This Kind of Phone Are Not Ready Yet" } });
+  }
+  expect(await storedOn(phone.deviceId)).toEqual(NOTHING_STORED);
+});
+
+test("clearing a person's tokens locks their phones in ID order, the same as registering", async () => {
+  const account = await seedAccount(`Two Phones ${runId}`, org);
+  // The higher ID is stored first, so taking them as they come would lock it first.
+  const tail = crypto.randomUUID().slice(8);
+  const [higher, lower] = [`ffffffff${tail}`, `00000000${tail}`];
+  for (const id of [higher, lower]) await pool.query("insert into app_devices(id,user_account_id,platform,label,apns_token,apns_environment,alerts_enabled) values($1,$2,'ios','Test iPhone',$3,'production',true)", [id, account, newPushToken()]);
+  const holder = await pool.connect();
+  const clearing = await pool.connect();
+  let cleared: Promise<unknown> | null = null;
+  try {
+    await holder.query("BEGIN");
+    await holder.query("select 1 from app_devices where id=$1 for update", [lower]);
+    await clearing.query("BEGIN");
+    const { pid } = (await clearing.query("select pg_backend_pid() as pid")).rows[0];
+    cleared = clearPushTokensOf(clearing, await personIdFor(account));
+    await expect.poll(async () => (await pool.query("select wait_event_type from pg_stat_activity where pid=$1", [pid])).rows[0].wait_event_type).toBe("Lock");
+    // It waits for the lower one without holding the higher one.
+    await holder.query("select 1 from app_devices where id=$1 for update nowait", [higher]);
+  } finally {
+    await holder.query("ROLLBACK");
+    await cleared;
+    await clearing.query("COMMIT");
+    holder.release();
+    clearing.release();
+  }
+  for (const id of [higher, lower]) expect(await storedOn(id)).toEqual(NOTHING_STORED);
 });
 
 test("the push token routes need an app sign-in", async () => {

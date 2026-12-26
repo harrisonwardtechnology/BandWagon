@@ -1,3 +1,4 @@
+import { clearPushTokensOf } from "@/lib/api-v1/push-token";
 import { getDb } from "@/lib/db";
 import { deletePrivateObject } from "@/lib/object-storage";
 import { getAccountDeletionBlockers } from "@/lib/privacy";
@@ -402,7 +403,34 @@ async function anonymizeAccount(request: any) {
     await client.query(`update event_intake_drafts set reviewed_by_person_id=null where reviewed_by_person_id=$1`, [row.person_id]);
     await client.query(`update events set created_by_person_id=null where created_by_person_id=$1`, [row.person_id]);
     await client.query(`delete from organization_join_events where person_id=$1`, [row.person_id]);
+    // Managed students this person consented for. Locked as a consent change locks
+    // them, so two guardians leaving at once can't each count on the other.
+    const students = await client.query(
+      `select p.id from people p
+        where p.id<>$1 and p.person_type='minor'
+          and exists(select 1 from managed_student_account_access msa where msa.person_id=p.id)
+          and exists(select 1 from guardian_consents gc
+                      where gc.minor_person_id=p.id and gc.guardian_person_id=$1 and gc.consent_type='platform_minor_use' and gc.status='active')
+        order by p.id for update`,
+      [row.person_id]
+    );
     await client.query(`delete from guardian_consents where guardian_person_id=$1 or minor_person_id=$1`, [row.person_id]);
+    // A student left without any consent can't sign in, so they're signed out everywhere, the same as when a guardian ends the last one.
+    const lockedOut = await client.query(
+      `select p.id from people p
+        where p.id=any($1::uuid[])
+          and not exists(select 1 from guardian_consents gc
+                          where gc.minor_person_id=p.id and gc.consent_type='platform_minor_use' and gc.status='active')
+        order by p.id`,
+      [students.rows.map((student: { id: string }) => student.id)]
+    );
+    // Every session before any phone, the same order as signing out.
+    await client.query(
+      `update auth_sessions set revoked_at=now()
+        where user_account_id in(select id from user_accounts where person_id=any($1::uuid[])) and revoked_at is null`,
+      [lockedOut.rows.map((student: { id: string }) => student.id)]
+    );
+    for (const student of lockedOut.rows) await clearPushTokensOf(client,student.id);
     await client.query(`delete from guardian_relationships where guardian_person_id=$1 or minor_person_id=$1`, [row.person_id]);
     await client.query(`delete from household_delegate_children where child_person_id=$1`, [row.person_id]);
     await client.query(`update household_delegates set status='revoked',revoked_at=coalesce(revoked_at,now()),updated_at=now() where delegate_person_id=$1 and status<>'revoked'`, [row.person_id]);
