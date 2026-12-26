@@ -42,6 +42,8 @@ export const strings = {
   notNow: "Not Now",
   passkeyAdded: "Passkey Added",
   signInAgainToAddPasskey: "Sign In Again to Add a Passkey",
+  passkeyNeedsFaceId:
+    "A passkey needs Face ID. Turn on Face ID for BandWagon in the iPhone's Settings app, or sign in with a code instead.",
   tabHome: "Home",
   tabRides: "Rides",
   tabPass: "Pass",

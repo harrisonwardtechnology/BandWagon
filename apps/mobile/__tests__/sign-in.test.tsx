@@ -400,6 +400,29 @@ test("closing the sheet while adding a passkey shows no error", async () => {
   expect(button(t("addPasskey"))).toBeTruthy();
 });
 
+/** What react-native-passkeys rejects with before any sheet when Face ID can't be used (BiometricException). */
+const noFaceId = () =>
+  Object.assign(new Error("Calling the 'get' function has failed\n→ Caused by: Biometrics must be enabled"), { code: "ERR_BIOMETRIC" });
+const NEEDS_FACE_ID =
+  "A passkey needs Face ID. Turn on Face ID for BandWagon in the iPhone's Settings app, or sign in with a code instead.";
+
+test("signing in with a passkey when Face ID can't be used says what to do", async () => {
+  passkeys.get.mockRejectedValue(noFaceId());
+  await start();
+  await press(t("passkeyButton"));
+  expect((await screen.findByRole("alert")).props.children).toBe(NEEDS_FACE_ID);
+});
+
+test("adding the offered passkey when Face ID can't be used says what to do", async () => {
+  passkeys.create.mockRejectedValue(noFaceId());
+  await signInByCode();
+  await press(t("addPasskey"));
+  expect((await screen.findByRole("alert")).props.children).toBe(NEEDS_FACE_ID);
+  // Not Now still closes it.
+  await press(t("notNow"));
+  expect(screen.queryByRole("button", { name: t("addPasskey") })).toBeNull();
+});
+
 test("the fields suit what's typed in them", async () => {
   await start();
   expect(addressField().props).toMatchObject({ keyboardType: "email-address", autoCapitalize: "none", autoCorrect: false });

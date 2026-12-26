@@ -248,6 +248,19 @@ test("a cancelled passkey sheet shows nothing", async () => {
   expect(screen.queryByText(t("passkeyAdded"))).toBeNull();
 });
 
+test("adding a passkey when Face ID can't be used says what to do", async () => {
+  // The code react-native-passkeys gives its BiometricException.
+  create.mockRejectedValue(Object.assign(new Error("Biometrics must be enabled"), { code: "ERR_BIOMETRIC" }));
+  await open("/account/passkeys");
+  await press(t("addPasskey"));
+  expect(
+    await screen.findByText(
+      "A passkey needs Face ID. Turn on Face ID for BandWagon in the iPhone's Settings app, or sign in with a code instead.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText(t("passkeyAdded"))).toBeNull();
+});
+
 test("Download My Data writes the file, shares it and deletes it", async () => {
   let shared: string | undefined;
   shareAsync.mockImplementation(async (uri: string) => void (shared = mockFiles.get(uri)));

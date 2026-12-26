@@ -15,8 +15,17 @@ export function isRefusal(error: unknown): boolean {
   return error instanceof ApiError && ["bad_request", "not_signed_in"].includes(error.problem.code);
 }
 
+/**
+ * react-native-passkeys rejects with this before any sheet shows when Face ID isn't
+ * set up, or is turned off for BandWagon. Its BiometricException, named by Expo.
+ */
+const FACE_ID_UNUSABLE = "ERR_BIOMETRIC";
+
 export function signInMessage(error: unknown): string {
-  if (!(error instanceof ApiError)) return t("somethingWentWrong");
+  if (!(error instanceof ApiError)) {
+    const { code } = (error ?? {}) as { code?: unknown };
+    return t(code === FACE_ID_UNUSABLE ? "passkeyNeedsFaceId" : "somethingWentWrong");
+  }
   if (isRefusal(error)) return t("signInRefused");
   const { code, message, retryAfterSeconds } = error.problem;
   if (code === "too_many_requests") return t("tooManyTries").replace("{wait}", waitText(retryAfterSeconds));
