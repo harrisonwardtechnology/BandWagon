@@ -404,9 +404,9 @@ Ride routes are made with `rideRoute(...)` in `src/lib/api-v1/ride-route.ts`, wh
 - **Safe to Send Again.** Each write says how it answers a repeat with the same `Idempotency-Key` (`src/lib/api-v1/repeats.ts`), and calls `wrote()` right after the library made the write, before it reads the answer. See [Sending a Write Again](#sending-a-write-again).
 - **A Limit on Writes.** An account can make 60 ride writes a minute, on top of the general limit. After that the answer is `too_many_requests` with `retry-after`.
 
-## Checks v1 Adds on Top of the Website
+## Checks Every Ride Route Makes
 
-The library behind these routes trusts the website's pages not to show a button that shouldn't be there. A request to the API can hold anything, so v1 makes those checks itself.
+A request to the API can hold anything, so each v1 ride route makes these checks itself, on the server, before it calls the ride library. Each one matches what a page of the website offers, so the app and the website stay in step. When one of those pages changes, change its row here and the check behind it.
 
 First, **your own IDs only**: every ride route finds the ID it was sent in the caller's own overview for the header's community, and the trusted adult routes find theirs in the caller's own household or grants. Anything else is `not_found` before the library is called. After that, each of these keeps v1 to what one page of the website offers:
 
@@ -423,7 +423,7 @@ First, **your own IDs only**: every ride route finds the ID it was sent in the c
 | A trusted adult can't see an exact address | Household, `/app/household` |
 | An invitation names only children this person is a guardian of, in the header's community | Household, `/app/household` |
 
-Three rules are v1's own. Events for a group and private events aren't shown to anyone, an invitation by phone number is refused because its link is only on the website, and a driver gets the exact addresses only while the ride is on.
+Three more rules apply to every answer. Events for a group and private events aren't shown to anyone, an invitation by phone number is refused because its link is only on the website, and a driver gets the exact addresses only while the ride is on.
 
 `POST /api/v1/trusted-adults/{id}/leave` is part of the pinned surface like every route in the [list](#routes): it's in the OpenAPI document, and its path, method and answer don't change in version 1.
 
