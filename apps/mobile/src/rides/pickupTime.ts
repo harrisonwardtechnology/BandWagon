@@ -2,13 +2,24 @@
 import type { RideOverview } from "../api/types";
 import { eventDay } from "../home/dashboard";
 
-/** The event's start, or noon on its day when it lasts all day. With no event, the next full hour. */
+const FIVE_MINUTES = 5 * 60 * 1000;
+
+/** The event's start, or noon on its day when it lasts all day. */
+function eventStart({ startsAt, allDay }: { startsAt: string; allDay: boolean }): Date {
+  if (!allDay) return new Date(startsAt);
+  const day = eventDay(startsAt);
+  day.setHours(12);
+  return day;
+}
+
+/**
+ * Where the picker starts: the event, or the next full hour with no event. A start
+ * that has passed becomes now, on the next five minutes so there's time to ask.
+ */
 export function startingPickup(event: RideOverview["events"][number] | undefined, now = new Date()): Date {
   if (event?.startsAt) {
-    if (!event.allDay) return new Date(event.startsAt);
-    const day = eventDay(event.startsAt);
-    day.setHours(12);
-    return day;
+    const start = eventStart({ startsAt: event.startsAt, allDay: event.allDay });
+    return start > now ? start : new Date(Math.ceil((now.getTime() + 1) / FIVE_MINUTES) * FIVE_MINUTES);
   }
   const next = new Date(now);
   next.setHours(now.getHours() + 1, 0, 0, 0);

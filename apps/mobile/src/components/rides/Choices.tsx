@@ -9,8 +9,10 @@ type Props<T> = {
   name: string;
   /** The words above the buttons. */
   label?: string;
-  options: { value: T; label: string }[];
-  value: T;
+  /** `spoken` is for VoiceOver, when the words on the button don't say enough on their own. */
+  options: { value: T; label: string; spoken?: string }[];
+  /** Undefined when nothing is picked. */
+  value: T | undefined;
   onChange: (value: T) => void;
 };
 
@@ -26,7 +28,7 @@ export function Choices<T extends string | number | null>({ name, label, options
             <Pressable
               key={String(option.value)}
               accessibilityRole="button"
-              accessibilityLabel={option.label}
+              accessibilityLabel={option.spoken ?? option.label}
               accessibilityState={{ selected: picked }}
               onPress={() => onChange(option.value)}
               style={[styles.choice, { borderColor: colors.accent }, picked && { backgroundColor: colors.accent }]}

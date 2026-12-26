@@ -7,6 +7,7 @@ import { StyleSheet, Text } from "react-native";
 
 import { Choices } from "../../../components/rides/Choices";
 import { PersonPicker, ridersToAskFor } from "../../../components/rides/PersonPicker";
+import { seatsText } from "../../../components/rides/RequestCard";
 import { RidesProblem } from "../../../components/rides/RidesProblem";
 import { Body, Busy, Button, ErrorText, Field, Screen, useColors } from "../../../components/ui";
 import { upcomingEvents } from "../../../home/dashboard";
@@ -33,8 +34,10 @@ function AskForm({ startEventId }: { startEventId: string | null }) {
   const navigation = useNavigation();
   const { overview, state, refresh } = useRides();
   const { run, busy, words } = useRideAction();
-  const [riderId, setRiderId] = useState<string | null>(null);
-  const [eventId, setEventId] = useState(startEventId);
+  // For both, undefined is the start for a rider and "choose again" for an event.
+  // Null is "choose again" for a rider and "another trip" for an event.
+  const [riderId, setRiderId] = useState<string | null | undefined>(undefined);
+  const [eventId, setEventId] = useState<string | null | undefined>(startEventId);
   const [direction, setDirection] = useState<AskForRideInput["direction"] | null>(null);
   const [seats, setSeats] = useState(1);
   const [timed, setTimed] = useState(false);
@@ -44,25 +47,37 @@ function AskForm({ startEventId }: { startEventId: string | null }) {
   const [pickupNote, setPickupNote] = useState("");
   const [dropoffAddress, setDropoffAddress] = useState("");
   const [dropoffNote, setDropoffNote] = useState("");
+  const [passed, setPassed] = useState(false);
   const colors = useColors();
 
   const events = upcomingEvents(overview?.events ?? []);
   const event = events.find((one) => one.id === eventId);
   const riders = ridersToAskFor(overview?.people ?? []);
-  const rider = riders.find((one) => one.id === riderId) ?? riders[0];
+  // The form never puts one choice in another's place. A rider is picked for the
+  // person only when the form opens, and a choice that's gone has to be made again.
+  if (overview) {
+    if (riderId === undefined && riders.length) setRiderId(riders[0].id);
+    else if (riderId && !riders.some((one) => one.id === riderId)) setRiderId(null);
+    if (eventId && !event) setEventId(undefined);
+  }
+  const rider = riders.find((one) => one.id === riderId);
   // A trusted adult asks for one seat, with no drop-off details.
   const helped = rider?.actingFor === true;
-  const going = direction ?? (event ? "to_event" : "other");
-  const pickup = timed ? (picked ?? startingPickup(event)) : null;
+  // Still an event's direction while the event is being chosen again.
+  const going = direction ?? (eventId === null ? "other" : "to_event");
+  const pickup = timed ? (picked ?? (eventId === undefined ? null : startingPickup(event))) : null;
 
   const ask = async () => {
-    if (!rider) return;
+    if (!rider || eventId === undefined) return;
+    const requestedPickupAt = pickup ? pickupIso(pickup) : undefined;
+    if (requestedPickupAt && requestedPickupAt < pickupIso(new Date())) return setPassed(true);
+    setPassed(false);
     const input: AskForRideInput = {
       passengerPersonId: rider.id,
       eventId: event?.id,
       direction: going,
       seatsNeeded: helped ? undefined : seats,
-      requestedPickupAt: pickup ? pickupIso(pickup) : undefined,
+      requestedPickupAt,
       pickupAddress: filled(pickupAddress),
       pickupNote: filled(pickupNote),
       dropoffAddress: helped ? undefined : filled(dropoffAddress),
@@ -77,25 +92,34 @@ function AskForm({ startEventId }: { startEventId: string | null }) {
     <Screen testID="ask-scroll" top>
       {!overview ? (
         <RidesProblem state={state} onRetry={() => void refresh()} />
-      ) : !rider ? (
+      ) : !riders.length ? (
         <Body>{t("nobodyToAsk")}</Body>
       ) : (
         <>
-          <PersonPicker riders={riders} value={rider.id} onChange={setRiderId} />
+          <PersonPicker riders={riders} value={rider?.id} onChange={setRiderId} />
+          <ErrorText message={riderId === null ? t("chooseRiderAgain") : null} />
           <Choices
             name="event"
             label={t("eventLabel")}
             options={[
               ...events.map((one) => ({ value: one.id as string | null, label: one.title })),
-              { value: null, label: t("directionOther") },
+              { value: null, label: t("directionOther"), spoken: t("anotherTripNoEvent") },
             ]}
-            value={event?.id ?? null}
-            onChange={setEventId}
+            value={eventId}
+            onChange={(id) => {
+              setPassed(false);
+              setEventId(id);
+            }}
           />
+          <ErrorText message={eventId === undefined ? t("chooseEventAgain") : null} />
           <Choices
             name="direction"
             label={t("directionLabel")}
-            options={DIRECTIONS.map((value) => ({ value, label: directionLabel(value) }))}
+            options={DIRECTIONS.map((value) => ({
+              value,
+              label: directionLabel(value),
+              spoken: value === "other" ? t("anotherTripDirection") : undefined,
+            }))}
             value={going}
             onChange={setDirection}
           />
@@ -103,12 +127,14 @@ function AskForm({ startEventId }: { startEventId: string | null }) {
             <Choices
               name="seats"
               label={t("seatsLabel")}
-              options={SEATS.map((value) => ({ value, label: String(value) }))}
+              options={SEATS.map((value) => ({ value, label: String(value), spoken: seatsText(value) }))}
               value={seats}
               onChange={setSeats}
             />
           )}
-          {pickup ? (
+          {!timed ? (
+            <Button label={t("addPickupTime")} onPress={() => setTimed(true)} plain />
+          ) : pickup ? (
             <>
               <Body>{rideDayAndTime(pickup.toISOString())}</Body>
               <DateTimePicker
@@ -116,21 +142,24 @@ function AskForm({ startEventId }: { startEventId: string | null }) {
                 mode="datetime"
                 display="inline"
                 value={pickup}
+                minimumDate={new Date()}
                 accentColor={colors.accent}
-                onValueChange={(_change, at) => setPicked(at)}
+                onValueChange={(_change, at) => {
+                  setPassed(false);
+                  setPicked(at);
+                }}
               />
               <Button
                 label={t("removePickupTime")}
                 onPress={() => {
+                  setPassed(false);
                   setTimed(false);
                   setPicked(null);
                 }}
                 plain
               />
             </>
-          ) : (
-            <Button label={t("addPickupTime")} onPress={() => setTimed(true)} plain />
-          )}
+          ) : null}
           <Field
             label={t("pickupAddress")}
             value={pickupAddress}
@@ -155,9 +184,13 @@ function AskForm({ startEventId }: { startEventId: string | null }) {
               <Field label={t("dropoffNote")} value={dropoffNote} onChangeText={setDropoffNote} maxLength={500} />
             </>
           )}
-          <ErrorText message={words} />
+          <ErrorText message={passed ? t("pickupTimePassed") : words} />
           <Busy busy={busy} />
-          <Button label={t("askForRide")} onPress={() => void ask()} disabled={busy} />
+          <Button
+            label={t("askForRide")}
+            onPress={() => void ask()}
+            disabled={busy || !rider || eventId === undefined}
+          />
         </>
       )}
     </Screen>

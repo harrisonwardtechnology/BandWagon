@@ -5,6 +5,7 @@ import { AccessibilityInfo, Alert, AppState } from "react-native";
 
 import type { RideOverview } from "../src/api/types";
 import { rideDayAndTime } from "../src/rides/format";
+import { refreshRides } from "../src/rides/store";
 import { t } from "../src/strings";
 import { event, overview, request, ride, type Part } from "../test-support/rides";
 
@@ -215,13 +216,14 @@ describe("asking for a ride", () => {
     const app = await askForm(/Band Practice/);
     expect(app.getPathname()).toBe("/rides/ask");
     await choose("rider", "Test Child");
-    await choose("seats", "2");
+    await choose("seats", "2 Seats");
     await press(t("addPickupTime"));
     await pick(eventDayAt(17, 30, 42));
     expect(screen.getByText(rideDayAndTime(eventDayAt(17, 30).toISOString()))).toBeTruthy();
     await type(t("pickupAddress"), "  1 Test Way  ");
     await type(t("pickupNote"), "Side door");
-    expect(screen.getAllByText(t("addressPrivate"))).toHaveLength(2);
+    // The same words under the pickup and the drop-off address.
+    expect(screen.getAllByText("Sent Once and Not Shown Here Again. Your Matched Driver Can See It.")).toHaveLength(2);
     await press(t("askForRide"));
     await waitFor(() => expect(app.getPathname()).toBe("/rides"));
     expect(sent).toHaveLength(1);
@@ -319,6 +321,100 @@ describe("asking for a ride", () => {
     expect(sent[0].body).not.toHaveProperty("requestedPickupAt");
   });
 
+  const asking = () => button(t("askForRide")).props.accessibilityState;
+  const picked = (group: string) =>
+    within(screen.getByTestId(`choices-${group}`)).queryAllByRole("button", { selected: true });
+  const refresh = (next: Partial<RideOverview>) => {
+    now = { ...now, ...next };
+    return act(async () => void (await refreshRides("north")));
+  };
+
+  test("never asks for someone else when the chosen rider is gone", async () => {
+    await askForm();
+    await choose("rider", "Test Child");
+    await type(t("pickupAddress"), "1 Test Way");
+    await refresh({ people: [PARENT] });
+    expect(picked("rider")).toHaveLength(0);
+    expect(screen.getByText("Choose Who the Ride Is For Again")).toBeTruthy();
+    expect(asking()).toMatchObject({ disabled: true });
+    await press(t("askForRide"));
+    expect(sent).toHaveLength(0);
+    // Coming back doesn't pick them again by itself.
+    await refresh({ people: [PARENT, CHILD] });
+    expect(picked("rider")).toHaveLength(0);
+    await choose("rider", "Test Parent");
+    expect(screen.queryByText("Choose Who the Ride Is For Again")).toBeNull();
+    await press(t("askForRide"));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].body).toMatchObject({ passengerPersonId: "me", pickupAddress: "1 Test Way" });
+  });
+
+  test("never turns a ride to an event into another trip when the event is gone", async () => {
+    await askForm(/Band Practice/);
+    await press(t("addPickupTime"));
+    await refresh({ events: [] });
+    expect(picked("event")).toHaveLength(0);
+    // Nothing else moves to stand in for it.
+    expect(picked("direction").map((one) => one.props.accessibilityLabel)).toEqual([t("directionToEvent")]);
+    expect(screen.queryByTestId("pickup-picker")).toBeNull();
+    expect(screen.getByText("That Event Is No Longer Listed. Choose Again.")).toBeTruthy();
+    expect(asking()).toMatchObject({ disabled: true });
+    await press(t("askForRide"));
+    expect(sent).toHaveLength(0);
+    await choose("event", "Another Trip, Not for an Event");
+    expect(screen.queryByText("That Event Is No Longer Listed. Choose Again.")).toBeNull();
+    await press(t("askForRide"));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].body).not.toHaveProperty("eventId");
+  });
+
+  test("says so when the event is gone by the time the form opens", async () => {
+    await rides();
+    await go("/rides/ask?eventId=gone");
+    expect(await screen.findByText("That Event Is No Longer Listed. Choose Again.")).toBeTruthy();
+    expect(asking()).toMatchObject({ disabled: true });
+  });
+
+  test("an all-day event today starts the picker from now once noon has passed", async () => {
+    const day = noon(0);
+    const stored = new Date(Date.UTC(day.getFullYear(), day.getMonth(), day.getDate())).toISOString();
+    now = overview({ people: [PARENT], events: [event("Contest Day", stored, { allDay: true })] });
+    await rides();
+    // After the router's fake timers are in.
+    const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 14, 7, 20);
+    jest.setSystemTime(at);
+    await press(/Contest Day/);
+    await press(t("addPickupTime"));
+    const value: Date = picker().props.value;
+    expect(value).toEqual(new Date(day.getFullYear(), day.getMonth(), day.getDate(), 14, 10));
+    expect(picker().props.minimumDate.getTime()).toBeGreaterThanOrEqual(at.getTime());
+    expect(picker().props.minimumDate.getTime()).toBeLessThan(value.getTime());
+  });
+
+  test("never sends a pickup time that has passed", async () => {
+    await askForm(/Band Practice/);
+    await press(t("addPickupTime"));
+    await pick(new Date(Date.now() - 60 * 60 * 1000));
+    await press(t("askForRide"));
+    expect(screen.getByRole("alert")).toHaveTextContent("That Pickup Time Has Passed. Choose Another.");
+    expect(sent).toHaveLength(0);
+    await pick(eventDayAt(17, 30));
+    expect(screen.queryByRole("alert")).toBeNull();
+    await press(t("askForRide"));
+    await waitFor(() => expect(sent).toHaveLength(1));
+  });
+
+  test("tells VoiceOver which button is which", async () => {
+    await askForm();
+    const labels = (group: string) =>
+      within(screen.getByTestId(`choices-${group}`))
+        .getAllByRole("button")
+        .map((one) => one.props.accessibilityLabel);
+    expect(labels("seats").slice(0, 3)).toEqual(["1 Seat", "2 Seats", "3 Seats"]);
+    expect(labels("event")).toEqual(["Band Practice", "Another Trip, Not for an Event"]);
+    expect(labels("direction")).toContain("Another Trip, Some Other Direction");
+  });
+
   test("shows the server's words for a refusal and keeps what was typed", async () => {
     write = refused("Guardian Consent Is Needed First");
     const app = await askForm();
@@ -394,7 +490,7 @@ describe("asking for a ride", () => {
     await askForm();
     await type(t("dropoffAddress"), "2 Test Way");
     await type(t("dropoffNote"), "Front");
-    await choose("seats", "3");
+    await choose("seats", "3 Seats");
     await choose("rider", "Helped Child");
     expect(screen.queryByTestId("choices-seats")).toBeNull();
     expect(screen.queryByLabelText(t("dropoffAddress"))).toBeNull();
@@ -440,6 +536,37 @@ describe("a request", () => {
     expect(sent).toEqual([expect.objectContaining({ path: "/api/v1/ride-requests/q1/offers/o1/accept", body: undefined })]);
     expect(list().getByText(t("noRequests"))).toBeTruthy();
     expect(list().getByText("Driver: Dana Driver")).toBeTruthy();
+  });
+
+  test.each([
+    ["Accept", () => press("Accept the Offer From Dana Driver")],
+    ["Approve", () => press(t("approve"))],
+    [
+      "Not This Time",
+      async () => {
+        const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+        alert.mockClear();
+        await press(t("notThisTime"));
+        const choices = alert.mock.calls[0][2] as { text: string; onPress?: () => void }[];
+        await act(async () => choices.find((one) => one.text === "Decline")!.onPress!());
+        alert.mockClear();
+      },
+    ],
+  ])("while %s is in flight, every action waits and a second tap sends nothing", async (_name, start) => {
+    now = overview({ people: [PARENT, CHILD], requests: [{ ...OFFERED, needsApproval: true }] });
+    let finish!: (reply: Reply) => void;
+    write = () => new Promise((done) => (finish = done));
+    await open();
+    await start();
+    const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+    alert.mockClear();
+    for (const name of ["Accept the Offer From Dana Driver", t("approve"), t("notThisTime")]) {
+      expect(button(name).props.accessibilityState).toMatchObject({ disabled: true });
+      await press(name);
+    }
+    expect(sent).toHaveLength(1);
+    expect(alert).not.toHaveBeenCalled();
+    await act(async () => finish(ok(now)));
   });
 
   test("shows the server's words when an offer can't be accepted", async () => {
