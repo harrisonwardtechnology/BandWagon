@@ -33,7 +33,7 @@ Several bags need a fresh ride. When a bag says **make a quick ride**:
 1. As the Family, open **Rides**, then tap **Ask for a Ride**.
 2. Under **Who Is It For?**, choose **Sam Sample**. Under **Event**, choose **Another Trip**.
 3. Under **Pickup Address**, type the address of a public place near you, such as a library. Then tap **Ask for a Ride**.
-4. As the Driver, open **Rides**, then **Drive**. Tap **Offer a Ride** on that request, then **Offer a Ride** again at the bottom of the form.
+4. As the Driver, open **Rides**, then **Drive**. Tap **Offer a Ride** on that request (if two look the same, the new one is lower in the list), then **Offer a Ride** again at the bottom of the form.
 5. As the Family, pull down on **Rides**, open the request and tap **Accept**.
 
 ## Bag 1: Get Staging Ready
@@ -41,7 +41,8 @@ Several bags need a fresh ride. When a bag says **make a quick ride**:
 1. In Coolify, open BandWagon staging and deploy the Phase 3 code. This phase of the app adds no database migrations.
 2. Leave the sign-in settings from Bag 1 of the Phase 2 Test Run as they are: `APP_ATTEST_MODE`, `APPLE_TEAM_ID` and `IOS_BUNDLE_ID`.
 3. Check that `SANDBOX_ALLOWED_EMAILS` still holds your two test addresses, separated by a comma. Staging emails nobody else.
-4. Open `https://staging.bandwagon.club` and check the red **STAGING** banner shows.
+4. In Coolify, open the environment variables for BandWagon staging and check that `GOOGLE_MAPS_SERVER_API_KEY` is listed and not blank. Staging needs it to look up every address you type. Do not copy its value, and keep it out of screenshots and chats. If it was missing, add your staging Google Maps key there and deploy again.
+5. Open `https://staging.bandwagon.club` and check the red **STAGING** banner shows.
 
 **Check:** The deploy finished with no error, and both test addresses can sign in on the website.
 
@@ -91,12 +92,13 @@ All on your PC, in the Family's window unless a step says otherwise. Skip any st
 3. For each of the four, tick **Guardian Consent** and untick **Approve Every Ride Request**.
 4. For **Riley Sample** only, tick **Require Verified Pickup**.
 5. Under **Memberships**, beside the first community, choose **Add** for each of the four students.
-6. In the first community's admin pages, open **Events**. Under **Create Manual Event**, make `Test Concert` for two days from today, with a start time and a location name. Leave **Enable Ride Coordination** ticked and choose **Create Event**.
+6. In the first community's admin pages, open **Events**. Under **Create Manual Event**, make `Test Concert` for two weeks from today, with a start time and a location name. Leave **Enable Ride Coordination** ticked and choose **Create Event**.
 7. In the Driver's window, open **Driver**. Set **Organization** to the first community. If you see **Pause Driving Here**, choose it, so the next bag starts with a driver who is not set up.
+8. Now check that staging can look up an address. In the Family's window, open **Rides**. Under **Need a Ride?**, set **Organization** to the first community, **Rider** to **Jordan Sample**, **Event** to **Other / No Event** and **Direction** to **From Event**. Under **Pickup Address**, type the address of a public place near you, then choose **Request Ride**. Leave the request there. No later bag uses it.
 
-**Check:** Household lists four students, each with **Guardian Consent Active**, and **Test Concert** is on the Events page.
+**Check:** Household lists four students, each with **Guardian Consent Active**, and **Test Concert** is on the Events page. After step 8 the page said **Done.** and Jordan's request is under **Your Ride Requests**. If it is not, stop here and see **If Something Goes Sideways**.
 
-**What This Proves:** Nothing yet. It gives every later bag someone to ride.
+**What This Proves:** Staging can look up an address, and every later bag has someone to ride.
 
 ## Bag 5: A Driver Who Is Not Set Up
 
@@ -117,7 +119,7 @@ All on your PC, in the Family's window unless a step says otherwise. Skip any st
 3. Tap **Add a Pickup Time**. Choose a time about an hour before the concert.
 4. Under **Pickup Address**, type the address of a public place near you, such as a library. Do not use your home or any family's address. Under **Drop-Off Address**, type a second public place.
 5. Type `Side door` under **Pickup Note**, then tap **Ask for a Ride**.
-6. As the Driver, open **Rides**, **Drive**, and pull down. Find the request under **Open Requests**.
+6. As the Driver, open **Rides**, **Drive**, and pull down. Find the **Test Concert** request under **Open Requests**.
 7. Tap **Offer a Ride**. Set **Seats to Offer** to **2**, then tap **Offer a Ride** at the bottom.
 8. Look at the request again. It should say **You Offered 2 Seats**.
 9. As the Family, pull down on **Rides**, open the request and tap **Accept**.
@@ -192,10 +194,10 @@ The Driver uses the ride from Bag 6. The Family keeps the same ride open, under 
 The Family stays in the app. The Driver uses only the website, in the InPrivate window.
 
 1. Family: tap **Ask for a Ride**. Choose **Sam Sample** and **Test Concert**, set **Direction** to **Home From the Event**, and tap **Ask for a Ride**.
-2. Driver (website): open **Driver**. Under **Rides Needing Help**, choose **Offer Ride**.
+2. Driver (website): open **Driver**. Under **Rides Needing Help**, choose **Offer Ride** on the **Test Concert** request.
 3. Family: pull down, open the request and tap **Accept**.
 4. Driver (website): open **Rides**. Under **Confirmed Rides**, choose **On My Way**, then **I Have Arrived**, then **Picked Up**, then **Complete Ride**. After each one, pull down on the Family's ride screen.
-5. Make a quick ride, with the Driver offering on the website as in step 2.
+5. Make a quick ride, with the Driver offering on the website: choose **Offer Ride** on the new **Ride request** that says **to event**.
 6. Family: open that ride, type `Plans changed` under **Reason for Cancelling (Optional)**, tap **Cancel Ride**, then **Cancel Ride** in the question.
 7. Driver (website): refresh **Rides**.
 
@@ -268,7 +270,7 @@ The Family uses the ride from Bag 13 as the watcher, because it has both communi
 3. As the Driver, offer **1** seat on it. As the Family, pull down, open the request and tap **Accept**.
 4. As the Family, pull down on **Rides** and scroll to **Carpools With Room or a Waitlist**.
 5. On the **Test Concert** carpool, choose **Jordan Sample** and tap **Join the Waitlist**. Other carpools may be listed from earlier bags. Leave them.
-6. Look at **Your Places in Line** at the top. Look at the Driver's ride screen, under **Waiting for a Seat**.
+6. Look at **Your Places in Line** at the top. As the Driver, open that ride, pull down and look under **Waiting for a Seat**.
 7. Free a seat: in the Driver's window, open **Rides**, set **Seats In Car** on that ride to `2`, and choose **Save Seats**.
 8. Family: wait a minute, then pull down.
 9. Tap **Take the Seat**.
@@ -276,7 +278,7 @@ The Family uses the ride from Bag 13 as the watcher, because it has both communi
 11. Family: pull down until **A Seat Opened Up** shows. Then leave it alone for six minutes.
 12. Switch to **Home** and back to **Rides**, then pull down.
 
-**Check:** The carpool said **This Carpool Is Full** and **Your Family Already Rides in This Carpool**. Jordan showed **Number 1 of 1 in Line**, and the Driver saw Jordan with a general area only. After step 8 the card said **A Seat Opened Up**, with the time the offer ends. After step 9 Jordan had the seat. In step 12 Casey's offer had no **Take the Seat** button. It said **This Offer Has Ended**, or already **The Offer Ran Out of Time**, and after the pull it said **The Offer Ran Out of Time**.
+**Check:** The carpool said **This Carpool Is Full** and **Your Family Already Rides in This Carpool**. Jordan showed **Number 1 of 1 in Line**, and under **Waiting for a Seat** the Driver saw **Jordan Sample**, **1 Seat** and **Number 1 in Line**. After step 8 the card said **A Seat Opened Up**, with the time the offer ends. After step 9 Jordan had the seat. In step 12 Casey's offer had no **Take the Seat** button. It said **This Offer Has Ended**, or already **The Offer Ran Out of Time**, and after the pull it said **The Offer Ran Out of Time**.
 
 **What This Proves:** Waiting, being offered, taking and missing a seat all work against the real server's clock.
 
@@ -296,7 +298,7 @@ The Family uses the ride from Bag 13 as the watcher, because it has both communi
 
 **An All-Day Event**
 
-8. In the Family's window, create `Test All Day` under **Create Manual Event**. Pick the day you want, call it D, at least three days from today. In **Starts**, choose the day before D at 6:00 PM (7:00 PM in summer), and tick **All-Day Event**. In US Central time that stores it the way a connected calendar stores an all-day event, so go by the app for what day it shows.
+8. In the Family's window, create `Test All Day` under **Create Manual Event**. Pick a day about two weeks from today and call it D. In **Starts**, choose the day before D at 6:00 PM (7:00 PM in summer), and tick **All-Day Event**. In US Central time that stores it the way a connected calendar stores an all-day event, so go by the app for what day it shows.
 9. As the Family, open **Rides** and find it under **Upcoming Events**.
 10. Ask for a ride to it for **Sam Sample**, without a pickup time.
 11. As the Family, read the request. As the Driver, read it under **Open Requests**, then offer **1** seat without a pickup time. As the Family, accept it, then pull down and read the ride and the carpool card.
@@ -340,7 +342,7 @@ The Driver's account plays the trusted adult here. With one iPhone, sign out and
 14. Family: invite `nobody.sample@example.com`, with any permission and child. This address is not on `SANDBOX_ALLOWED_EMAILS`.
 15. Read the screen, then tap **Cancel Invitation** there and confirm.
 
-**Check:** The email arrived and the link accepted. The trusted adult was asked for no seats and no drop-off address. The request said **Waiting for Approval** until step 6. After **Pause** and after **Remove**, **Sam Sample** was not offered to the trusted adult, and after **Resume** was. The cancelled invitation left the list. After step 13 the family was gone from the trusted adult's list. Step 14 said **The Email Could Not Be Sent**, and after step 15 the screen said **Invitation Cancelled**.
+**Check:** The email arrived and the link accepted. The trusted adult was asked for no seats and no drop-off address. The request said **Waiting for Approval** until step 6. After **Pause** and after **Remove**, **Sam Sample** was not offered to the trusted adult, and after **Resume** was. The cancelled invitation left the list. After step 13 the family was gone from the trusted adult's list. Step 14 said **The Email Could Not Be Sent**, and after step 15 the screen said **Invitation Cancelled**. When you have checked, untick **Approve Every Ride Request** for **Sam Sample** again, so a repeated bag does not wait for approval.
 
 **What This Proves:** Inviting, accepting on the website and acting from the app work end to end, and a failed email is said plainly and can be cleared.
 
@@ -386,6 +388,8 @@ Leave codes, invitation links, your Team ID and real email addresses out of the 
 
 - **No code or invitation email arrives.** Check the address is in `SANDBOX_ALLOWED_EMAILS`, redeploy staging and check your junk folder.
 - **A list looks old.** Pull down on the screen.
+- **Asking for a ride with an address fails.** The app says "Something went wrong. Try again." Check `GOOGLE_MAPS_SERVER_API_KEY` as in Bag 1 step 4. If it is listed and staging has been deployed since it was added, stop and tell Claude. Staging may not be handing it to the app.
+- **Test Concert or Test All Day has passed.** It is no longer under **Upcoming Events**. Make a new one with the same settings (Bag 4 step 6, or Bag 17 step 8), then repeat the bag that set up the ride you need, such as Bag 6.
 - **A student is not under Who Is It For?** Check **Guardian Consent** is ticked and the student was added to the first community.
 - **"Too Many Tries" or "You've Sent a Lot of Invitations."** The server limits how often an address can be shown (30 an hour) and invitations sent (10 an hour). Wait, then carry on.
 - **No seat is offered in Bag 16.** Check **Test Concert** is still more than an hour away, and the Driver has not tapped **On My Way** on that ride.
