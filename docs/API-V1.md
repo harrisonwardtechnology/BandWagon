@@ -508,26 +508,34 @@ All of a person's phones are sent to at once. Each gets one row in the delivery 
 
 Alerts go straight to Apple's own push service, with no company in between.
 
-- **Pinned Words Only.** The title and body come from a fixed table in `apps/web/src/lib/apns-copy.ts`, picked by the alert's type. What the rest of BandWagon writes for an alert can hold a name, an event or a time, so it's never sent. The two exceptions are "Your driver is on the way." and "Your driver has arrived.", matched exactly. The sender picks the words itself, so no other code can hand it a title or a body to send. Besides the words, Apple gets the alert's type when it's in that table and `other` when it isn't, the community's ID when it's a UUID, and a random ID made for each send.
-- **Off Until It's Set Up.** `APNS_MODE` has to be exactly `on`, and `APNS_KEY_ID`, `APNS_PRIVATE_KEY`, `APPLE_TEAM_ID` and `IOS_BUNDLE_ID` have to be there and well formed. Otherwise nothing is sent.
-- **Each Phone Picks the Apple Service.** The `environment` a phone registered with decides it: `production` goes to `api.push.apple.com` and `sandbox` to `api.sandbox.push.apple.com`. One key works for both.
-- **What Apple's Answer Means.** 200 is sent. 410, or 400 with `BadDeviceToken`, means the phone's token is dead. 429 or a 5xx means Apple is busy. 403 and every other 400, such as a wrong topic, mean our key or settings are wrong, and never that a phone's token is dead. After a 403 the server waits 60 seconds before it signs a new token, and doesn't ask that Apple service in between. A stored token or environment that has the wrong shape counts as dead without asking Apple.
-- **It Can't Wait Forever.** Apple gets 3 seconds to connect and 5 to answer. That's less than the 10 seconds the app waits, because some alerts are sent inside a request.
+- **Pinned Words Only.** The title and body come from a fixed table in `apps/web/src/lib/apns-copy.ts`, picked by the alert's type. Three types never go to an iPhone, because the app has no screen for them: `credential_expiring`, `event_proposal_submitted` and `event_proposal_decision`. Their emails go as they always did. What the rest of BandWagon writes for an alert can hold a name, an event or a time, so it's never sent. The two exceptions are "Your driver is on the way." and "Your driver has arrived.", matched exactly. The sender picks the words itself, so no other code can hand it a title or a body to send. Besides the words, Apple gets the alert's type when it's in that table and `other` when it isn't, the community's ID when it's a UUID, and a random ID made for each send.
+- **Off Until It's Set Up.** `APNS_MODE` has to be `on`, in small letters, and `APNS_KEY_ID`, `APNS_PRIVATE_KEY`, `APPLE_TEAM_ID` and `IOS_BUNDLE_ID` have to be there and well formed. Otherwise nothing is sent.
+- **Each Phone Picks the Apple Service.** The `environment` a phone registered with decides it: `production` goes to `api.push.apple.com` and `sandbox` to `api.sandbox.push.apple.com`. A key may work for only one of them. When Apple refuses it for one, alerts through the other still go.
+- **What Apple's Answer Means.** 200 is sent. 410, or 400 with `BadDeviceToken`, means the phone's token is dead. 429 or a 5xx means Apple is busy. 403 and every other 400, such as a wrong topic, mean our key or settings are wrong, and never that a phone's token is dead. After a 403 the server waits 60 seconds before it signs a new token, and doesn't ask that Apple service in between. The new token goes out on a new connection. A stored token or environment that has the wrong shape counts as dead without asking Apple.
+- **It Can't Wait Forever.** Apple gets 3 seconds to connect and 5 to answer. That's less than the 10 seconds the app waits, because some alerts are sent inside a request. After Apple can't be reached, that Apple service isn't tried for 30 seconds, and the text or email goes instead. A connection Apple has been quiet on for 5 minutes is replaced before the next alert.
 - **The Key Stays Secret.** The key, the signed token made from it and a phone's push token are never logged or reported. When Apple refuses the key or the settings, that's at most one error report an hour for each reason, with Apple's one-word reason in it.
 
 ## Before Apple Push Is Turned On
 
 Apple push is off until these are done, in this order:
 
-- [ ] Create the Apple push key. This takes the Account Holder or Admin role. In the Apple Developer account, open Certificates, Identifiers & Profiles, then Keys, then the plus button. Name the key and tick Apple Push Notifications service (APNs). If Apple asks for an environment, take the choice that covers both Sandbox and Production, because one key then works for TestFlight and development builds. Apple's screen may word this differently. Note the Key ID, and download the `.p8` file. It can be downloaded once only, so keep it somewhere safe, such as a password manager.
+- [ ] Create the Apple push key. This takes the Account Holder or Admin role. Apple's screen may word this differently.
+  1. In the Apple Developer account, open Certificates, Identifiers & Profiles, then Keys, then the plus button.
+  2. Name the key and tick Apple Push Notifications service (APNs).
+  3. Click Configure beside Apple Push Notifications service.
+  4. For the key type, pick Team Scoped.
+  5. For the environment, if one choice covers both Sandbox and Production, pick it. If Apple makes you pick one, pick Production, because TestFlight and App Store builds use Apple's Production service.
+  6. Note the Key ID, and download the `.p8` file. It can be downloaded once only, so keep it somewhere safe, such as a password manager.
+- [ ] Know what a Production only key means. A build installed with a development profile uses Sandbox, so it gets no alerts from that server. Apple refuses them, and the text or email goes instead. You see at most one "Apple refused an alert" report an hour. Staging may have a key of its own.
 - [ ] In Coolify, set `APNS_KEY_ID`, `APNS_PRIVATE_KEY` (the whole text of the `.p8` file) and `APNS_MODE=on`. `APPLE_TEAM_ID` and `IOS_BUNDLE_ID` have to be there too. Never put the key in git, and never paste it into a chat or an issue.
 - [ ] Still in Coolify, make `APNS_KEY_ID` and `APNS_PRIVATE_KEY` run time only: turn off the option that makes a variable available at build time, which Coolify may have on for a new one. A build can print these values or keep them in the image, and only the running app needs them. Set the value type of `APNS_PRIVATE_KEY` to Multiline. If that isn't there or the line breaks are lost, write the key on one line with `\n` where each break was.
-- [ ] Make sure `NOTIFICATION_DELIVERY=queue` is set, so a ride action never waits on Apple. The staging and HA compose files already set it. `docker-compose.coolify.example.yml` doesn't set it or pass it through, so add `- NOTIFICATION_DELIVERY=queue` to the app's `environment` list there. With `APP_ROLE` unset, that one container also runs the queue.
+- [ ] Make sure `NOTIFICATION_DELIVERY=queue` is set, so a ride action never waits on Apple. The staging and HA compose files already set it. With `docker-compose.coolify.example.yml`, set it in Coolify. That one container also runs the queue.
 - [ ] Deploy, as in [Deploying](#deploying). Migration `066` has to be applied before the new code runs.
+- [ ] Open Platform Health on the website (`/admin/health`) and find Apple Push. If `serverReady` stays false, this is where to look: it names each setting that's wrong, and never shows a value.
 - [ ] Install the app build that has the Alerts tab (Phase 4B) on your iPhone, open Alerts and tap Turn On Alerts. Without Phase 4B the app can't turn alerts on or send a test.
 - [ ] In the Alerts tab, tap Send a Test Alert, and see it arrive.
 - [ ] Right after a deploy, test one person with two iPhones, with Turn On Alerts tapped on both. Cause a real alert for them, like a driver offer on their ride request, and check that both phones get it. A test alert only goes to the phone that asks.
-- [ ] Confirm a fallback text still arrives for a phone with alerts off. Use someone who has agreed to texts, has no browser notifications and has alerts off on their only iPhone. On the website, under Settings, Notifications, choose the same community as the ride and turn off SMS Only For Critical Events. Then cause a Ride Matched alert for them. On staging their number has to be on `SANDBOX_ALLOWED_PHONES`.
+- [ ] Confirm a fallback text still arrives for a phone with alerts off. Use someone who has agreed to texts, has no browser notifications and has alerts off on their only iPhone. On the website, under Settings, Notifications, pick the same community as the ride in the Organization list and turn off SMS Only For Critical Events. Then cause a Ride Matched alert for them. On staging their number has to be on `SANDBOX_ALLOWED_PHONES`.
 
 **To turn it off again,** remove `APNS_MODE` in Coolify and deploy. Nothing is sent to Apple, and texts and emails go as they did before.
 
@@ -602,7 +610,7 @@ Run the database migrations before the new code takes traffic. All of these are 
 - **`063`:** every signed-in website request reads what it adds, so all of them fail if the new code runs first.
 - **`064`:** the App Attest routes need it.
 - **`065`:** asking for a sign-in code and checking one, on the website too, write and read the `channel` it adds. Nobody can sign in with a code if the new code runs first.
-- **`066`:** the phone lists, removing a phone, signing out in the app, turning off a student's sign-in, the data export and the privacy upkeep all use the columns it adds, so they fail if the new code runs first.
+- **`066`:** the phone lists, removing a phone, signing out in the app or on the website, turning off a student's sign-in, the data export and the privacy upkeep all use the columns it adds, so they fail if the new code runs first. Signing out on the website is the one to watch: it looks like it worked, because the cookie is cleared, but the session stays valid.
 
 Which compose file you use decides who runs them:
 

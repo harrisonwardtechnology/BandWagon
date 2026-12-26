@@ -49,6 +49,17 @@ test("compose files pass the Apple push settings through without values, and no 
   }
 });
 
+test("the basic compose file passes the alert delivery setting through, and unset still means inside the request", async () => {
+  const compose = await readFile(new URL("../../../docker-compose.coolify.example.yml", import.meta.url), "utf8");
+  const lines = compose.split("\n").filter((line) => line.includes("NOTIFICATION_DELIVERY") && !line.trim().startsWith("#"));
+  assert.deepEqual(lines.map((line) => line.trim()), ["- NOTIFICATION_DELIVERY=${NOTIFICATION_DELIVERY:-}"]);
+  // The one container has to run the queue itself, and it does as long as nothing gives it another role.
+  assert.doesNotMatch(compose, /APP_ROLE/);
+  const { parseAppRole, parseNotificationDelivery, runsWorker } = await import("../src/lib/job-policy.ts");
+  assert.equal(parseNotificationDelivery(""), "inline");
+  assert.equal(runsWorker(parseAppRole(undefined)), true);
+});
+
 test("the primary host never redirects the file, with or without a query string", async () => {
   const { legacyRedirectTarget } = await import("../src/lib/platform-hosts.ts");
   for (const search of ["", "?x=1"]) {

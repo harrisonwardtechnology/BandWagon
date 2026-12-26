@@ -21,6 +21,9 @@ services:
       - APNS_MODE=${APNS_MODE:-}
       - APNS_KEY_ID=${APNS_KEY_ID:-}
       - APNS_PRIVATE_KEY=${APNS_PRIVATE_KEY:-}
+      # "queue" hands ride alerts to the background worker, which this container also runs.
+      # Blank = sent inside the request, as before.
+      - NOTIFICATION_DELIVERY=${NOTIFICATION_DELIVERY:-}
       - APP_ATTEST_MODE=${APP_ATTEST_MODE:-}
       - APP_SIGNIN_DAILY_CAP=${APP_SIGNIN_DAILY_CAP:-}
       - IOS_BUNDLE_ID=${IOS_BUNDLE_ID:-}

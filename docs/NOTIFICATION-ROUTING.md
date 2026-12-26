@@ -45,13 +45,15 @@ How to read the columns:
 
 Push has two paths, and an alert uses both: web push to the person's browsers, then Apple push to their iPhones (`apps/web/src/lib/apns-delivery.ts`). A push that arrives by either path counts as push available, so the fallback email and text aren't sent. When no push arrives by either, they go as they always did.
 
+- An iPhone only counts as push available when the app on it was used in the last 3 days. Apple goes on accepting alerts for a while after the app is deleted, and for a phone with alerts turned off in iOS. An iPhone that's been quiet for longer still gets the alert, and the fallback email or text goes too.
+- `credential_expiring`, `event_proposal_submitted` and `event_proposal_decision` never go to iPhones, because the app has no screen for them. For these, Push in the table means web push.
 - It's off until the Apple settings are in place, and it does nothing for a person with no iPhone registered. Either way the routing is the same as before.
 - An immediate text goes without waiting for Apple. A fallback text waits to hear whether a push arrived.
 - Push preferences apply to both paths. Each iPhone also has its own switch.
 - Only alerts for one person go to iPhones. An alert with only a community and no person doesn't.
 - Apple gets fixed words picked by the event, never the title or body the rest of BandWagon wrote. See [What an Alert Says to Apple](API-V1.md#what-an-alert-says-to-apple).
-- The router's result counts both paths together in `push`, and the iPhones alone in `push.iphones`.
-- A failure in the iPhone path counts as a push that didn't arrive. It never stops the text, the email or the ride change that caused the alert. The wait for Apple is at most 3 seconds to connect and 5 for an answer, for all of a person's phones together.
+- The router's result counts both paths together in `push`, and the iPhones alone in `push.iphones`. There, `acceptedRecentlySeen` is the part of `accepted` that counts as push available.
+- A failure in the iPhone path counts as a push that didn't arrive. It never stops the text, the email or the ride change that caused the alert. The wait for Apple is at most 3 seconds to connect and 5 for an answer, for all of a person's phones together. After Apple can't be reached, it isn't tried for 30 seconds.
 
 ## Brand Prefix On Texts
 
