@@ -1,8 +1,10 @@
-import { Stack } from "expo-router";
+import { Stack, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
+import type { ReactNode } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { ErrorBoundary } from "../components/ErrorBoundary";
 import { LockScreen, PrivacyCover } from "../components/LockScreen";
 import { PasskeyOffer } from "../components/PasskeyOffer";
 import { apiBaseUrl } from "../config";
@@ -75,11 +77,18 @@ function Lock() {
   return useSession().status === "locked" ? <LockScreen /> : null;
 }
 
+/** Names the route in a problem report. Segments are route names, never their values. */
+function Boundary({ children }: { children: ReactNode }) {
+  return <ErrorBoundary screen={useSegments().join("/")}>{children}</ErrorBoundary>;
+}
+
 export default function RootLayout() {
   return (
     <SessionProvider>
       <StatusBar style="auto" />
-      <Screens />
+      <Boundary>
+        <Screens />
+      </Boundary>
       <SessionCover />
       <Lock />
       <PrivacyCover />

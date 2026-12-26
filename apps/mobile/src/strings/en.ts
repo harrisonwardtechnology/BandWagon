@@ -7,6 +7,7 @@ export const strings = {
   builtBy: "Built by Harrison Ward Technology",
   youAreOffline: "You're Offline",
   somethingWentWrong: "Something went wrong. Try again.",
+  problemTitle: "Something Went Wrong",
   integrityUnsupported: "This iPhone can't run BandWagon's security check, so the app can't sign you in. You can still use the BandWagon website.",
   integrityAppleUnavailable: "Apple's security check isn't answering right now. Try again in a few minutes.",
   loading: "Loading",

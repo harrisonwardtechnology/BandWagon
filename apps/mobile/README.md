@@ -19,12 +19,14 @@ The native iPhone app for BandWagon, for parents, kids and drivers. Community ad
 | `src/components/` | Pieces the screens share, the community switcher and the offer to add a passkey |
 | `src/home/` | What Home shows and how it's fetched |
 | `src/account/` | Loading and messages for the Account screens, and Download My Data |
+| `src/reporting/` | Problem reports and the cleaning done before one is sent |
 | `src/theme.ts` | A community's colors and the contrast check |
 | `src/session/` | The sign-in token, who is signed in, signed-in requests and the Face ID lock |
 | `src/integrity/` | App Attest: the phone's registered key and the headers that sign a request |
 | `src/strings/en.ts` | Every label the app shows |
 | `src/strings/index.ts` | `t(key)`, the one way screens read a label |
 | `__tests__/` | Unit tests |
+| `test-support/` | Helpers the tests share |
 | `assets/` | Icon and splash mark, made from the website's icon |
 
 ## Run the Checks
@@ -95,6 +97,19 @@ The screens are in `src/app/(app)/account/`, under the iPhone's own header with 
 - **System Sheets.** The passkey and Face ID prompts make the app "inactive". Wrap any call that opens a system sheet in `withSystemSheet()` from `src/session/sheets.ts`, so the cover doesn't draw over it. The cover still draws if the app goes to the background.
 - **Above Everything.** Both use `FullWindowOverlay` from `react-native-screens`, so they sit over sheets and modals too. Jest can't show how that looks. It needs a check on a real iPhone.
 
+## Problem Reports
+
+`report(error, screen)` in `src/reporting/report.ts` sends `POST /api/v1/client-errors`. It holds the error's message and stack, the screen's route (such as `(app)/home`, never its values) and the app version.
+
+- **Cleaning.** `scrub()` removes email addresses, phone numbers, street addresses, runs of 20 or more token characters, six digit codes and quoted words with a space in them. A name that isn't quoted can't be recognized, so never put anything from the server or a person into an error's message.
+- **Limits.** At most 5 a minute. Offline, signed out, too many tries and unavailable are normal and aren't reported. A report that can't be sent is dropped.
+- **Who It Counts Against.** The sign-in token, or else the App Attest key's ID. With neither, nothing is sent.
+- **When.** `ErrorBoundary` in `src/components/ErrorBoundary.tsx` reports a screen that breaks while drawing, and shows **Something Went Wrong** with **Try Again**. It sits under the lock.
+
+## Accessibility
+
+`__tests__/accessibility.test.tsx` draws every screen and state and fails on a control with no label or role, a touch target under 44 points, a fixed or capped text size, or anything outside a scroll view. It also fails when a route file is added without being listed there. It can't judge how VoiceOver sounds or how large text looks, which the [Test Run](../../docs/mobile/PHASE-2-TEST-RUN.md) checks on a real iPhone.
+
 ## Which Server a Build Uses
 
 | Build Profile | Server |
@@ -120,6 +135,7 @@ node --experimental-strip-types -e "import('./src/lib/api-v1/openapi.ts').then(m
 There is no Mac in the loop. Builds run on Expo's build service and land in TestFlight.
 
 - **First build:** follow the [Setup Guide](../../docs/mobile/SETUP-GUIDE.md).
+- **Trying it on staging:** follow the [Phase 2 Test Run](../../docs/mobile/PHASE-2-TEST-RUN.md). It uses a `preview` build, installed from Expo's link.
 - **Every build after that:** on GitHub, open **Actions**, pick **Mobile Build**, then **Run Workflow**.
 
 ## House Rules

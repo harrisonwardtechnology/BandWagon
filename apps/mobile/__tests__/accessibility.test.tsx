@@ -1,0 +1,430 @@
+// Renders every screen and state there is, and checks each one the same way.
+import { render } from "@testing-library/react-native";
+import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
+import { router } from "expo-router";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import { Pressable, ScrollView, Switch, Text, View, AppState } from "react-native";
+
+import { clearPending } from "../src/auth/code";
+import { endOffer } from "../src/auth/offer";
+import { t } from "../src/strings";
+import { flat, nodes, type Node } from "../test-support/tree";
+
+const mockStore = new Map<string, string>();
+jest.mock("expo-secure-store", () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 6,
+  getItemAsync: jest.fn(async (key: string) => mockStore.get(key) ?? null),
+  setItemAsync: jest.fn(async (key: string, value: string) => void mockStore.set(key, value)),
+  deleteItemAsync: jest.fn(async (key: string) => void mockStore.delete(key)),
+}));
+let mockSupported = true;
+jest.mock("@expo/app-integrity", () => ({
+  get isSupported() {
+    return mockSupported;
+  },
+  generateKeyAsync: jest.fn(async () => "key-1"),
+  attestKeyAsync: jest.fn(async () => "attestation"),
+  generateAssertionAsync: jest.fn(async () => "assertion"),
+}));
+jest.mock("expo-local-authentication", () => ({ authenticateAsync: jest.fn(async () => ({ success: false })) }));
+jest.mock("expo-file-system", () => ({
+  Paths: { cache: "file:///cache" },
+  File: class {
+    exists = false;
+  },
+}));
+jest.mock("expo-sharing", () => ({}));
+jest.mock("react-native-passkeys", () => ({}));
+jest.mock("expo-application", () => ({ nativeApplicationVersion: "1.0.0", nativeBuildVersion: "7" }));
+jest.mock("../src/config", () => ({ apiBaseUrl: () => "https://bandwagon.club" }));
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+/** Set to make the Rides screen break while drawing. */
+let mockBroken = false;
+jest.mock("../src/app/(app)/rides", () => {
+  const Rides = jest.requireActual("../src/app/(app)/rides").default;
+  return {
+    __esModule: true,
+    default: () => {
+      if (mockBroken) throw new Error("Rides broke");
+      return <Rides />;
+    },
+  };
+});
+
+// ---- The Check ----
+
+const PRESS_HANDLERS = ["onPress", "onClick", "onResponderRelease"];
+const CONTROL_ROLES = ["button", "link", "switch"];
+
+/** Everything wrong with what's drawn, as a list, so a failure names all of it. */
+function problems(root: Node): string[] {
+  const found: string[] = [];
+  const words = (node: Node) =>
+    nodes(node)
+      .flatMap((one) => one.children.filter((child) => typeof child === "string"))
+      .join(" ")
+      .slice(0, 40);
+
+  const visit = (node: Node, scrolls: boolean, hidden: boolean) => {
+    const { type, props } = node;
+    const style = flat(props.style);
+    const name = `${type} "${props.accessibilityLabel ?? words(node)}"`;
+    // A hidden part is only a picture, so whatever draws over it speaks for it.
+    const unseen = hidden || props.accessibilityElementsHidden === true;
+    const field = type === "TextInput";
+    const pressable =
+      !field && (PRESS_HANDLERS.some((handler) => props[handler]) || CONTROL_ROLES.includes(props.accessibilityRole) || /Switch/.test(type));
+
+    if (!unseen && (pressable || field)) {
+      if (!props.accessibilityLabel) found.push(`${name}: no accessibility label`);
+      if (pressable && !CONTROL_ROLES.includes(props.accessibilityRole)) found.push(`${name}: no accessibility role`);
+      if (!(Number(style.minHeight) >= 44)) found.push(`${name}: under 44 points tall`);
+      // A field is as wide as the screen.
+      if (pressable && !(Number(style.minWidth) >= 44)) found.push(`${name}: under 44 points wide`);
+    }
+    const holdsText = nodes(node).some((one) => one.type === "Text" || one.type === "TextInput");
+    // A number is a fixed height. "100%" only fills the space there is.
+    // The lock's full window overlay is a window, sized to the iPhone's screen.
+    if (holdsText && type !== "RNSFullWindowOverlay" && [style.height, style.maxHeight].some((size) => typeof size === "number")) found.push(`${name}: fixed height`);
+    if (props.numberOfLines !== undefined) found.push(`${name}: limited lines`);
+    if (props.allowFontScaling === false || props.maxFontSizeMultiplier !== undefined) found.push(`${name}: capped text`);
+    if (!scrolls && !unseen && (type === "Text" || field || pressable)) found.push(`${name}: not in a scroll view`);
+
+    const inside = scrolls || type === "RCTScrollView";
+    // Its children are part of the control, not controls of their own.
+    for (const child of node.children) if (typeof child !== "string") visit(child, inside, unseen || pressable);
+  };
+  visit(root, false, false);
+  return found;
+}
+
+const drawn = () => screen.container as unknown as Node;
+const sweep = () => expect(problems(drawn())).toEqual([]);
+
+test("the check finds each kind of fault", async () => {
+  await render(
+    <View>
+      <Pressable onPress={() => {}} style={{ height: 30 }}>
+        <Text>Tap</Text>
+      </Pressable>
+      <Switch value />
+      <ScrollView>
+        <Text numberOfLines={1}>One line</Text>
+      </ScrollView>
+    </View>,
+  );
+  const found = problems(drawn()).join("\n");
+  for (const fault of [
+    "no accessibility label",
+    "no accessibility role",
+    "under 44 points tall",
+    "under 44 points wide",
+    "fixed height",
+    "limited lines",
+    "not in a scroll view",
+  ]) {
+    expect(found).toContain(fault);
+  }
+  expect(found).toMatch(/Switch[^\n]*no accessibility label/);
+});
+
+// ---- A Server to Draw Against ----
+
+type Reply = { status: number; body: unknown };
+let routes: Record<string, () => Reply>;
+
+const ok = (body: unknown): Reply => ({ status: 200, body });
+const unavailable = (): Reply => ({ status: 503, body: { error: { code: "unavailable", message: "Not open." } } });
+const offline = (): Reply => {
+  throw new TypeError("Network request failed");
+};
+
+const community = (id: string, displayName: string) => ({
+  id,
+  slug: id,
+  displayName,
+  primaryHostname: null,
+  branding: { communityName: null, tagline: "Tagline", welcomeText: null, logoUrl: null, accentColor: "#5b1a8a" },
+});
+const COMMUNITIES = [community("north", "North Band"), community("south", "South Team")];
+const soon = () => new Date(Date.now() + 86_400_000).toISOString();
+const DASHBOARD = {
+  events: [{ id: "e", title: "Band Practice", location_name: "Band Hall", starts_at: soon(), all_day: false }],
+  rides: [{ id: "r", status: "confirmed", event_title: null, event_starts_at: null, scheduled_pickup_at: soon(), driver_name: "Test Driver" }],
+  requests: [{ id: "q", status: "open" }],
+};
+const session = (communities: unknown[]) => () =>
+  ok({ person: { id: "p", displayName: "Test Person", type: "adult" }, householdId: null, communities });
+
+const deletion = (status: string) => ({
+  id: "req-1",
+  type: "delete_account",
+  status,
+  scheduledFor: "2027-03-05T18:00:00.000Z",
+  requestedAt: "2026-12-01T00:00:00.000Z",
+  completedAt: null,
+  cancelledAt: null,
+});
+const BLOCKER = { key: "organization_owner", message: "Transfer ownership first.", items: ["North Band"] };
+const account = (requests: unknown[], deletionBlockers: unknown[]) => () => ok({ requests, deletionBlockers });
+
+beforeEach(async () => {
+  await clearPending();
+  endOffer();
+  mockStore.clear();
+  mockStore.set("bandwagon.sessionToken", "token-1");
+  mockSupported = true;
+  mockBroken = false;
+  jest.restoreAllMocks();
+  routes = {
+    "/api/v1/session": session(COMMUNITIES),
+    "/api/v1/dashboard": () => ok({ dashboard: DASHBOARD }),
+    "/api/v1/devices": () =>
+      ok({ devices: [{ id: "a", label: "iPhone 17", current: true, signedIn: true }, { id: "b", label: "iPhone 12", current: false, signedIn: false }] }),
+    "/api/v1/account": account([], []),
+    "/api/v1/attest/challenge": () => ok({ challenge: "nonce" }),
+    "/api/v1/attest/register": () => ok({ ok: true }),
+    "/api/v1/auth/code/request": () => ok({ challengeId: "challenge" }),
+    "/api/v1/auth/code/verify": () => ok({ token: "token-2" }),
+    "/api/v1/client-errors": () => ok({ ok: true }),
+  };
+  global.fetch = jest.fn(async (url: string) => {
+    const reply = routes[url.replace("https://bandwagon.club", "")]();
+    return {
+      ok: reply.status < 400,
+      status: reply.status,
+      headers: { get: () => null },
+      text: async () => JSON.stringify(reply.body),
+    };
+  }) as unknown as typeof fetch;
+});
+
+const press = (name: string) => fireEvent.press(screen.getByRole("button", { name }));
+const go = (path: string) => act(async () => router.navigate(path as never));
+const header = (name: string) => screen.findByRole("header", { name });
+
+async function home() {
+  const app = await renderRouter("./src/app");
+  await screen.findByText("Band Practice");
+  return app;
+}
+
+// ---- The Sweep ----
+
+test("every route file is one the sweep knows about", () => {
+  const files = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+      entry.isDirectory() ? files(join(dir, entry.name)).map((name) => `${entry.name}/${name}`) : [entry.name],
+    );
+  // Add a new screen here and to a test below.
+  expect(files(join(__dirname, "../src/app")).filter((name) => !name.endsWith("_layout.tsx")).sort()).toEqual(
+    [
+      "(app)/account/about.tsx",
+      "(app)/account/delete.tsx",
+      "(app)/account/index.tsx",
+      "(app)/account/passkeys.tsx",
+      "(app)/account/phones.tsx",
+      "(app)/account/privacy.tsx",
+      "(app)/alerts.tsx",
+      "(app)/home.tsx",
+      "(app)/pass.tsx",
+      "(app)/rides.tsx",
+      "(auth)/code.tsx",
+      "(auth)/sign-in.tsx",
+      "index.tsx",
+    ].sort(),
+  );
+});
+
+test("Sign In, the code screen and the passkey offer", async () => {
+  mockStore.delete("bandwagon.sessionToken");
+  await renderRouter("./src/app");
+  await screen.findByRole("button", { name: t("passkeyButton") });
+  sweep();
+
+  await fireEvent.changeText(screen.getByLabelText(t("addressLabel")), "person@example.test");
+  await press(t("sendCode"));
+  await header(t("checkMessages"));
+  sweep();
+
+  // With its error, its hint and the resend button showing.
+  routes["/api/v1/auth/code/verify"] = () => ({ status: 400, body: { error: { code: "bad_request", message: "No." } } });
+  await fireEvent.changeText(screen.getByLabelText(t("codeLabel")), "123456");
+  for (let i = 0; i < 3; i++) await press(t("codeSubmit"));
+  await screen.findByText(t("passkeyHint"));
+  sweep();
+
+  routes["/api/v1/auth/code/verify"] = () => ok({ token: "token-2" });
+  await press(t("codeSubmit"));
+  await header(t("passkeyOfferTitle"));
+  sweep();
+});
+
+test("an iPhone that can't pass the app check", async () => {
+  mockStore.delete("bandwagon.sessionToken");
+  mockSupported = false;
+  await renderRouter("./src/app");
+  await screen.findByText(t("integrityUnsupported"));
+  sweep();
+  await go("/code");
+  await screen.findByText(t("integrityUnsupported"), { includeHiddenElements: true });
+  sweep();
+});
+
+test("the lock screen", async () => {
+  mockStore.set("bandwagon.faceIdLock", "on");
+  await renderRouter("./src/app");
+  await header(t("locked"));
+  sweep();
+});
+
+test("the cover over the app switcher", async () => {
+  const listeners: ((state: string) => void)[] = [];
+  jest.spyOn(AppState, "addEventListener").mockImplementation(((_type: string, listener: (state: string) => void) => {
+    listeners.push(listener);
+    return { remove: () => {} };
+  }) as never);
+  await home();
+  await act(async () => listeners.forEach((listener) => listener("background")));
+  expect(screen.getByTestId("privacy-cover")).toBeTruthy();
+  sweep();
+});
+
+test.each([
+  ["youAreOffline", offline],
+  ["notAvailable", unavailable],
+] as const)("a start that ends at %s", async (title, failure) => {
+  routes["/api/v1/session"] = failure;
+  await renderRouter("./src/app");
+  await header(t(title));
+  sweep();
+});
+
+test("a start that's still loading", async () => {
+  global.fetch = jest.fn(() => new Promise<Response>(() => {}));
+  const app = await renderRouter("./src/app");
+  await screen.findByLabelText(t("loading"));
+  sweep();
+  await app.unmount();
+});
+
+test("each tab and the community sheet", async () => {
+  await home();
+  sweep();
+  await press("North Band");
+  await header(t("switchCommunity"));
+  sweep();
+  await press(t("cancel"));
+  for (const [path, title] of [
+    ["/rides", "ridesComing"],
+    ["/pass", "passComing"],
+    ["/alerts", "alertsComing"],
+    ["/account", "tabAccount"],
+  ] as const) {
+    await go(path);
+    await header(t(title));
+    sweep();
+  }
+});
+
+test.each([
+  ["youAreOffline", offline],
+  ["notAvailable", unavailable],
+] as const)("Home showing %s", async (title, failure) => {
+  routes["/api/v1/dashboard"] = failure;
+  await renderRouter("./src/app");
+  await header(t(title));
+  sweep();
+});
+
+test("Home with no community", async () => {
+  routes["/api/v1/session"] = session([]);
+  await renderRouter("./src/app");
+  await header(t("noCommunities"));
+  sweep();
+});
+
+test("each Account screen", async () => {
+  await home();
+  for (const [path, shows] of [
+    ["/account/phones", "iPhone 12"],
+    ["/account/passkeys", t("passkeysText")],
+    ["/account/privacy", t("downloadDataText")],
+    ["/account/about", t("builtBy")],
+    ["/account/delete", t("deleteAccountText")],
+  ]) {
+    await go(path);
+    await screen.findByText(shows);
+    sweep();
+  }
+});
+
+test.each([
+  ["youAreOffline", offline],
+  ["notAvailable", unavailable],
+] as const)("an Account list showing %s", async (title, failure) => {
+  routes["/api/v1/devices"] = failure;
+  await home();
+  await go("/account/phones");
+  await header(t(title));
+  sweep();
+});
+
+test.each([
+  ["blocked", account([], [BLOCKER]), "Transfer ownership first. (North Band)"],
+  ["scheduled", account([deletion("scheduled")], []), t("cancelDeletion")],
+  ["scheduled and blocked", account([deletion("blocked")], [BLOCKER]), "Transfer ownership first. (North Band)"],
+  ["being processed", account([deletion("processing")], []), t("deletionProcessing")],
+])("Delete My Account, %s", async (_name, answer, shows) => {
+  routes["/api/v1/account"] = answer;
+  await home();
+  await go("/account/delete");
+  await screen.findByText(shows);
+  sweep();
+});
+
+test("a screen that breaks shows Something Went Wrong, reports its route once and recovers", async () => {
+  // React logs every error a boundary catches.
+  jest.spyOn(console, "error").mockImplementation(() => {});
+  await home();
+  mockBroken = true;
+  await go("/rides");
+  await header(t("problemTitle"));
+  sweep();
+  const reports = () => (global.fetch as jest.Mock).mock.calls.filter(([url]) => url.endsWith("/client-errors"));
+  await waitFor(() => expect(reports()).toHaveLength(1));
+  expect(JSON.parse(reports()[0][1].body)).toMatchObject({ screen: "(app)/rides", message: "Rides broke" });
+
+  mockBroken = false;
+  await press(t("tryAgain"));
+  await header(t("ridesComing"));
+});
+
+test("a screen that breaks behind the lock stays behind it", async () => {
+  jest.spyOn(console, "error").mockImplementation(() => {});
+  mockStore.set("bandwagon.faceIdLock", "on");
+  const listeners: ((state: string) => void)[] = [];
+  jest.spyOn(AppState, "addEventListener").mockImplementation(((_type: string, listener: (state: string) => void) => {
+    listeners.push(listener);
+    return { remove: () => {} };
+  }) as never);
+  const unlock = jest.requireMock("expo-local-authentication").authenticateAsync as jest.Mock;
+  unlock.mockResolvedValueOnce({ success: true });
+  await home();
+  mockBroken = true;
+  await go("/rides");
+  await header(t("problemTitle"));
+
+  let now = Date.now();
+  jest.spyOn(Date, "now").mockImplementation(() => now);
+  await act(async () => listeners.forEach((listener) => listener("background")));
+  now += 60_000;
+  await act(async () => listeners.forEach((listener) => listener("active")));
+  await header(t("locked"));
+  // The lock is drawn after the screens, so over them, and the account isn't drawn at all.
+  const order = nodes(drawn()).map((node) => node.props.testID);
+  expect(order.indexOf("lock-screen")).toBeGreaterThan(order.indexOf("error-scroll"));
+  expect(screen.queryByText("Band Practice", { includeHiddenElements: true })).toBeNull();
+  sweep();
+});

@@ -78,6 +78,7 @@ Every guide in one place. Last full refresh: 2026-09-29.
 | Guide | For |
 | --- | --- |
 | [Setup Guide](mobile/SETUP-GUIDE.md) | Accounts, keys, first build and TestFlight, step by step |
+| [Phase 2 Test Run](mobile/PHASE-2-TEST-RUN.md) | Trying the app on a real iPhone against staging, step by step |
 | [iPhone App](../apps/mobile/README.md) | App-level setup, tests and builds |
 | [BandWagon - iOS: Design](superpowers/specs/2026-12-25-bandwagon-ios-design.md) | What the app is, decisions and order of work |
 | [Phase 0 Plan: Setup](superpowers/plans/2026-12-25-bandwagon-ios-phase-0-setup.md) | Blank app to TestFlight |

@@ -3,6 +3,7 @@ import { router } from "expo-router";
 import { Alert, Linking } from "react-native";
 
 import { t } from "../src/strings";
+import { flat, nodes, type Node } from "../test-support/tree";
 
 const mockStore = new Map<string, string>();
 jest.mock("expo-secure-store", () => ({
@@ -124,13 +125,6 @@ beforeEach(() => {
 
 const asked = () => sent.filter((call) => call.path === "/api/v1/dashboard").map((c) => c.headers["x-bandwagon-organization"]);
 const press = (name: string) => fireEvent.press(screen.getByRole("button", { name }));
-
-type Node = { type: string; props: Record<string, any>; children: (Node | string)[] };
-function nodes(root: Node): Node[] {
-  return [root, ...root.children.flatMap((child) => (typeof child === "string" ? [] : nodes(child)))];
-}
-const flat = (style: unknown): Record<string, unknown> =>
-  Object.assign({}, ...[style].flat(Infinity as 1).filter(Boolean));
 
 async function start() {
   const app = await renderRouter("./src/app");
