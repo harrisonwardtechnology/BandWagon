@@ -71,8 +71,16 @@ let usable = false;
 /** Whether the app is signed in and not locked, as SessionProvider last said. */
 export const sessionUsable = () => usable;
 
+const closedListeners = new Set<() => void>();
+
+/** Calls `listener` when the app locks, signs out or starts a session, to forget what the last one showed. */
+export function onSessionClosed(listener: () => void) {
+  closedListeners.add(listener);
+}
+
 export function setSessionUsable(now: boolean) {
   usable = now;
+  if (!now) closedListeners.forEach((listener) => listener());
 }
 
 let requestCommunity: string | null = null;
@@ -106,13 +114,15 @@ export async function authedRequest<T>(path: string, options: AuthedOptions = {}
 
 /** authedRequest() without the check, for SessionProvider's own load and sign-out. Nothing else may use it. */
 export async function sessionRequest<T>(path: string, options: AuthedOptions = {}): Promise<T> {
+  // Read before waiting for the Keychain, in case another community is picked meanwhile.
+  const organizationId = requestCommunity ?? undefined;
   const token = await readToken();
   if (!token) {
     tellSignedOut();
     throw new ApiError({ code: "not_signed_in", message: t("signInToContinue") });
   }
   try {
-    return await request<T>(path, { organizationId: requestCommunity ?? undefined, ...options, token });
+    return await request<T>(path, { organizationId, ...options, token });
   } catch (error) {
     if (error instanceof ApiError && error.problem.code === "not_signed_in") {
       // A Keychain that fails here still signs the app out: the server has refused the token.

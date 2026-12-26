@@ -9,6 +9,7 @@ import { Pressable, ScrollView, Switch, Text, View, AppState } from "react-nativ
 import { clearPending } from "../src/auth/code";
 import { endOffer } from "../src/auth/offer";
 import { t } from "../src/strings";
+import { event, overview, request, ride } from "../test-support/rides";
 import { flat, nodes, type Node } from "../test-support/tree";
 
 const mockStore = new Map<string, string>();
@@ -150,11 +151,11 @@ const community = (id: string, displayName: string) => ({
 });
 const COMMUNITIES = [community("north", "North Band"), community("south", "South Team")];
 const soon = () => new Date(Date.now() + 86_400_000).toISOString();
-const DASHBOARD = {
-  events: [{ id: "e", title: "Band Practice", location_name: "Band Hall", starts_at: soon(), all_day: false }],
-  rides: [{ id: "r", status: "confirmed", event_title: null, event_starts_at: null, scheduled_pickup_at: soon(), driver_name: "Test Driver" }],
-  requests: [{ id: "q", status: "open" }],
-};
+const DASHBOARD = overview({
+  events: [event("Band Practice", soon(), { locationName: "Band Hall" })],
+  rides: [ride("r", soon(), "confirmed", { eventTitle: null })],
+  requests: [request("q", "open")],
+});
 const session = (communities: unknown[]) => () =>
   ok({ person: { id: "p", displayName: "Test Person", type: "adult" }, householdId: null, communities });
 

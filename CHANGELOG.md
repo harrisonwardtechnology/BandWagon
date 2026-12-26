@@ -2,6 +2,12 @@
 
 ## v1.0.0-rc1 - Unreleased
 
+### BandWagon for iPhone: Rides in the App
+
+- **One Ride Overview for Every Screen.** Home reads the new field names, so it works with the server again. Its rides now come from one shared store that later ride screens will use too. The store is only in memory, and it's emptied when the app locks, signs out or changes community. A ride action sends one request at a time, waits up to 30 seconds and carries an `Idempotency-Key`, so trying it again after a lost answer doesn't do it twice. An answer that arrives after a lock or for another community is never shown.
+- **Clearer When Something Fails.** A server that takes too long now says "BandWagon Isn't Answering Right Now", and only a failed network says "You're Offline". VoiceOver reads both out. Try Again on Home also checks your communities, so someone removed from one isn't stuck. Problem reports now carry the problem's code and Apple's code, never the server's sentence.
+- **The Saved API Document Can't Fall Behind.** A website test now fails when the app's saved copy of the API document differs from the one the server builds, and gives the command that fixes it.
+
 ### BandWagon for iPhone: Ride Routes
 
 - **Writes That Are Safe to Repeat.** Every ride and trusted adult write now takes an optional `Idempotency-Key`. When the app sends the same tap again with the same key, nothing is written, nobody is alerted or emailed twice, and the answer is a fresh read. Redis keeps only hashes, a status and one yes or no, for 15 minutes. `docs/API-V1.md`.

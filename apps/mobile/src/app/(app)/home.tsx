@@ -6,7 +6,7 @@ import { ApiError } from "../../api/problem";
 import { CommunitySwitcher } from "../../components/CommunitySwitcher";
 import { StateMessage, StateScreen } from "../../components/StateScreen";
 import { Busy, useColors } from "../../components/ui";
-import { eventDay, rideTime, useDashboard } from "../../home/dashboard";
+import { eventDay, rideAt, useDashboard } from "../../home/dashboard";
 import { useSession } from "../../session/SessionProvider";
 import { t } from "../../strings";
 import { communityColors } from "../../theme";
@@ -58,8 +58,7 @@ export default function Home() {
   const colors = useColors();
   const { communities, communityId } = useSession();
   const community = communities.find((one) => one.id === communityId);
-  const { answer, refreshing, refresh, retry } = useDashboard(communityId);
-
+  const { summary, state, refreshing, refresh } = useDashboard();
   const { checking, problem, check } = useCommunityCheck();
 
   if (!community) {
@@ -74,7 +73,13 @@ export default function Home() {
   }
 
   const header = communityColors(community.branding);
-  const { nextEvent, nextRide, openRequests } = answer?.summary ?? {};
+  const { nextEvent, nextRide, openRequests } = summary ?? {};
+  // The session too, for someone who has joined or left a community. With one on
+  // screen, the overview says when the server can't be reached.
+  const askAgain = () => {
+    check();
+    refresh();
+  };
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
@@ -85,11 +90,7 @@ export default function Home() {
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
-            onRefresh={() => {
-              // With a community on screen, the dashboard says when the server can't be reached.
-              check();
-              refresh();
-            }}
+            onRefresh={askAgain}
             tintColor={colors.title}
           />
         }
@@ -103,9 +104,9 @@ export default function Home() {
             </Text>
           )}
         </View>
-        {!answer ? <Busy busy /> : null}
-        {answer?.problem ? <StateMessage kind={answer.problem} onRetry={retry} /> : null}
-        {answer?.summary ? (
+        <Busy busy={state === "loading"} />
+        {state === "offline" || state === "unavailable" ? <StateMessage kind={state} onRetry={askAgain} /> : null}
+        {summary ? (
           <>
             <Card
               title={t("nextEvent")}
@@ -113,10 +114,10 @@ export default function Home() {
                 nextEvent
                   ? [
                       nextEvent.title,
-                      nextEvent.all_day
-                        ? eventDay(nextEvent.starts_at!).toLocaleDateString(undefined, DATE)
-                        : dateAndTime(nextEvent.starts_at!),
-                      nextEvent.location_name,
+                      nextEvent.allDay
+                        ? eventDay(nextEvent.startsAt!).toLocaleDateString(undefined, DATE)
+                        : dateAndTime(nextEvent.startsAt!),
+                      nextEvent.locationName,
                     ]
                   : [t("noEvents")]
               }
@@ -126,9 +127,9 @@ export default function Home() {
               lines={
                 nextRide
                   ? [
-                      nextRide.event_title ?? t("rideWithoutEvent"),
-                      dateAndTime(rideTime(nextRide)!),
-                      t("rideDriver").replace("{name}", () => nextRide.driver_name),
+                      nextRide.eventTitle ?? t("rideWithoutEvent"),
+                      dateAndTime(rideAt(nextRide)!),
+                      t("rideDriver").replace("{name}", () => nextRide.driverName),
                     ]
                   : [t("noRides")]
               }

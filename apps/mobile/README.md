@@ -17,7 +17,8 @@ The native iPhone app for BandWagon, for parents, kids and drivers. Community ad
 | `src/api/` | The API client, its problems and the answer types |
 | `src/auth/` | Sign-in by passkey and by code, and the messages for when it fails |
 | `src/components/` | Pieces the screens share, the community switcher and the offer to add a passkey |
-| `src/home/` | What Home shows and how it's fetched |
+| `src/home/` | What Home shows |
+| `src/rides/` | The ride overview every ride screen shares, ride actions, and the words for times and statuses |
 | `src/account/` | Loading and messages for the Account screens, and Download My Data |
 | `src/reporting/` | Problem reports and the cleaning done before one is sent |
 | `src/theme.ts` | A community's colors and the contrast check |
@@ -77,11 +78,27 @@ The server only takes `label` and `appVersion` about the phone, and the label is
 
 `src/app/(app)/_layout.tsx` sets up the iPhone's own tab bar (Expo Router's `NativeTabs`) with SF Symbols: Home, Rides, Pass, Alerts and Account. `src/app/index.tsx` sends a signed-in person from `/` to `/home`.
 
-- **Home.** `useDashboard()` in `src/home/dashboard.ts` asks `GET /api/v1/dashboard` for the community on screen and drops an answer for any other. It asks again when the app comes back from the background, after any unlock. Pull down to ask again, which also reloads your communities with `reload()` from the session. With no community, **Check Again** does the same. Nothing from it is saved on the phone. The answer's fields aren't in the OpenAPI document, so the `Dashboard` type follows `apps/web/src/lib/product.ts` and no test compares them.
+- **Home.** `useDashboard()` in `src/home/dashboard.ts` picks the next event, the next ride and the open requests out of the shared ride overview, below. Pulling down or **Try Again** asks again, and also reloads your communities with `reload()` from the session. With no community, **Check Again** does the same.
 - **Open Requests.** The count uses the same statuses as the website's home: `open`, `pending_approval` and `matched`.
 - **Communities.** The header button opens a sheet of your other communities. With one community there's no button.
 - **Colors.** `communityColors()` in `src/theme.ts` puts white or navy on the community's color, whichever reads better. Under 4.5 to 1 it uses navy and gold. Only the Home header uses it.
-- **In Place of Content.** `StateScreen` covers offline, unavailable, no communities and coming soon.
+- **In Place of Content.** `StateScreen` covers offline, unavailable, no communities and coming soon. VoiceOver reads out the first two when they appear.
+- **Offline or Not Answering.** "You're Offline" is only for a failed network. A server that takes too long, sends the app elsewhere or refuses says "BandWagon Isn't Answering Right Now". iOS doesn't say in a way the app can rely on that a server refused the connection, so that one still reads as offline.
+
+## Rides
+
+- **Reading.** `useRides()` in `src/rides/store.ts` gives `overview`, `state` (`loading`, `ready`, `offline` or `unavailable`) and `refresh()`. Every screen that calls it shares one `GET /api/v1/dashboard` for the community on screen. It asks again once each time the app comes back from the background, after any unlock. The overview is only in memory, and it's emptied when the app locks, signs out or changes community.
+- **Doing Something.** `useRideAction()` in `src/rides/useRideAction.ts` gives `run()`, `busy` and `words`. Send the write with `safeWrite()`, which adds the key and waits 30 seconds:
+
+  ```ts
+  const body = { toStatus: "arrived" };
+  await run(`status:${ride.id}`, body, (key) => safeWrite("POST", `/api/v1/rides/${ride.id}/status`, key, body));
+  ```
+
+  It sends one at a time and puts the answer in the store. A failure sets `words`, for `ErrorText`. If the app locks, signs out or changes community first, nothing from the answer is shown.
+- **Trying Again.** The same action with the same body reuses its `Idempotency-Key` until it works, so a lost answer doesn't make two rides. The key isn't a secret. Only a hash of the body is kept beside it. See [Sending a Write Again](../../docs/API-V1.md#sending-a-write-again).
+- **Other Writes.** `useKeyedAction()` is the same without the store, for a route that doesn't answer with the overview.
+- **Words.** `src/rides/format.ts` has the day, time, direction and status labels.
 
 ## Account
 
@@ -106,7 +123,7 @@ The screens are in `src/app/(app)/account/`, under the iPhone's own header with 
 
 `report(error, screen)` in `src/reporting/report.ts` sends `POST /api/v1/client-errors`. It holds the error's message and stack, the screen's route (such as `(app)/home`, never its values) and the app version.
 
-- **Cleaning.** `scrub()` removes email addresses, phone numbers, street addresses, runs of 20 or more token characters, six digit codes and quoted words with a space in them. A name that isn't quoted can't be recognized, so never put anything from the server or a person into an error's message.
+- **Cleaning.** `scrub()` removes email addresses, phone numbers, street addresses, runs of 20 or more token characters, six digit codes and quoted words with a space in them. A name that isn't quoted can't be recognized, so never put anything from the server or a person into an error's message. An `ApiError` is reported by its code and any code from Apple, never by its sentence.
 - **Limits.** At most 5 a minute. Offline, signed out, too many tries and unavailable are normal and aren't reported. A report that can't be sent is dropped.
 - **Who It Counts Against.** The sign-in token, and the App Attest key's ID for when the server no longer takes the token. With neither, nothing is sent.
 - **When.** A failure a screen shows only as "Something went wrong" is reported by `useFailureWords()` in `src/reporting/useFailureWords.ts`, which gives the words to show. Use it wherever a screen catches a failure. `ErrorBoundary` in `src/components/ErrorBoundary.tsx` reports a screen that breaks while drawing, and shows **Something Went Wrong** with **Try Again**. It sits under the lock.
@@ -131,7 +148,7 @@ Passkeys work for `bandwagon.club`, and a build for another `bandwagon.club` hos
 
 ## The Saved API Document
 
-`src/api/types.ts` is written by hand, and `__tests__/api-types.test.ts` compares it with `__tests__/fixtures/openapi.json`, a saved copy of the server's OpenAPI document. When an API route changes, save a new copy and fix any type the test names. With `npm install` done in `apps/web`:
+`src/api/types.ts` is written by hand, and `__tests__/api-types.test.ts` compares it with `__tests__/fixtures/openapi.json`, a saved copy of the server's OpenAPI document. `apps/web/tests/api-v1-fixture-drift.test.ts` fails when the copy is out of date. When an API route changes, save a new copy and fix any type the test names. With `npm install` done in `apps/web`:
 
 ```powershell
 cd apps\web

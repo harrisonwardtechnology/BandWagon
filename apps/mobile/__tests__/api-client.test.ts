@@ -71,6 +71,13 @@ test("a connection lost while the body arrives is offline", async () => {
   await expect(request("/api/v1/ping")).rejects.toMatchObject({ problem: { code: "offline" } });
 });
 
+test("a redirect the app refuses to follow is a server that isn't answering, not a phone that's offline", async () => {
+  fetchMock.mockRejectedValue(new Error("fetch failed: Redirect is not allowed when redirect mode is 'error'"));
+  await expect(request("/api/v1/ping")).rejects.toMatchObject({
+    problem: { code: "unavailable", message: "BandWagon Isn't Answering Right Now" },
+  });
+});
+
 test("the token goes in the Authorization header and nowhere else", async () => {
   mockFetch(200, {});
   await request("/api/v1/session", { token: TOKEN });
@@ -158,7 +165,7 @@ describe("the timeout", () => {
   test.each([
     ["10 seconds by default", undefined, 10_000],
     ["as long as asked", 500, 500],
-  ])("gives up after %s and says offline", async (_name, timeoutMs, waited) => {
+  ])("gives up after %s and says BandWagon isn't answering", async (_name, timeoutMs, waited) => {
     hang();
     const outcome = jest.fn();
     const done = request("/api/v1/ping", { timeoutMs }).catch(outcome);
@@ -166,7 +173,19 @@ describe("the timeout", () => {
     expect(outcome).not.toHaveBeenCalled();
     await jest.advanceTimersByTimeAsync(1);
     await done;
-    expect(outcome.mock.calls[0][0]).toMatchObject({ problem: { code: "offline" } });
+    expect(outcome.mock.calls[0][0]).toMatchObject({
+      problem: { code: "unavailable", message: "BandWagon Isn't Answering Right Now" },
+    });
+  });
+
+  test("a body that stops arriving isn't answering either", async () => {
+    fetchMock.mockImplementation(async (_url, init) => ({
+      ...reply(200, {}),
+      text: () => new Promise((_resolve, reject) => init.signal?.addEventListener("abort", () => reject(new Error("aborted")))),
+    }));
+    const done = expect(request("/api/v1/ping")).rejects.toMatchObject({ problem: { code: "unavailable" } });
+    await jest.advanceTimersByTimeAsync(10_000);
+    await done;
   });
 
   test("leaves no timer behind after an answer", async () => {

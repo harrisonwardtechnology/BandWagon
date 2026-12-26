@@ -39,36 +39,160 @@ export type DevicesResponse = {
   }[];
 };
 
-/** GET /api/v1/dashboard. The server doesn't pin the fields inside yet. */
-export type DashboardResponse = { dashboard: Record<string, unknown> };
+type Direction = "to_event" | "from_event" | "round_trip" | "other";
+type RideStatus = "confirmed" | "driver_en_route" | "arrived" | "picked_up" | "completed" | "cancelled" | "no_show";
+type WaitlistStatus = "waiting" | "offered" | "accepted" | "declined" | "expired" | "left" | "removed" | "cancelled";
 
 /**
- * The parts of the dashboard Home reads. The document doesn't describe them:
- * they come from getProductDashboard() in apps/web/src/lib/product.ts.
+ * A family's rides in one community. "Null for a helped child" means a child of
+ * another family whom the person helps as a trusted adult. Every area is general,
+ * never an address. apps/web/src/lib/api-v1/schemas.ts says more about each field.
  */
-export type Dashboard = {
+export type RideOverview = {
+  /** The person and their children here, then the children they help. */
+  people: {
+    id: string;
+    displayName: string;
+    isSelf: boolean;
+    /** True for a helped child. */
+    actingFor: boolean;
+    /** What a trusted adult may do for a helped child. Empty for the person's own family. */
+    mayDo: ("request_rides" | "approve_rides" | "view_ride_details" | "receive_notifications")[];
+  }[];
   events: {
     id: string;
     title: string;
-    location_name: string | null;
-    starts_at: string | null;
-    all_day: boolean;
+    locationName: string | null;
+    startsAt: string | null;
+    endsAt: string | null;
+    allDay: boolean;
   }[];
-  /** Rides the person drives, or that carry someone in their family. */
-  rides: {
-    id: string;
-    status: "confirmed" | "driver_en_route" | "arrived" | "picked_up" | "completed" | "cancelled" | "no_show";
-    event_title: string | null;
-    event_starts_at: string | null;
-    scheduled_pickup_at: string | null;
-    driver_name: string;
-  }[];
-  /** The family's own ride requests. */
+  /** The family's own requests, and those of helped children. */
   requests: {
     id: string;
+    /** Null for a helped child. */
+    publicRef: string | null;
+    /** Null for a helped child, and for a ride that isn't for an event. */
+    eventId: string | null;
+    eventTitle: string | null;
+    passengerPersonId: string;
+    passengerName: string;
+    /** Null for a helped child. */
+    direction: Direction | null;
+    /** Null for a helped child. */
+    seatsNeeded: number | null;
     status: "draft" | "pending_approval" | "open" | "matched" | "cancelled" | "completed";
+    requestedPickupAt: string | null;
+    pickupArea: string | null;
+    dropoffArea: string | null;
+    /** It waits for approval, and this person may give it. */
+    needsApproval: boolean;
+    offers: {
+      id: string;
+      driverName: string;
+      status: "offered" | "accepted";
+      /** Null for a helped child. */
+      seatsOffered: number | null;
+      proposedPickupAt: string | null;
+    }[];
   }[];
+  /** Rides the person drives, or that carry someone in their family or a helped child. */
+  rides: {
+    id: string;
+    eventTitle: string | null;
+    eventStartsAt: string | null;
+    /** Null when nobody set a time. */
+    scheduledPickupAt: string | null;
+    status: RideStatus;
+    role: "driver" | "rider";
+    driverName: string;
+    passengerNames: string[];
+    /** Null for a helped child. */
+    remainingSeats: number | null;
+    /** Null for a helped child. */
+    pickupVerificationRequired: boolean | null;
+    /** What to send to see the exact address. Null when this person can't. */
+    pickupLocationId: string | null;
+    dropoffLocationId: string | null;
+    /** The only statuses this person may set next. */
+    nextStatuses: RideStatus[];
+    /** Only on rides the person drives. */
+    waitlist?: {
+      id: string;
+      passengerName: string;
+      seatsNeeded: number;
+      position: number;
+      status: WaitlistStatus;
+      pickupArea: string | null;
+    }[];
+  }[];
+  /** The family's own places in line. */
+  waitlists: {
+    id: string;
+    rideId: string;
+    eventTitle: string | null;
+    passengerPersonId: string;
+    passengerName: string;
+    direction: Direction;
+    departureAt: string | null;
+    /** Null when it's no longer waiting. */
+    position: number | null;
+    waitlistLength: number;
+    status: WaitlistStatus;
+    awaitingApproval: boolean;
+    endReason:
+      | "accepted"
+      | "declined"
+      | "offer_expired"
+      | "left"
+      | "seated_elsewhere"
+      | "ride_cancelled"
+      | "ride_departed"
+      | "waitlists_disabled"
+      | "left_organization"
+      | "request_closed"
+      | "guardian_denied"
+      | null;
+    standbyOfferExpiresAt: string | null;
+  }[];
+  /** Upcoming carpools. Who drives isn't said before a match. */
+  carpools: {
+    rideId: string;
+    eventTitle: string | null;
+    eventStartsAt: string | null;
+    direction: Direction;
+    departureAt: string | null;
+    pickupArea: string | null;
+    remainingSeats: number;
+    waitlistLength: number;
+    waitlistsEnabled: boolean;
+  }[];
+  /** Other families' requests that need a driver. Empty when driver.ready is false. */
+  openRequests: {
+    id: string;
+    publicRef: string;
+    eventTitle: string | null;
+    eventStartsAt: string | null;
+    direction: Direction;
+    seatsNeeded: number;
+    requestedPickupAt: string | null;
+    /** Null today: a rider isn't named before a match. */
+    passengerName: string | null;
+    pickupArea: string | null;
+    /** This person's own open offer. */
+    myOffer: { id: string; seatsOffered: number } | null;
+  }[];
+  driver: {
+    ready: boolean;
+    /** Null without a driver profile here. */
+    seatCapacity: number | null;
+    /** Where to finish driver setup. Only there when not ready. */
+    setupUrl?: string;
+  };
 };
+
+/** GET /api/v1/dashboard, and what every ride write answers. */
+export type DashboardResponse = { dashboard: RideOverview };
 
 /** GET /api/v1/account */
 export type AccountResponse = {

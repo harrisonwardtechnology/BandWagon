@@ -135,10 +135,23 @@ test.each(["offline", "not_signed_in", "too_many_requests", "unavailable"] as co
   },
 );
 
+test("a server problem is reported by its code, never the server's sentence", async () => {
+  await reported(new ApiError({ code: "server_problem", message: "Could not read the ride for Pat." }));
+  const body = JSON.parse(sent[0].body);
+  expect(body.message).toBe("server_problem");
+  expect(body.stack).toContain("reporting.test");
+  expect(sent[0].body).not.toContain("Pat");
+});
+
+test("Apple's code goes along, short enough that neither cleaning takes it for a token", async () => {
+  await reported(new ApiError({ code: "server_problem", message: "Broke.", appleCode: "ERR_APP_INTEGRITY_FEATURE_UNSUPPORTED" }));
+  expect(JSON.parse(sent[0].body).message).toBe("server_problem (Apple: FEATURE_UNSUPPORTED)");
+});
+
 test("a server problem and a thrown string are reported", async () => {
   await reported(new ApiError({ code: "server_problem", message: "Broke." }));
   await reported("plain words");
-  expect(sent.map((call) => JSON.parse(call.body).message)).toEqual(["Broke.", "plain words"]);
+  expect(sent.map((call) => JSON.parse(call.body).message)).toEqual(["server_problem", "plain words"]);
 });
 
 test("the sixth report in a minute is dropped, and later ones go again", async () => {

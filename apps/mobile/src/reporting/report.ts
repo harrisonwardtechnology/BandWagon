@@ -26,6 +26,25 @@ function underTheLimit(): boolean {
   return true;
 }
 
+/**
+ * A problem goes by its code. Its sentence is the server's, and the app can't know
+ * what is in it. Apple's code goes without its long prefix, because scrub() and the
+ * server both take a run that long for a token.
+ */
+function nameOf({ problem }: ApiError): string {
+  const apple = problem.appleCode?.replace(/^ERR_APP_INTEGRITY_/, "");
+  return apple ? `${problem.code} (Apple: ${apple})` : problem.code;
+}
+
+/** The message and the stack to send. An error's stack starts with its message, so a problem's is swapped there too. */
+function textOf(error: unknown): { message: string; stack: string } {
+  if (!(error instanceof Error)) return { message: String(error), stack: "" };
+  const stack = error.stack ?? "";
+  if (!(error instanceof ApiError)) return { message: error.message, stack };
+  const name = nameOf(error);
+  return { message: name, stack: error.message ? stack.replace(error.message, () => name) : stack };
+}
+
 /** Scrubbed first and cut second, so a cut can't leave half an address behind. */
 const clean = (text: string, max: number) => scrub(text.slice(0, 20_000)).slice(0, max);
 
@@ -43,10 +62,10 @@ async function send(error: unknown, screen: string) {
   if (keyId) headers["X-BandWagon-Attest-Key"] = keyId;
   if (!token && !keyId) return;
 
-  const thrown = error instanceof Error ? error : null;
+  const { message, stack } = textOf(error);
   const body = {
-    message: clean(thrown ? thrown.message : String(error), 1000) || "Error",
-    stack: clean(thrown?.stack ?? "", 6000),
+    message: clean(message, 1000) || "Error",
+    stack: clean(stack, 6000),
     screen: screen.split("?")[0].slice(0, 300),
     appVersion: deviceInfo().appVersion,
   };

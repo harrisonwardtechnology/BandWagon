@@ -1,0 +1,66 @@
+// Made-up ride overviews, typed like the server's answer so a test can't drift from it.
+import type { RideOverview } from "../src/api/types";
+
+export type Part<K extends "people" | "events" | "requests" | "rides"> = RideOverview[K][number];
+
+export const overview = (more: Partial<RideOverview> = {}): RideOverview => ({
+  people: [],
+  events: [],
+  requests: [],
+  rides: [],
+  waitlists: [],
+  carpools: [],
+  openRequests: [],
+  driver: { ready: false, seatCapacity: null },
+  ...more,
+});
+
+export const event = (title: string, startsAt: string | null, more: Partial<Part<"events">> = {}): Part<"events"> => ({
+  id: title,
+  title,
+  locationName: null,
+  startsAt,
+  endsAt: null,
+  allDay: false,
+  ...more,
+});
+
+export const ride = (
+  title: string,
+  scheduledPickupAt: string | null,
+  status: Part<"rides">["status"] = "confirmed",
+  more: Partial<Part<"rides">> = {},
+): Part<"rides"> => ({
+  id: title,
+  eventTitle: title,
+  eventStartsAt: null,
+  scheduledPickupAt,
+  status,
+  role: "rider",
+  driverName: "Test Driver",
+  passengerNames: [],
+  remainingSeats: 2,
+  pickupVerificationRequired: false,
+  pickupLocationId: null,
+  dropoffLocationId: null,
+  nextStatuses: [],
+  ...more,
+});
+
+export const request = (id: string, status: Part<"requests">["status"], more: Partial<Part<"requests">> = {}): Part<"requests"> => ({
+  id,
+  publicRef: `REF-${id}`,
+  eventId: null,
+  eventTitle: null,
+  passengerPersonId: "p",
+  passengerName: "Test Child",
+  direction: "to_event",
+  seatsNeeded: 1,
+  status,
+  requestedPickupAt: null,
+  pickupArea: null,
+  dropoffArea: null,
+  needsApproval: false,
+  offers: [],
+  ...more,
+});

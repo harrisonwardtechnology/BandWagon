@@ -264,6 +264,15 @@ test("offline shows the offline text", async () => {
   expect((await screen.findByRole("alert")).props.children).toBe(t("youAreOffline"));
 });
 
+test("a server that doesn't answer isn't a phone that's offline or a sign-in that isn't open yet", async () => {
+  routes["/api/v1/auth/passkey/options"] = () => {
+    throw new Error("fetch failed: Redirect is not allowed when redirect mode is 'error'");
+  };
+  await start();
+  await press(t("passkeyButton"));
+  expect((await screen.findByRole("alert")).props.children).toBe("BandWagon Isn't Answering Right Now");
+});
+
 test("Apple's service being down keeps its own message", async () => {
   const apple = jest.requireMock("@expo/app-integrity") as { generateAssertionAsync: jest.Mock };
   apple.generateAssertionAsync.mockRejectedValueOnce(

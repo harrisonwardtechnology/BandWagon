@@ -32,8 +32,10 @@ export function signInMessage(error: unknown): string {
   // The app itself was refused, after withAttestRetry's one retry. It says nothing about any account.
   if (code === "not_allowed") return t("appCheckFailed");
   if (code === "offline") return t("youAreOffline");
-  // Apple's side being down has its own words, set where it's found.
-  if (code === "unavailable") return message === t("integrityAppleUnavailable") ? message : t("notAvailableYet");
+  // Apple's side being down and a server that doesn't answer have their own words, set where they're found.
+  if (code === "unavailable") {
+    return [t("integrityAppleUnavailable"), t("notAvailable")].includes(message) ? message : t("notAvailableYet");
+  }
   return t("somethingWentWrong");
 }
 

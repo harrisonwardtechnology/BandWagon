@@ -1,8 +1,9 @@
 import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
 import { router } from "expo-router";
-import { Alert, AppState, Linking } from "react-native";
+import { AccessibilityInfo, Alert, AppState, Linking } from "react-native";
 
 import { t } from "../src/strings";
+import { event, overview as dashboard, request, ride } from "../test-support/rides";
 import { flat, nodes, type Node } from "../test-support/tree";
 
 const mockStore = new Map<string, string>();
@@ -44,29 +45,10 @@ const shown = (iso: string) =>
     minute: "2-digit",
   });
 
-const event = (title: string, starts_at: string | null, more: object = {}) => ({
-  id: title,
-  title,
-  location_name: null,
-  starts_at,
-  all_day: false,
-  ...more,
-});
-const ride = (title: string, scheduled_pickup_at: string | null, status = "confirmed", more: object = {}) => ({
-  id: title,
-  status,
-  event_title: title,
-  event_starts_at: null,
-  scheduled_pickup_at,
-  driver_name: "Test Driver",
-  ...more,
-});
-const dashboard = (more: object = {}) => ({ events: [], rides: [], requests: [], ...more });
-
 const EVENT_AT = from(3);
 const RIDE_AT = from(2);
 const NORTH_DASHBOARD = dashboard({
-  events: [event("Past Practice", from(-0.5)), event("Later Concert", from(9)), event("Band Practice", EVENT_AT, { location_name: "Band Hall" })],
+  events: [event("Past Practice", from(-0.5)), event("Later Concert", from(9)), event("Band Practice", EVENT_AT, { locationName: "Band Hall" })],
   rides: [
     ride("Later Ride", from(8)),
     ride("Cancelled Ride", from(1), "cancelled"),
@@ -75,10 +57,7 @@ const NORTH_DASHBOARD = dashboard({
     ride("Practice Ride", RIDE_AT),
   ],
   // One request in each status the server has.
-  requests: ["draft", "pending_approval", "open", "matched", "cancelled", "completed"].map((status) => ({
-    id: status,
-    status,
-  })),
+  requests: (["draft", "pending_approval", "open", "matched", "cancelled", "completed"] as const).map((status) => request(status, status)),
 });
 const SOUTH_DASHBOARD = dashboard({ events: [event("South Game", from(4))] });
 
@@ -180,7 +159,7 @@ test("Home shows the next event, the next ride and the open requests", async () 
 test("a ride already under way comes before the next one, and one request reads as one", async () => {
   answers.north = dashboard({
     rides: [ride("Tomorrow", from(1)), ride("Under Way", from(-0.02), "driver_en_route")],
-    requests: [{ id: "1", status: "open" }],
+    requests: [request("1", "open")],
   });
   await start();
   expect(await screen.findByText("Under Way")).toBeTruthy();
@@ -191,7 +170,7 @@ test("a ride already under way comes before the next one, and one request reads 
 test("an all-day event shows its date with no time, and stays for the whole day", async () => {
   const today = new Date();
   const stored = new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())).toISOString();
-  dashboards = () => ok({ dashboard: dashboard({ events: [event("Contest Day", stored, { all_day: true })] }) });
+  dashboards = () => ok({ dashboard: dashboard({ events: [event("Contest Day", stored, { allDay: true })] }) });
   await start();
   expect(await screen.findByText("Contest Day")).toBeTruthy();
   const date = new Date(today.getFullYear(), today.getMonth(), today.getDate());
@@ -381,6 +360,57 @@ test.each([
   await press(t("tryAgain"));
   expect(await screen.findByText("Band Practice")).toBeTruthy();
   expect(screen.queryByRole("header", { name: t(title) })).toBeNull();
+});
+
+test("a ride with no pickup time shows when its event starts", async () => {
+  answers.north = dashboard({ rides: [ride("No Time Set", null, "confirmed", { eventStartsAt: EVENT_AT })] });
+  await start();
+  expect(await screen.findByText("No Time Set")).toBeTruthy();
+  expect(screen.getByText(shown(EVENT_AT))).toBeTruthy();
+});
+
+test("Try Again after being removed from the community on screen moves to one that's left", async () => {
+  dashboards = (organization) =>
+    organization === "north"
+      ? { status: 403, body: { error: { code: "not_allowed", message: "You don't have access to that community." } } }
+      : good(organization);
+  await start();
+  await screen.findByRole("header", { name: t("notAvailable") });
+  communities = [SOUTH];
+  await press(t("tryAgain"));
+  expect(await screen.findByText("South Game")).toBeTruthy();
+  expect(sessionAsks()).toBe(2);
+});
+
+test("Try Again after being removed from the only community says there's none", async () => {
+  communities = [NORTH];
+  dashboards = () => ({ status: 403, body: { error: { code: "not_allowed", message: "You don't have access to that community." } } });
+  await start();
+  await screen.findByRole("header", { name: t("notAvailable") });
+  communities = [];
+  await press(t("tryAgain"));
+  expect(await screen.findByRole("header", { name: t("noCommunities") })).toBeTruthy();
+});
+
+test.each([
+  ["youAreOffline", offline],
+  ["notAvailable", () => ({ status: 503, body: { error: { code: "unavailable", message: "Not open." } } })],
+] as const)("VoiceOver is told %s, and told again when Try Again ends there too", async (title, failure) => {
+  const announce = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => {});
+  dashboards = failure;
+  await start();
+  await screen.findByRole("header", { name: t(title) });
+  expect(announce.mock.calls).toEqual([[t(title)]]);
+  await press(t("tryAgain"));
+  await waitFor(() => expect(announce.mock.calls).toEqual([[t(title)], [t(title)]]));
+});
+
+test("VoiceOver isn't interrupted for a screen that's only coming soon, or for no communities", async () => {
+  const announce = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => {});
+  await startWithNoCommunities();
+  await go("/pass");
+  await screen.findByRole("header", { name: t("passComing") });
+  expect(announce).not.toHaveBeenCalled();
 });
 
 test("pulling down asks for the dashboard again", async () => {
