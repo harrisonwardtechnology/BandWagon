@@ -29,6 +29,8 @@ const requiredTables = [
   "person_documents",
   "safety_alerts",
   "ride_pickup_handshakes",
+  "ride_passes",
+  "rider_badges",
   "organization_decommissions",
   "security_reports",
   "platform_health_heartbeats",
