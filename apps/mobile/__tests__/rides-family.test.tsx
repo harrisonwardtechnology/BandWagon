@@ -1,7 +1,7 @@
 // A family asks for a ride, looks at the offers and accepts one.
 import { act, fireEvent, renderRouter, screen, waitFor, within } from "expo-router/testing-library";
 import { router } from "expo-router";
-import { AccessibilityInfo, AppState } from "react-native";
+import { AccessibilityInfo, Alert, AppState } from "react-native";
 
 import type { RideOverview } from "../src/api/types";
 import { rideDayAndTime } from "../src/rides/format";
@@ -21,6 +21,11 @@ jest.mock("react-native-passkeys", () => ({}));
 jest.mock("expo-local-authentication", () => ({ authenticateAsync: jest.fn(async () => ({ success: true })) }));
 jest.mock("@expo/app-integrity", () => ({ isSupported: true }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+// The iPhone's own picker. The tests read its value and answer for it.
+jest.mock("@react-native-community/datetimepicker", () => {
+  const { View } = jest.requireActual("react-native");
+  return { __esModule: true, default: (props: object) => <View testID="pickup-picker" {...props} /> };
+});
 
 const person = (id: string, displayName: string, more: Partial<Part<"people">> = {}): Part<"people"> => ({
   id,
@@ -41,7 +46,6 @@ const noon = (days: number) => {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, 12);
 };
 const EVENT_AT = noon(3);
-const typedDay = (date: Date) => `${date.getMonth() + 1}/${date.getDate()}/${date.getFullYear()}`;
 const PRACTICE = event("Band Practice", EVENT_AT.toISOString(), { id: "practice" });
 
 const offer = (id: string, driverName: string, more: Partial<Part<"requests">["offers"][number]> = {}) => ({
@@ -95,6 +99,12 @@ beforeEach(() => {
   }) as unknown as typeof fetch;
 });
 
+const picker = () => screen.getByTestId("pickup-picker");
+const pick = (at: Date) => act(async () => picker().props.onValueChange({}, at));
+/** A time on the event's day. */
+const eventDayAt = (hour: number, minute: number, second = 0) =>
+  new Date(EVENT_AT.getFullYear(), EVENT_AT.getMonth(), EVENT_AT.getDate(), hour, minute, second);
+
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const press = (name: string | RegExp) => fireEvent.press(button(name));
 const type = (label: string, text: string) => fireEvent.changeText(screen.getByLabelText(label), text);
@@ -138,6 +148,7 @@ describe("My Rides", () => {
         request("q1", "open", { eventTitle: "Open Night", offers: [offer("o1", "Dana Driver")] }),
         request("q2", "cancelled", { eventTitle: "Cancelled Night" }),
         request("q3", "matched", { eventTitle: "Matched Night" }),
+        request("q4", "draft", { eventTitle: "Draft Night" }),
       ],
       rides: [
         ride("Done Ride", noon(-2).toISOString(), "completed"),
@@ -153,6 +164,7 @@ describe("My Rides", () => {
     expect(list().queryByText("Cancelled Night")).toBeNull();
     // A matched request is a ride by now.
     expect(list().queryByText("Matched Night")).toBeNull();
+    expect(list().queryByText("Draft Night")).toBeNull();
     expect(list().getByText(rideDayAndTime(pickup))).toBeTruthy();
     expect(list().getByText(rideDayAndTime(noon(5).toISOString()))).toBeTruthy();
     expect(list().getByText(t("statusOnTheWay"))).toBeTruthy();
@@ -160,6 +172,17 @@ describe("My Rides", () => {
     // What's still to come is listed before what's over.
     const titles = list().getAllByText(/^(Pickup|No Time|Done) Ride$/).map((one) => one.props.children);
     expect(titles).toEqual(["Pickup Ride", "No Time Ride", "Done Ride"]);
+  });
+
+  test("shows a helped child's matched request with the rides, when that's all there is of it", async () => {
+    now = overview({
+      people: [PARENT, HELPED],
+      requests: [request("q1", "matched", { eventTitle: "Helped Night", passengerPersonId: "helped" })],
+    });
+    await rides();
+    expect(list().getByText(t("noRequests"))).toBeTruthy();
+    expect(list().queryByText(t("noRides"))).toBeNull();
+    expect(list().getByRole("button", { name: /Helped Night/ })).toBeTruthy();
   });
 
   test("has a Drive view beside it", async () => {
@@ -193,7 +216,9 @@ describe("asking for a ride", () => {
     expect(app.getPathname()).toBe("/rides/ask");
     await choose("rider", "Test Child");
     await choose("seats", "2");
-    await type(t("pickupTime"), "5:30 PM");
+    await press(t("addPickupTime"));
+    await pick(eventDayAt(17, 30, 42));
+    expect(screen.getByText(rideDayAndTime(eventDayAt(17, 30).toISOString()))).toBeTruthy();
     await type(t("pickupAddress"), "  1 Test Way  ");
     await type(t("pickupNote"), "Side door");
     expect(screen.getAllByText(t("addressPrivate"))).toHaveLength(2);
@@ -206,7 +231,7 @@ describe("asking for a ride", () => {
       eventId: "practice",
       direction: "to_event",
       seatsNeeded: 2,
-      requestedPickupAt: new Date(EVENT_AT.getFullYear(), EVENT_AT.getMonth(), EVENT_AT.getDate(), 17, 30).toISOString(),
+      requestedPickupAt: eventDayAt(17, 30).toISOString(),
       pickupAddress: "1 Test Way",
       pickupNote: "Side door",
     });
@@ -221,9 +246,9 @@ describe("asking for a ride", () => {
     expect(sent[0].body).toEqual({ passengerPersonId: "me", direction: "other", seatsNeeded: 1 });
   });
 
-  test("starts the date from the event and sends the drop-off too", async () => {
+  test("sends the drop-off too, and no time until one is added", async () => {
     await askForm(/Band Practice/);
-    expect(screen.getByLabelText(t("pickupDate")).props.value).toBe(typedDay(EVENT_AT));
+    expect(screen.queryByTestId("pickup-picker")).toBeNull();
     await choose("direction", t("directionRoundTrip"));
     await type(t("dropoffAddress"), "2 Test Way");
     await type(t("dropoffNote"), "Front");
@@ -239,17 +264,59 @@ describe("asking for a ride", () => {
     });
   });
 
-  test.each([
-    ["a time with no date", "", "5:30 PM"],
-    ["a date with no time", "3/5/2027", ""],
-    ["a time it can't read", "3/5/2027", "half five"],
-  ])("sends nothing for %s, and says what to type", async (_name, date, time) => {
-    await askForm();
-    await type(t("pickupDate"), date);
-    await type(t("pickupTime"), time);
+  test("a pickup time starts at the event, in the iPhone's own picker, and is sent as shown", async () => {
+    await askForm(/Band Practice/);
+    await press(t("addPickupTime"));
+    expect(picker().props).toMatchObject({ mode: "datetime", value: EVENT_AT });
+    const form = within(screen.getByTestId("ask-scroll"));
+    expect(form.getByText(rideDayAndTime(EVENT_AT.toISOString()))).toBeTruthy();
     await press(t("askForRide"));
-    expect(screen.getByRole("alert")).toHaveTextContent(t("pickupTimeUnreadable"));
-    expect(sent).toHaveLength(0);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].body).toMatchObject({ requestedPickupAt: EVENT_AT.toISOString() });
+  });
+
+  test("an all-day event starts the picker at noon that day", async () => {
+    const day = noon(4);
+    const stored = new Date(Date.UTC(day.getFullYear(), day.getMonth(), day.getDate())).toISOString();
+    now = overview({ people: [PARENT], events: [event("Contest Day", stored, { allDay: true })] });
+    await askForm(/Contest Day/);
+    await press(t("addPickupTime"));
+    expect(picker().props.value).toEqual(day);
+  });
+
+  test("with no event it starts at the next full hour", async () => {
+    await askForm();
+    await press(t("addPickupTime"));
+    const value: Date = picker().props.value;
+    expect([value.getMinutes(), value.getSeconds()]).toEqual([0, 0]);
+    expect(value.getTime() - Date.now()).toBeGreaterThan(0);
+    expect(value.getTime() - Date.now()).toBeLessThanOrEqual(60 * 60 * 1000);
+  });
+
+  test("the picker follows the event until a time is picked", async () => {
+    const game = event("Game", noon(6).toISOString(), { id: "game" });
+    now = overview({ people: [PARENT], events: [PRACTICE, game] });
+    await askForm(/Band Practice/);
+    await press(t("addPickupTime"));
+    await choose("event", "Game");
+    expect(picker().props.value).toEqual(noon(6));
+    await pick(eventDayAt(9, 15));
+    await choose("event", "Band Practice");
+    expect(picker().props.value).toEqual(eventDayAt(9, 15));
+  });
+
+  test("a pickup time that's removed isn't sent", async () => {
+    await askForm(/Band Practice/);
+    await press(t("addPickupTime"));
+    await pick(eventDayAt(9, 15));
+    await press(t("removePickupTime"));
+    expect(screen.queryByTestId("pickup-picker")).toBeNull();
+    await press(t("addPickupTime"));
+    expect(picker().props.value).toEqual(EVENT_AT);
+    await press(t("removePickupTime"));
+    await press(t("askForRide"));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].body).not.toHaveProperty("requestedPickupAt");
   });
 
   test("shows the server's words for a refusal and keeps what was typed", async () => {
@@ -277,11 +344,13 @@ describe("asking for a ride", () => {
     const app = await askForm();
     await type(t("pickupAddress"), "1 Test Way");
     await type(t("pickupNote"), "Side door");
+    await press(t("addPickupTime"));
     await act(async () => router.back());
     await waitFor(() => expect(app.getPathname()).toBe("/rides"));
     await press(t("askForRide"));
     expect((await screen.findByLabelText(t("pickupAddress"))).props.value).toBe("");
     expect(screen.getByLabelText(t("pickupNote")).props.value).toBe("");
+    expect(screen.queryByTestId("pickup-picker")).toBeNull();
   });
 
   test("keeps nothing that was typed once the app locks", async () => {
@@ -437,12 +506,44 @@ describe("a request", () => {
     expect(screen.queryByRole("button", { name: t("notThisTime") })).toBeNull();
   });
 
+  type Choice = { text: string; style?: string; onPress?: () => void };
+  /** Taps Not This Time, and gives back the buttons of the question it asks. */
+  async function declining() {
+    const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+    alert.mockClear();
+    await press(t("notThisTime"));
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert.mock.calls[0][0]).toBe("Decline This Ride Request?");
+    const choices = alert.mock.calls[0][2] as Choice[];
+    return {
+      choices,
+      choose: (text: string) => act(async () => choices.find((one) => one.text === text)!.onPress?.()),
+    };
+  }
+
+  test("asks before declining, and Keep It sends nothing", async () => {
+    now = overview({ people: [PARENT, CHILD], requests: [WAITING] });
+    const app = await open();
+    const question = await declining();
+    expect(question.choices.map(({ text, style }) => [text, style])).toEqual([
+      ["Keep It", "cancel"],
+      ["Decline", "destructive"],
+    ]);
+    expect(sent).toHaveLength(0);
+    await question.choose("Keep It");
+    expect(sent).toHaveLength(0);
+    expect(app.getPathname()).toBe("/rides/request/q1");
+  });
+
   test("a guardian declines it, and it's gone from the list", async () => {
     now = overview({ people: [PARENT, CHILD], requests: [WAITING] });
     write = answer({ requests: [{ ...WAITING, status: "cancelled", needsApproval: false }] });
     const app = await open();
-    await press(t("notThisTime"));
+    const question = await declining();
+    expect(sent).toHaveLength(0);
+    await question.choose("Decline");
     await waitFor(() => expect(app.getPathname()).toBe("/rides"));
+    expect(sent).toHaveLength(1);
     expect(sent[0].body).toEqual({ approve: false });
     expect(list().getByText(t("noRequests"))).toBeTruthy();
   });

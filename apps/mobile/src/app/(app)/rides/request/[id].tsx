@@ -1,5 +1,6 @@
 // One ride request: its offers, and a guardian's yes or no while it waits for one.
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
+import { Alert } from "react-native";
 
 import { Heading } from "../../../../components/rides/Card";
 import { OfferRow } from "../../../../components/rides/OfferRow";
@@ -9,6 +10,7 @@ import { Body, Busy, Button, ErrorText, Screen } from "../../../../components/ui
 import { acceptOffer, decideRequest } from "../../../../rides/api";
 import { useRides } from "../../../../rides/store";
 import { useRideAction } from "../../../../rides/useRideAction";
+import { sessionPass } from "../../../../session/store";
 import { t } from "../../../../strings";
 
 export default function RideRequest() {
@@ -38,6 +40,22 @@ export default function RideRequest() {
     if (!approve) backToList(worked);
   };
 
+  // Declining cancels the request, and there's no taking it back in the app.
+  const askToDecline = () => {
+    // An alert stays up through a lock, and then its button must do nothing.
+    const stillOpen = sessionPass();
+    Alert.alert(t("declineTitle"), undefined, [
+      { text: t("keepIt"), style: "cancel" },
+      {
+        text: t("decline"),
+        style: "destructive",
+        onPress: () => {
+          if (stillOpen()) void decide(false);
+        },
+      },
+    ]);
+  };
+
   return (
     <Screen testID="request-scroll" top>
       {!overview ? <RidesProblem state={state} onRetry={() => void refresh()} /> : null}
@@ -48,7 +66,7 @@ export default function RideRequest() {
           {request.needsApproval ? (
             <>
               <Button label={t("approve")} onPress={() => void decide(true)} disabled={busy} />
-              <Button label={t("notThisTime")} onPress={() => void decide(false)} disabled={busy} plain />
+              <Button label={t("notThisTime")} onPress={askToDecline} disabled={busy} plain />
             </>
           ) : null}
           <Heading>{t("offersTitle")}</Heading>

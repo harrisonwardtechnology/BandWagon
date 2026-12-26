@@ -85,6 +85,7 @@ test("every package added since the template is pinned exactly", () => {
   expect(added.map(([name]) => name)).toEqual(
     expect.arrayContaining([
       "@expo/app-integrity",
+      "@react-native-community/datetimepicker",
       "@types/node",
       "expo-application",
       "expo-device",

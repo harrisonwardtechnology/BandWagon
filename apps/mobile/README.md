@@ -42,6 +42,17 @@ npm test
 
 The type check runs twice: the app without Node's types, because the iPhone has no Node, then the tests with them (`__tests__/tsconfig.json`). Expo's own types let any member of `process` through, so `__tests__/node-globals.test.ts` allows only `process.env`.
 
+## Native Modules
+
+Packages with their own iPhone code, so a change to one needs a new build:
+
+| Package | What For |
+| --- | --- |
+| `@expo/app-integrity` | App Attest |
+| `react-native-passkeys` | The passkey sheet |
+| `@react-native-community/datetimepicker` | The pickup date and time picker |
+| Expo's own modules | Keychain, Face ID, files, sharing, device and app details |
+
 ## App Attest
 
 The server only takes sign-in requests from a real copy of the app. Wrap each one in `withAttestRetry` from `src/integrity/attest.ts`, and send the same body text that was signed:
@@ -80,7 +91,7 @@ The server only takes `label` and `appVersion` about the phone, and the label is
 `src/app/(app)/_layout.tsx` sets up the iPhone's own tab bar (Expo Router's `NativeTabs`) with SF Symbols: Home, Rides, Pass, Alerts and Account. `src/app/index.tsx` sends a signed-in person from `/` to `/home`.
 
 - **Home.** `useDashboard()` in `src/home/dashboard.ts` picks the next event, the next ride and the open requests out of the shared ride overview, below. Pulling down or **Try Again** asks again, and also reloads your communities with `reload()` from the session. With no community, **Check Again** does the same.
-- **Open Requests.** The count uses the same statuses as the website's home: `open`, `pending_approval` and `matched`.
+- **Open Requests.** The count is the requests still `open` or `pending_approval`, the same ones **My Rides** lists. A matched one shows as its ride. The website's home counts matched ones too.
 - **Communities.** The header button opens a sheet of your other communities. With one community there's no button.
 - **Colors.** `communityColors()` in `src/theme.ts` puts white or navy on the community's color, whichever reads better. Under 4.5 to 1 it uses navy and gold. Only the Home header uses it.
 - **In Place of Content.** `StateScreen` covers offline, unavailable, no communities and coming soon. VoiceOver reads out the first two when they appear.
@@ -103,8 +114,8 @@ The server only takes `label` and `appVersion` about the phone, and the label is
 - **Other Writes.** `useKeyedAction()` is the same without the store, for a route that doesn't answer with the overview.
 - **Words.** `src/rides/format.ts` has the day, time, direction and status labels.
 - **Routes.** `src/rides/api.ts` has one function for each ride and trusted adult route. A write takes the key and community from `run()`. `__tests__/rides-api.test.ts` fails when a path, method or field isn't in the saved API document.
-- **The Rides Tab.** The screens are in `src/app/(app)/rides/`. **My Rides** lists upcoming events (tap one to ask for a ride to it), open requests and rides. A request's screen has **Accept** on each offer, and **Approve** and **Not This Time** when `needsApproval` is true. Tapping a ride does nothing yet, and **Drive** is a placeholder.
-- **Asking.** The date and time are typed (`src/rides/pickupTime.ts`). A time like 5:30 with no AM or PM isn't guessed at. What's typed lives in the form only, so it's gone when the screen closes, the app locks or the community changes. A trusted adult asking for a child gets no seats or drop-off fields.
+- **The Rides Tab.** The screens are in `src/app/(app)/rides/`. **My Rides** lists upcoming events (tap one to ask for a ride to it), open requests and rides. A request's screen has **Accept** on each offer, and **Approve** and **Not This Time** when `needsApproval` is true. **Not This Time** asks first, because it can't be undone. A helped child's matched request that has no ride to show is listed with the rides. Tapping a ride does nothing yet, and **Drive** is a placeholder.
+- **Asking.** **Add a Pickup Time** opens the iPhone's own picker, which starts at the event (noon for an all-day one). `src/rides/pickupTime.ts` has that start and the time sent. What's typed lives in the form only, so it's gone when the screen closes, the app locks or the community changes. A trusted adult asking for a child gets no seats or drop-off fields.
 - **Hidden Tabs.** The tab bar draws every tab, so Rides draws nothing until it's first opened and shows a problem only while it's in front. Otherwise VoiceOver would read it twice.
 
 ## Account

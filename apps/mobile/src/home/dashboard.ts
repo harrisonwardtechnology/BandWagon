@@ -10,10 +10,11 @@ type Event = RideOverview["events"][number];
 type Ride = RideOverview["rides"][number];
 
 const DAY = 24 * 60 * 60 * 1000;
-// The statuses the website counts as "Active Ride Requests" on its product home,
-// apps/web/src/app/app/page.tsx. Keep the two the same.
-const STILL_OPEN: RideOverview["requests"][number]["status"][] = ["open", "pending_approval", "matched"];
 const UNDER_WAY: Ride["status"][] = ["driver_en_route", "arrived", "picked_up"];
+
+/** Still waiting, for a driver or a guardian. A matched request is shown as its ride. */
+export const isWaiting = ({ status }: RideOverview["requests"][number]) =>
+  status === "open" || status === "pending_approval";
 
 /** When a ride is: its pickup, or its event when nobody set a time. */
 export const rideAt = (ride: Ride) => ride.scheduledPickupAt ?? ride.eventStartsAt;
@@ -62,7 +63,7 @@ export function summarize({ events, rides, requests }: RideOverview, now = new D
       })
       .sort((a, b) => rank(a) - rank(b) || Date.parse(rideAt(a)!) - Date.parse(rideAt(b)!))[0] ?? null;
 
-  const openRequests = requests.filter((request) => STILL_OPEN.includes(request.status)).length;
+  const openRequests = requests.filter(isWaiting).length;
   return { nextEvent, nextRide, openRequests };
 }
 

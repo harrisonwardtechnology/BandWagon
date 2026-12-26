@@ -2,7 +2,7 @@
 import { router } from "expo-router";
 
 import type { RideOverview } from "../../api/types";
-import { rideAt, upcomingEvents } from "../../home/dashboard";
+import { isWaiting, rideAt, upcomingEvents } from "../../home/dashboard";
 import { t } from "../../strings";
 import { Body, Button } from "../ui";
 import { Heading } from "./Card";
@@ -27,14 +27,13 @@ export function MyRides({ overview }: { overview: RideOverview }) {
   const { people, rides } = overview;
   const events = upcomingEvents(overview.events);
   const helped = new Set(people.filter((person) => person.actingFor).map((person) => person.id));
-  // A matched request is a ride by now. For a helped child the server only sends one that has no ride to show.
-  const requests = overview.requests.filter(
-    ({ status, passengerPersonId }) =>
-      status === "draft" ||
-      status === "pending_approval" ||
-      status === "open" ||
-      (status === "matched" && helped.has(passengerPersonId)),
+  const requests = overview.requests.filter(isWaiting);
+  // A matched request shows as its ride. The server only sends a helped child's
+  // when there's no ride to show, so it goes with the rides instead.
+  const matched = overview.requests.filter(
+    ({ status, passengerPersonId }) => status === "matched" && helped.has(passengerPersonId),
   );
+  const open = (id: string) => router.push({ pathname: "/rides/request/[id]", params: { id } });
 
   return (
     <>
@@ -52,15 +51,14 @@ export function MyRides({ overview }: { overview: RideOverview }) {
       <Heading>{t("requestsTitle")}</Heading>
       {requests.length ? null : <Body>{t("noRequests")}</Body>}
       {requests.map((request) => (
-        <RequestCard
-          key={request.id}
-          request={request}
-          onPress={() => router.push({ pathname: "/rides/request/[id]", params: { id: request.id } })}
-        />
+        <RequestCard key={request.id} request={request} onPress={() => open(request.id)} />
       ))}
 
       <Heading>{t("ridesTitle")}</Heading>
-      {rides.length ? null : <Body>{t("noRides")}</Body>}
+      {rides.length || matched.length ? null : <Body>{t("noRides")}</Body>}
+      {matched.map((request) => (
+        <RequestCard key={request.id} request={request} onPress={() => open(request.id)} />
+      ))}
       {inOrder(rides).map((ride) => (
         <RideCard key={ride.id} ride={ride} />
       ))}

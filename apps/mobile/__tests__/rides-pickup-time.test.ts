@@ -1,34 +1,27 @@
-// The pickup date and time a person types.
-import { pickupDate, readPickup } from "../src/rides/pickupTime";
+// Where the pickup picker starts, and the time it sends.
+import { pickupIso, startingPickup } from "../src/rides/pickupTime";
+import { event } from "../test-support/rides";
 
-const at = (year: number, month: number, day: number, hour: number, minute: number) =>
-  new Date(year, month - 1, day, hour, minute).toISOString();
+const NOW = new Date(2027, 2, 5, 14, 20, 33, 500);
 
-test.each([
-  ["3/5/2027", "5:30 PM", at(2027, 3, 5, 17, 30)],
-  [" 03/05/2027 ", "5 pm", at(2027, 3, 5, 17, 0)],
-  ["3/5/2027", "12:00 a.m.", at(2027, 3, 5, 0, 0)],
-  ["3/5/2027", "12:15PM", at(2027, 3, 5, 12, 15)],
-  ["3/5/2027", "17:30", at(2027, 3, 5, 17, 30)],
-])("%s at %s is read on this phone's clock", (date, time, expected) => {
-  expect(readPickup(date, time)).toBe(expected);
+test("an event's own start, when it has one", () => {
+  const at = new Date(2027, 2, 9, 18, 30);
+  expect(startingPickup(event("Game", at.toISOString()), NOW)).toEqual(at);
 });
 
-test.each([
-  ["", "5:30 PM"],
-  ["3/5/2027", ""],
-  ["2/30/2027", "5:30 PM"],
-  ["3/5/27", "5:30 PM"],
-  ["March 5", "5:30 PM"],
-  // Morning or evening isn't said.
-  ["3/5/2027", "5:30"],
-  ["3/5/2027", "13:00 PM"],
-  ["3/5/2027", "5:75 PM"],
-  ["3/5/2027", "24:00"],
-])("%s at %s isn't guessed at", (date, time) => {
-  expect(readPickup(date, time)).toBeNull();
+test("noon on the day of an all-day event", () => {
+  const stored = new Date(Date.UTC(2027, 2, 9)).toISOString();
+  expect(startingPickup(event("Contest", stored, { allDay: true }), NOW)).toEqual(new Date(2027, 2, 9, 12));
 });
 
-test("a day is written the way it's read", () => {
-  expect(pickupDate(new Date(2027, 2, 5))).toBe("3/5/2027");
+test("the next full hour with no event", () => {
+  expect(startingPickup(undefined, NOW)).toEqual(new Date(2027, 2, 5, 15));
+  expect(startingPickup(event("Sometime", null), NOW)).toEqual(new Date(2027, 2, 5, 15));
+});
+
+test("the time is sent to the minute, as it's shown", () => {
+  const at = new Date(2027, 2, 5, 17, 30, 42, 123);
+  expect(pickupIso(at)).toBe(new Date(2027, 2, 5, 17, 30).toISOString());
+  // The picker's own value is left alone.
+  expect(at.getSeconds()).toBe(42);
 });

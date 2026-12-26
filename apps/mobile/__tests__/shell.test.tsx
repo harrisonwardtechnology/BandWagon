@@ -149,7 +149,8 @@ test("Home shows the next event, the next ride and the open requests", async () 
   expect(screen.getByText("Practice Ride")).toBeTruthy();
   expect(screen.getByText(shown(RIDE_AT))).toBeTruthy();
   expect(screen.getByText("Driver: Test Driver")).toBeTruthy();
-  expect(screen.getByText("3 Open Requests")).toBeTruthy();
+  // Waiting for approval or for a driver. A matched one shows as its ride.
+  expect(screen.getByText("2 Open Requests")).toBeTruthy();
   for (const other of ["Past Practice", "Later Concert", "Later Ride", "Cancelled Ride", "Finished Ride", "Old Ride"]) {
     expect(screen.queryByText(other)).toBeNull();
   }

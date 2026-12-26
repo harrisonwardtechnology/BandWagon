@@ -41,6 +41,11 @@ jest.mock("expo-application", () => ({ nativeApplicationVersion: "1.0.0", native
 let mockServer = "https://bandwagon.club";
 jest.mock("../src/config", () => ({ apiBaseUrl: () => mockServer }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+// The iPhone's own picker draws itself, so there's nothing of ours in it to check.
+jest.mock("@react-native-community/datetimepicker", () => {
+  const { View } = jest.requireActual("react-native");
+  return { __esModule: true, default: (props: object) => <View testID="pickup-picker" {...props} /> };
+});
 /** Set to make the Rides screen break while drawing. */
 let mockBroken = false;
 jest.mock("../src/app/(app)/rides/index", () => {
@@ -412,11 +417,9 @@ test("asking for a ride, for the family and for a helped child, and refused", as
   sweep();
   await press("Helped Child");
   sweep();
-  await fireEvent.changeText(screen.getByLabelText(t("pickupTime")), "soon");
-  await press(t("askForRide"));
-  await screen.findByText(t("pickupTimeUnreadable"));
+  await press(t("addPickupTime"));
+  await screen.findByTestId("pickup-picker");
   sweep();
-  await fireEvent.changeText(screen.getByLabelText(t("pickupTime")), "");
   routes["/api/v1/ride-requests"] = refusal;
   await press(t("askForRide"));
   await screen.findByText("Not You.");
