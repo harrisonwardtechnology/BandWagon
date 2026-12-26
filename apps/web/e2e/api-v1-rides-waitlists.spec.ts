@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import { test, expect, request, type APIRequestContext } from "@playwright/test";
+import { POST as joinRoute } from "../src/app/api/v1/rides/[id]/waitlist/route";
 import { dashboardResponse } from "../src/lib/api-v1/schemas";
+import { getDb } from "../src/lib/db";
 // What the worker runs for a waitlist job. The server's own worker runs those jobs
 // too; calling it here means a test doesn't wait for the worker's next poll.
 import { processRideWaitlist } from "../src/lib/ride-waitlists";
@@ -11,6 +13,7 @@ const baseURL = process.env.E2E_BASE_URL || "http://127.0.0.1:3000";
 const runId = `e2e-v1-waitlists-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
 /** Written into private columns seeded here. No answer may hold it. */
 const SECRET = `private-${runId}`;
+const AREA = "Flower Mound, TX";
 
 test.skip(!process.env.DATABASE_URL || !(process.env.AUTH_SECRET || process.env.DATA_ENCRYPTION_KEY), "DATABASE_URL and AUTH_SECRET are required");
 
@@ -52,7 +55,14 @@ async function seedFullCarpool(who: string) {
   const event = await seedEvent(org, `${who} Practice ${runId}`);
   const driver = await seedPerson(`${who} Driver`);
   const rider = await seedPerson(`${who} First Rider`);
-  const ride = await seedRide(org, event, await seedRideRequest(org, event, rider.account), driver.account);
+  const firstRequest = await seedRideRequest(org, event, rider.account);
+  // The first rider's own pickup place. Only its general area may be said.
+  const pickup = await pool.query(
+    "insert into private_locations(organization_id,owner_person_id,label,address_ciphertext,generalized_area) values($1,$2,$3,$3,$4) returning id",
+    [org, rider.id, SECRET, AREA],
+  );
+  await pool.query("update ride_requests set pickup_location_id=$2 where id=$1", [firstRequest, pickup.rows[0].id]);
+  const ride = await seedRide(org, event, firstRequest, driver.account);
   await pool.query("update rides set capacity_snapshot=1,cancellation_reason=$2 where id=$1", [ride, SECRET]);
   return { ride, event, driver };
 }
@@ -146,7 +156,7 @@ test("a parent joins a full carpool's waitlist, sees the place in line and leave
   const first = await seedFamily("Join First");
   const second = await seedFamily("Join Second");
   expect((await overview(first.parent)).carpools.find((c: { rideId: string }) => c.rideId === carpool.ride))
-    .toMatchObject({ direction: "to_event", remainingSeats: 0, waitlistLength: 0, waitlistsEnabled: true });
+    .toMatchObject({ direction: "to_event", pickupArea: AREA, remainingSeats: 0, waitlistLength: 0, waitlistsEnabled: true });
 
   await joined(first, carpool.ride);
   const answer = await join(second.parent, carpool.ride.toUpperCase(), second.child.toUpperCase());
@@ -176,6 +186,104 @@ test("joining twice, one after the other or at once, makes one entry", async () 
   expect(third.status).toBe(200);
   for (const answer of [...answers, third]) expect(answer.body.dashboard.waitlists).toHaveLength(1);
   expect(await entriesFor(carpool.ride)).toHaveLength(1);
+});
+
+/**
+ * Runs `change` after the overview has read the carpools and before it reads the
+ * family's places in line, for a route run in this process.
+ */
+async function withChangeDuringOverview<T>(change: () => Promise<unknown>, run: () => Promise<T>): Promise<T> {
+  const db = getDb()!;
+  const realQuery = db.query;
+  const send = (args: unknown[]) => (realQuery as (...all: unknown[]) => Promise<unknown>).apply(db, args);
+  let carpools: Promise<unknown> | undefined;
+  let changes = 0;
+  db.query = (async (...args: unknown[]) => {
+    const sql = typeof args[0] === "string" ? args[0] : "";
+    // Only the first read's is kept. A later read asks the database again.
+    if (!carpools && sql.startsWith("select r.id,r.organization_id,r.event_id,e.title")) return (carpools = send(args));
+    if (changes === 0 && sql.startsWith("select w.id,w.ride_id,w.offered_ride_id")) {
+      changes++;
+      await expect.poll(() => Boolean(carpools)).toBe(true);
+      await carpools;
+      await change();
+    }
+    return send(args);
+  }) as typeof db.query;
+  try {
+    const result = await run();
+    expect(changes).toBe(1);
+    return result;
+  } finally {
+    db.query = realQuery;
+  }
+}
+
+test("a second join that overlaps the first answers with the line as it is now", async () => {
+  const carpool = await seedFullCarpool("Overlap");
+  const family = await seedFamily("Overlap");
+  let first: Awaited<ReturnType<typeof join>> | undefined;
+  const second = await withChangeDuringOverview(async () => { first = await join(family.parent, carpool.ride, family.child); }, async () => {
+    const res = await joinRoute(
+      new Request(`${baseURL}/api/v1/rides/${carpool.ride}/waitlist`, { method: "POST", headers: inCommunity(family.parent.token, org), body: JSON.stringify({ passengerPersonId: family.child }) }),
+      { params: Promise.resolve({ id: carpool.ride }) },
+    );
+    return answerOf({ status: () => res.status, text: () => res.text() });
+  });
+  expect(first!.status).toBe(200);
+  expect(second.status).toBe(200);
+  expect(second.body.dashboard.carpools.find((c: { rideId: string }) => c.rideId === carpool.ride)).toMatchObject({ waitlistLength: 1 });
+  expect(second.body).toEqual(first!.body);
+  expect(await entriesFor(carpool.ride)).toHaveLength(1);
+});
+
+/**
+ * Sends a leave while the ride's row is held, and changes the entry before the
+ * library can look at it again, as the worker would between those two reads.
+ */
+async function leaveWhileEntryChanges(person: Person, rideId: string, entryId: string, change: string, values: unknown[]) {
+  await workerIdle(rideId);
+  const lock = await pool.connect();
+  let answer: ReturnType<typeof leave>;
+  try {
+    await lock.query("begin");
+    await lock.query("select 1 from rides where id=$1 for update", [rideId]);
+    answer = leave(person, entryId);
+    await expect.poll(async () => (await pool.query(
+      "select count(*)::int as count from pg_stat_activity where datname=current_database() and wait_event_type='Lock' and query like 'select r.*,rr.direction,e.title%'",
+    )).rows[0].count, { timeout: 30_000 }).toBe(1);
+    await lock.query(change, [entryId, ...values]);
+    await lock.query("commit");
+  } catch (error) {
+    await lock.query("rollback");
+    throw error;
+  } finally {
+    lock.release();
+  }
+  return answer;
+}
+
+test("leaving just as a seat is offered from another carpool says to try again", async () => {
+  const carpool = await seedFullCarpool("Changed");
+  const sibling = await seedFullCarpool("Changed Sibling");
+  const family = await seedFamily("Changed");
+  const entry = await joined(family, carpool.ride);
+  const answer = await leaveWhileEntryChanges(family.parent, carpool.ride, entry,
+    "update ride_waitlist_entries set status='offered',offered_ride_id=$2,offered_at=now(),offer_expires_at=now()+interval '10 minutes' where id=$1", [sibling.ride]);
+  expect([answer.status, answer.body]).toEqual([400, { error: { code: "bad_request", message: "The Waitlist Just Changed. Try Again." } }]);
+  expect(await entriesFor(carpool.ride)).toEqual([expect.objectContaining({ id: entry, status: "offered" })]);
+  // And trying again works.
+  expect((await leave(family.parent, entry)).status).toBe(200);
+  expect(await entriesFor(carpool.ride)).toEqual([expect.objectContaining({ id: entry, status: "left" })]);
+});
+
+test("leaving just as the place is ended by something else is not found", async () => {
+  const carpool = await seedFullCarpool("Closed Under");
+  const family = await seedFamily("Closed Under");
+  const entry = await joined(family, carpool.ride);
+  const answer = await leaveWhileEntryChanges(family.parent, carpool.ride, entry,
+    "update ride_waitlist_entries set status='removed',ended_at=now(),end_reason='left_organization' where id=$1", []);
+  expect([answer.status, answer.body]).toEqual([404, NOT_FOUND]);
 });
 
 test("a standby offer is accepted and becomes a seat, and accepting again changes nothing", async () => {

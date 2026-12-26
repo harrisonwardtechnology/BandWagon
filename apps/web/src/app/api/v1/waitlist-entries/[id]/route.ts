@@ -1,4 +1,4 @@
-import { isEntryChanged, rideNotFound } from "@/lib/api-v1/ride-errors";
+import { isEntryChanged, isNoLongerWaiting, rideNotFound } from "@/lib/api-v1/ride-errors";
 import { callersRow } from "@/lib/api-v1/ride-guards";
 import { rideRoute } from "@/lib/api-v1/ride-route";
 import { rideOverview } from "@/lib/api-v1/rides-overview";
@@ -19,8 +19,9 @@ export const DELETE = rideRoute({ auth: "session", organization: true }, async (
       await leaveWaitlistAsCurrentUser(identity!, { entryId: entry.id, organizationScopeId: organizationId });
     } catch (error) {
       if (!isEntryChanged(error)) throw error;
-      // It ended after `mine` was read: a second tap of theirs, or something else.
-      if (!(await leftAlready())) throw rideNotFound();
+      // It moved on after `mine` was read. Unless a second tap of theirs ended it: gone is
+      // not_found, and a place that only changed is still theirs, so say to try again.
+      if (!(await leftAlready())) throw isNoLongerWaiting(error) ? rideNotFound() : error;
     }
   } else if (!(await leftAlready())) {
     throw rideNotFound();

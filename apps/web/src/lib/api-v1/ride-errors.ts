@@ -30,13 +30,16 @@ const WRONG_STEP_PATTERN = /^Invalid ride transition: \w+ -> \w+$/;
 export const isWrongStep = (error: unknown) => error instanceof Error && WRONG_STEP_PATTERN.test(error.message);
 /** For someone on the ride whom the library doesn't show the exact address to. */
 export const addressNotShared = () => new V1Problem("not_allowed", "The Exact Address Isn't Available to You Yet");
-/** The library's words when a waitlist join finds the rider already in line. */
-export const isAlreadyWaiting = (error: unknown) => error instanceof Error && error.message === "This rider is already on the waitlist for this carpool.";
-const ENTRY_CHANGED = new Set([
-  "This rider is no longer on the waitlist.",
-  "This standby offer is no longer available.",
-  "This waitlist entry just changed. Please try again.",
-]);
+// The library's waitlist words that a route also acts on.
+const ALREADY_WAITING = "This rider is already on the waitlist for this carpool.";
+const NO_LONGER_WAITING = "This rider is no longer on the waitlist.";
+const OFFER_UNAVAILABLE = "This standby offer is no longer available.";
+const ENTRY_JUST_CHANGED = "This waitlist entry just changed. Please try again.";
+/** Whether a waitlist join found the rider already in line. */
+export const isAlreadyWaiting = (error: unknown) => error instanceof Error && error.message === ALREADY_WAITING;
+/** Whether the library found that the place in line had already ended. */
+export const isNoLongerWaiting = (error: unknown) => error instanceof Error && error.message === NO_LONGER_WAITING;
+const ENTRY_CHANGED = new Set([NO_LONGER_WAITING, OFFER_UNAVAILABLE, ENTRY_JUST_CHANGED]);
 /** Whether the library refused because the place in line has moved on, as a second tap finds it. */
 export const isEntryChanged = (error: unknown) => error instanceof Error && ENTRY_CHANGED.has(error.message);
 const NEEDS_GUARDIAN: Answer = ["not_allowed", "A Parent or Guardian Needs to Approve This Ride First"];
@@ -118,15 +121,15 @@ const ANSWERS = new Map<string, Answer>(Object.entries({
   "This organization has turned off waitlists.": ["not_allowed", "This Community Doesn't Use Waitlists"],
   "This carpool leaves too soon to join the waitlist.": ["bad_request", "This Carpool Leaves Too Soon to Join the Waitlist"],
   "This rider already has a seat in this carpool.": ["bad_request", "This Rider Already Has a Seat in This Carpool"],
-  "This rider is already on the waitlist for this carpool.": ["bad_request", "This Rider Is Already on the Waitlist"],
+  [ALREADY_WAITING]: ["bad_request", "This Rider Is Already on the Waitlist"],
   "This rider already has a seat in another carpool for this event.": ["bad_request", "This Rider Already Has a Seat in Another Carpool"],
   "This carpool still has open seats. Ask to join it instead.": ["bad_request", "This Carpool Still Has Open Seats"],
   "The driver cannot join their own waitlist.": ["bad_request", "The Driver Can't Join Their Own Waitlist"],
   "A guardian declined this ride request.": ["not_allowed", "A Parent or Guardian Declined This Ride"],
   "A guardian needs to approve this ride first.": NEEDS_GUARDIAN,
-  "This rider is no longer on the waitlist.": ["bad_request", "This Rider Isn't on the Waitlist Anymore"],
-  "This waitlist entry just changed. Please try again.": ["bad_request", "The Waitlist Just Changed. Try Again."],
-  "This standby offer is no longer available.": OFFER_GONE,
+  [NO_LONGER_WAITING]: ["bad_request", "This Rider Isn't on the Waitlist Anymore"],
+  [ENTRY_JUST_CHANGED]: ["bad_request", "The Waitlist Just Changed. Try Again."],
+  [OFFER_UNAVAILABLE]: OFFER_GONE,
   "This standby offer has expired.": OFFER_GONE,
   "This carpool is no longer taking riders.": OFFER_GONE,
   "The seat is no longer available.": OFFER_GONE,
