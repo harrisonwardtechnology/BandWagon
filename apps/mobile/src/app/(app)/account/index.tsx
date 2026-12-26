@@ -1,16 +1,15 @@
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { Alert, Pressable, StyleSheet, Switch, Text, View } from "react-native";
+import { Alert } from "react-native";
 
-import { Body, Busy, Button, ErrorText, Screen, Title, useColors } from "../../../components/ui";
+import { SwitchRow } from "../../../components/SwitchRow";
+import { Body, Busy, Button, ErrorText, Screen, Title } from "../../../components/ui";
 import { useFailureWords } from "../../../reporting/useFailureWords";
 import { lockIsOn, setLockEnabled } from "../../../session/lock";
 import { useSession } from "../../../session/SessionProvider";
 import { t } from "../../../strings";
 
-/** The whole row is the switch, so it's easy to hit and grows with the text. */
 function LockSwitch() {
-  const colors = useColors();
   const failureWords = useFailureWords();
   const [on, setOn] = useState(lockIsOn);
   const [busy, setBusy] = useState(false);
@@ -33,21 +32,7 @@ function LockSwitch() {
 
   return (
     <>
-      <Pressable
-        accessible
-        accessibilityRole="switch"
-        accessibilityLabel={t("faceIdLock")}
-        accessibilityState={{ checked: on, disabled: busy }}
-        disabled={busy}
-        onPress={() => void flip()}
-        style={styles.row}
-      >
-        <Text style={[styles.label, { color: colors.title }]}>{t("faceIdLock")}</Text>
-        {/* Only a picture of the setting: the row takes the touch and speaks for it. */}
-        <View pointerEvents="none" accessibilityElementsHidden>
-          <Switch value={on} />
-        </View>
-      </Pressable>
+      <SwitchRow label={t("faceIdLock")} on={on} onPress={() => void flip()} disabled={busy} />
       <ErrorText message={error} />
     </>
   );
@@ -73,6 +58,7 @@ export default function Account() {
       {account ? <Body>{account.displayName}</Body> : null}
       <Button label={t("yourPhones")} onPress={() => router.push("/account/phones")} />
       <Button label={t("passkeys")} onPress={() => router.push("/account/passkeys")} />
+      <Button label={t("trustedAdults")} onPress={() => router.push("/account/trusted-adults")} />
       <LockSwitch />
       <Button label={t("privacyAndData")} onPress={() => router.push("/account/privacy")} />
       <Button label={t("about")} onPress={() => router.push("/account/about")} />
@@ -81,8 +67,3 @@ export default function Account() {
     </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  row: { minHeight: 44, minWidth: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16 },
-  label: { flexShrink: 1, fontSize: 17, fontWeight: "600" },
-});

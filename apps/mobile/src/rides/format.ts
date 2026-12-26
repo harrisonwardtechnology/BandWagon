@@ -1,5 +1,5 @@
 // How a ride's times, direction and status read on screen.
-import type { RideOverview } from "../api/types";
+import type { RideOverview, TrustedAdultsResponse } from "../api/types";
 import { t, type StringKey } from "../strings";
 
 type Direction = RideOverview["carpools"][number]["direction"];
@@ -71,6 +71,10 @@ export const rideTimeFrom = (iso: string, now: number) =>
 /** Both, joined the way the phone's language joins them. */
 export const rideDayAndTime = (iso: string) => new Date(iso).toLocaleString(undefined, { ...DAY, ...TIME });
 
+/** With the year, for an end that may be far off. */
+export const dateAndTime = (iso: string) =>
+  new Date(iso).toLocaleString(undefined, { ...DAY, ...TIME, year: "numeric" });
+
 /**
  * The calendar day of an all-day event, at midnight on this phone. Calendars store
  * it as midnight UTC, which in America would otherwise read as the day before.
@@ -134,3 +138,26 @@ export const statusLabel = (status: Status) => t(STATUSES[status]);
 /** For a place in line. */
 export const waitlistStatusLabel = (status: Entry["status"]) => t(WAITLIST_STATUSES[status]);
 export const waitlistEndLabel = (reason: NonNullable<Entry["endReason"]>) => t(WAITLIST_ENDS[reason]);
+
+type Trusted = TrustedAdultsResponse["trustedAdults"][number];
+
+const MAY_DO: Record<Trusted["mayDo"][number], StringKey> = {
+  request_rides: "mayRequestRides",
+  approve_rides: "mayApproveRides",
+  view_ride_details: "mayViewRideDetails",
+  receive_notifications: "mayReceiveAlerts",
+};
+
+const TRUSTED_STATUSES: Record<Trusted["status"], StringKey> = {
+  active: "trustedActive",
+  paused: "trustedPaused",
+  not_started: "trustedNotStarted",
+  expired: "trustedExpired",
+};
+
+/** A permission this app doesn't know is still said to be there, never left out. */
+export const mayDoLabel = (scope: Trusted["mayDo"][number]) => t(MAY_DO[scope] ?? "notListed");
+export const trustedStatusLabel = (status: Trusted["status"]) => t(TRUSTED_STATUSES[status] ?? "notListed");
+export const mayDoLine = (mayDo: Trusted["mayDo"]) => t("mayLine").replace("{list}", () => mayDo.map(mayDoLabel).join(", "));
+export const accessEndLine = (endsAt: string | null) =>
+  endsAt ? t("accessEnds").replace("{when}", () => dateAndTime(endsAt)) : t("noEndDate");

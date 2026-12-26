@@ -4,7 +4,7 @@
 
 The native iPhone app for BandWagon, for parents, kids and drivers. Community admin stays on the website.
 
-**Status:** Phase 2. You can sign in with a passkey or with a code sent by email or text. Signed in, there are five tabs. Home shows the next event, your next ride and your open requests, and you can switch communities. Account has your phones, passkeys, the Face ID lock, your data and account deletion, About and Sign Out. On Rides a family asks for a ride and accepts a driver's offer, and on its Drive view a driver offers seats. Tapping a ride opens it, with the ride day buttons and the exact addresses. Ride Pass and Alerts say they're coming later. There are no screenshots yet, because the app has not run on a real iPhone.
+**Status:** Phase 2. You can sign in with a passkey or with a code sent by email or text. Signed in, there are five tabs. Home shows the next event, your next ride and your open requests, and you can switch communities. Account has your phones, passkeys, trusted adults, the Face ID lock, your data and account deletion, About and Sign Out. On Rides a family asks for a ride and accepts a driver's offer, and on its Drive view a driver offers seats. Tapping a ride opens it, with the ride day buttons and the exact addresses. Ride Pass and Alerts say they're coming later. There are no screenshots yet, because the app has not run on a real iPhone.
 
 ## Where Things Are
 
@@ -137,6 +137,9 @@ The screens are in `src/app/(app)/account/`, under the iPhone's own header with 
 - **Download My Data.** `src/account/export.ts` writes the export to a JSON file in the cache folder, opens the share sheet and deletes the file, even if sharing fails. A file left behind by a closed app is deleted at the next start. It's never logged. If the app locks or signs out before the share sheet opens, nothing is shared.
 - **Delete My Account.** Shows what blocks deletion, or takes the phrase `DELETE MY ACCOUNT`. A scheduled deletion shows its date and **Cancel Deletion**. A blocked one lists why and gives the date as the next try. One being processed can't be cancelled.
 - **About.** Version and build, the server when it isn't `bandwagon.club`, who built it, and Privacy and Terms on the build's server, opened in the browser.
+- **Trusted Adults.** `trusted-adults.tsx` lists `GET /api/v1/trusted-adults`: the household's trusted adults (which children, what they may do, when it ends), invitations still waiting, and the families you help. It reads again each time it comes to the front, and keeps nothing once it closes, locks or the community changes. **Pause** and **Resume** send at once. **Remove**, **Cancel Invitation** and **Stop Helping This Family** ask first. Someone who manages no household sees only the families they help. Every permission and status has words in `src/rides/format.ts`, and a test fails when the saved API document gains one without them.
+- **Inviting.** `invite-trusted-adult.tsx` invites by email only, and the person accepts on the website. No permission or child is chosen for you, only your own children are offered, and a past end is never sent. The typed address lives in the form only. Afterwards only the server's masked hint is shown. When `emailSent` is false the screen says so and offers **Cancel Invitation** right there.
+- **After a Change.** These writes answer with the trusted adults lists, not the ride overview, so `useTrustedAction()` in `src/rides/useTrustedAction.ts` reads the overview again. That keeps who you may ask for a ride for up to date.
 
 ## Face ID Lock and the Privacy Cover
 

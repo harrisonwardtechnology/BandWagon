@@ -231,9 +231,11 @@ test("every route file is one the sweep knows about", () => {
       "(app)/account/about.tsx",
       "(app)/account/delete.tsx",
       "(app)/account/index.tsx",
+      "(app)/account/invite-trusted-adult.tsx",
       "(app)/account/passkeys.tsx",
       "(app)/account/phones.tsx",
       "(app)/account/privacy.tsx",
+      "(app)/account/trusted-adults.tsx",
       "(app)/alerts.tsx",
       "(app)/home.tsx",
       "(app)/pass.tsx",
@@ -362,6 +364,7 @@ const RIDES = overview({
     request("empty", "open"),
   ],
 });
+const RIDES_WITH_CHILD = overview({ events: DASHBOARD.events, people: [person("k", "Test Child")] });
 const refusal = (): Reply => ({ status: 403, body: { error: { code: "not_allowed", message: "Not You." } } });
 
 async function ridesTab(dashboard = RIDES) {
@@ -705,5 +708,67 @@ test("a screen that breaks behind the lock stays behind it", async () => {
   const order = nodes(drawn()).map((node) => node.props.testID);
   expect(order.indexOf("lock-screen")).toBeGreaterThan(order.indexOf("error-scroll"));
   expect(screen.queryByText("Band Practice", { includeHiddenElements: true })).toBeNull();
+  sweep();
+});
+
+// ---- Trusted Adults ----
+
+const TRUSTED = {
+  canManage: true,
+  trustedAdults: [
+    { id: "a", name: "Gran Sample", relationshipLabel: "Grandma", status: "active", mayDo: ["request_rides"], allChildren: true, childNames: [], endsAt: soon() },
+    { id: "b", name: "Nan Sample", relationshipLabel: null, status: "paused", mayDo: ["approve_rides"], allChildren: false, childNames: ["Test Child"], endsAt: null },
+  ],
+  invitations: [{ id: "i", contactHint: "o***@example.test", relationshipLabel: null, sentAt: soon(), expiresAt: soon() }],
+  familiesHelped: [{ id: "g", householdName: "The Testers", status: "active", mayDo: ["view_ride_details"], endsAt: null }],
+};
+
+async function trustedScreen(path: string, testID: string) {
+  await home();
+  await go(path);
+  await screen.findByTestId(testID);
+}
+
+test.each([
+  ["with everything", TRUSTED, "Gran Sample"],
+  ["with nothing", { canManage: true, trustedAdults: [], invitations: [], familiesHelped: [] }, t("noTrustedAdults")],
+  ["for someone who manages no household", { ...TRUSTED, canManage: false, trustedAdults: [], invitations: [] }, t("managerOnly")],
+])("Trusted Adults %s", async (_name, lists, shows) => {
+  routes["/api/v1/trusted-adults"] = () => ok(lists);
+  await trustedScreen("/account/trusted-adults", "trusted-scroll");
+  await screen.findByText(shows);
+  sweep();
+});
+
+test.each([
+  ["youAreOffline", offline],
+  ["notAvailable", unavailable],
+] as const)("Trusted Adults showing %s", async (title, failure) => {
+  routes["/api/v1/trusted-adults"] = failure;
+  await trustedScreen("/account/trusted-adults", "trusted-scroll");
+  await header(t(title));
+  sweep();
+});
+
+test.each([
+  ["that went out", true, t("invitationSent")],
+  ["whose email failed", false, t("emailNotSent")],
+])("inviting a trusted adult, then an invitation %s", async (_name, emailSent, shows) => {
+  routes["/api/v1/dashboard"] = () => ok({ dashboard: RIDES_WITH_CHILD });
+  await trustedScreen("/account/invite-trusted-adult", "invite-scroll");
+  await fireEvent.changeText(screen.getByLabelText(t("theirEmail")), "gran@example.test");
+  await fireEvent.press(screen.getByRole("switch", { name: t("mayRequestRides") }));
+  await press(t("chosenChildrenChoice"));
+  await fireEvent.press(screen.getByRole("switch", { name: "Test Child" }));
+  await press(t("addEndDate"));
+  await screen.findByTestId("pickup-picker");
+  sweep();
+  routes["/api/v1/trusted-adults"] = refusal;
+  await press(t("sendInvitation"));
+  await screen.findByText("Not You.");
+  sweep();
+  routes["/api/v1/trusted-adults"] = () => ok({ ...TRUSTED, emailSent });
+  await press(t("sendInvitation"));
+  await screen.findByText(shows);
   sweep();
 });
