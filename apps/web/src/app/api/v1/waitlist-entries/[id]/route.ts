@@ -1,7 +1,7 @@
 import { isEntryChanged, isNoLongerWaiting, rideNotFound } from "@/lib/api-v1/ride-errors";
 import { callersRow } from "@/lib/api-v1/ride-guards";
 import { rideRoute } from "@/lib/api-v1/ride-route";
-import { rideOverview } from "@/lib/api-v1/rides-overview";
+import { overviewAgain, rideOverview } from "@/lib/api-v1/rides-overview";
 import { alreadyAnswered } from "@/lib/api-v1/waitlist-answers";
 import { leaveWaitlistAsCurrentUser } from "@/lib/product";
 
@@ -9,7 +9,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** Gives up a place in line, as the website does, and answers with the overview. */
-export const DELETE = rideRoute({ auth: "session", organization: true }, async ({ identity, organizationId, params }) => {
+export const DELETE = rideRoute({ auth: "session", organization: true, repeat: overviewAgain }, async ({ identity, organizationId, params }) => {
   const mine = await rideOverview(identity!, organizationId!);
   const entry = callersRow(mine, "waitlists", params.id);
   const leftAlready = () => alreadyAnswered(entry.id, "left", organizationId!, identity!.personId);

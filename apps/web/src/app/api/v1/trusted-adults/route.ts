@@ -2,7 +2,7 @@ import { report } from "@/lib/api-v1/handler";
 import { badInput } from "@/lib/api-v1/policy";
 import { createAccountLimit } from "@/lib/api-v1/rate-limit";
 import { INVITE_LIMIT_WORDS, isInviteLimit, phoneInviteOnWebsite, rideNotFound } from "@/lib/api-v1/ride-errors";
-import { rideRoute } from "@/lib/api-v1/ride-route";
+import { rideRoute, type Repeat } from "@/lib/api-v1/ride-route";
 import { trustedAdultInviteRequest } from "@/lib/api-v1/schemas";
 import { trustedAdults } from "@/lib/api-v1/trusted-adults";
 import { TooManyRequestsError } from "@/lib/auth-policy";
@@ -29,8 +29,14 @@ async function areTheirChildren(personId: string, organizationId: string, childI
   return result.rows.length === childIds.length;
 }
 
+/** Whether the email went out is only known when it's sent, so it's kept. */
+const invitedAgain: Repeat = {
+  keep: ({ emailSent }) => ({ emailSent }),
+  again: async ({ identity }, { emailSent }) => ({ ...(await trustedAdults(identity!)), emailSent }),
+};
+
 /** Invites a trusted adult by email, as the website does. The invitation's link holds a token, so it isn't sent: only whether an email went out. */
-export const POST = rideRoute({ auth: "session", organization: true }, async ({ request, identity, organizationId, body }) => {
+export const POST = rideRoute({ auth: "session", organization: true, repeat: invitedAgain }, async ({ request, identity, organizationId, body }) => {
   if ((body as { contactType?: unknown } | null)?.contactType === "phone") throw phoneInviteOnWebsite();
   const input = trustedAdultInviteRequest.safeParse(body);
   if (!input.success) throw badInput();

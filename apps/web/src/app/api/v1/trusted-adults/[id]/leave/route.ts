@@ -1,7 +1,7 @@
 import { parseUuid } from "@/lib/api-v1/policy";
 import { rideNotFound } from "@/lib/api-v1/ride-errors";
 import { rideRoute } from "@/lib/api-v1/ride-route";
-import { trustedAdults } from "@/lib/api-v1/trusted-adults";
+import { listsAgain, trustedAdults } from "@/lib/api-v1/trusted-adults";
 import { getDb } from "@/lib/db";
 import { leaveDelegation } from "@/lib/household-delegates";
 
@@ -18,7 +18,7 @@ async function alreadyLeft(id: string | null, personId: string) {
 }
 
 /** Stops helping a family, as the website's button does, and answers with the lists. */
-export const POST = rideRoute({ auth: "session", organization: true, body: "ignored" }, async ({ identity, params }) => {
+export const POST = rideRoute({ auth: "session", organization: true, body: "ignored", repeat: listsAgain }, async ({ identity, params }) => {
   const id = parseUuid(params.id);
   const family = (await trustedAdults(identity!)).familiesHelped.find((entry) => entry.id === id);
   if (family) {

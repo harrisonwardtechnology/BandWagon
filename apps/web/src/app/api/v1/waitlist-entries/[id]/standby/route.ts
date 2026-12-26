@@ -2,7 +2,7 @@ import { badInput } from "@/lib/api-v1/policy";
 import { isEntryChanged } from "@/lib/api-v1/ride-errors";
 import { callersRow } from "@/lib/api-v1/ride-guards";
 import { rideRoute } from "@/lib/api-v1/ride-route";
-import { rideOverview } from "@/lib/api-v1/rides-overview";
+import { overviewAgain, rideOverview } from "@/lib/api-v1/rides-overview";
 import { standbyAnswerRequest } from "@/lib/api-v1/schemas";
 import { alreadyAnswered } from "@/lib/api-v1/waitlist-answers";
 import { respondToStandbyOfferAsCurrentUser } from "@/lib/product";
@@ -11,7 +11,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** Takes or passes on a seat that opened, as the website does, and answers with the overview. */
-export const POST = rideRoute({ auth: "session", organization: true }, async ({ identity, organizationId, body, params }) => {
+export const POST = rideRoute({ auth: "session", organization: true, repeat: overviewAgain }, async ({ identity, organizationId, body, params }) => {
   const input = standbyAnswerRequest.safeParse(body);
   if (!input.success) throw badInput();
   const { accept } = input.data;

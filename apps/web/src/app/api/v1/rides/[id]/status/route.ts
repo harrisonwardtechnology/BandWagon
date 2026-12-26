@@ -3,7 +3,7 @@ import { badInput } from "@/lib/api-v1/policy";
 import { isWrongStep } from "@/lib/api-v1/ride-errors";
 import { assertMayGoTo, callersRow } from "@/lib/api-v1/ride-guards";
 import { rideRoute } from "@/lib/api-v1/ride-route";
-import { rideOverview } from "@/lib/api-v1/rides-overview";
+import { overviewAgain, rideOverview } from "@/lib/api-v1/rides-overview";
 import { rideStatusRequest } from "@/lib/api-v1/schemas";
 import { getDb } from "@/lib/db";
 import { transitionRideAsCurrentUser } from "@/lib/product";
@@ -17,7 +17,7 @@ async function hasStatus(rideId: string, status: string) {
 }
 
 /** One of the ride day buttons, as on the website. Answers with the overview. The reason goes in and doesn't come back. */
-export const POST = rideRoute({ auth: "session", organization: true }, async ({ identity, organizationId, body, params }) => {
+export const POST = rideRoute({ auth: "session", organization: true, repeat: overviewAgain }, async ({ identity, organizationId, body, params }) => {
   const input = rideStatusRequest.safeParse(body);
   if (!input.success) throw badInput();
   const { toStatus, reason } = input.data;

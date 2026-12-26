@@ -2,7 +2,7 @@ import { alreadyDecided } from "@/lib/api-v1/acted-before";
 import { badInput, parseUuid } from "@/lib/api-v1/policy";
 import { rideNotFound } from "@/lib/api-v1/ride-errors";
 import { rideRoute } from "@/lib/api-v1/ride-route";
-import { rideOverview } from "@/lib/api-v1/rides-overview";
+import { overviewAgain, rideOverview } from "@/lib/api-v1/rides-overview";
 import { rideApprovalRequest } from "@/lib/api-v1/schemas";
 import { approveRideAsCurrentUser } from "@/lib/product";
 
@@ -10,7 +10,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** Approves or declines a request that waits for this person, and answers with the overview. */
-export const POST = rideRoute({ auth: "session", organization: true }, async ({ identity, organizationId, body, params }) => {
+export const POST = rideRoute({ auth: "session", organization: true, repeat: overviewAgain }, async ({ identity, organizationId, body, params }) => {
   const input = rideApprovalRequest.safeParse(body);
   if (!input.success) throw badInput();
 

@@ -1,5 +1,6 @@
 import type { SessionIdentity } from "@/lib/auth";
 import { mapRideOverview, nextStatusesFor, trustedAdultMayCancel, type HelpedChild, type RideFacts, type RideOverview } from "@/lib/api-v1/ride-overview-map";
+import type { Repeat } from "@/lib/api-v1/ride-route";
 import { canActForChild } from "@/lib/child-access";
 import { getDb } from "@/lib/db";
 import { DELEGATE_SCOPES, type ChildAction } from "@/lib/household-delegate-policy";
@@ -184,3 +185,6 @@ export async function rideOverview(identity: SessionIdentity, organizationId: st
   ]);
   return mapRideOverview(dashboard, { personId: identity.personId, memberIds, visibleEvents, approvablePassengerIds, rides, driver, myOffers, children });
 }
+
+/** For the ride routes that answer with the overview. */
+export const overviewAgain: Repeat = { again: async ({ identity, organizationId }) => ({ dashboard: await rideOverview(identity!, organizationId!) }) };

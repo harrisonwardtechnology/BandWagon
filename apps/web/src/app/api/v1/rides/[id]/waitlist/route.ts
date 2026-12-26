@@ -2,7 +2,7 @@ import { badInput } from "@/lib/api-v1/policy";
 import { isAlreadyWaiting } from "@/lib/api-v1/ride-errors";
 import { callersRow, ownRider } from "@/lib/api-v1/ride-guards";
 import { rideRoute } from "@/lib/api-v1/ride-route";
-import { rideOverview } from "@/lib/api-v1/rides-overview";
+import { overviewAgain, rideOverview } from "@/lib/api-v1/rides-overview";
 import { waitlistJoinRequest } from "@/lib/api-v1/schemas";
 import { joinWaitlistAsCurrentUser } from "@/lib/product";
 
@@ -10,7 +10,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** Puts a rider in line for a full carpool, as the website does, and answers with the overview. */
-export const POST = rideRoute({ auth: "session", organization: true }, async ({ identity, organizationId, body, params }) => {
+export const POST = rideRoute({ auth: "session", organization: true, repeat: overviewAgain }, async ({ identity, organizationId, body, params }) => {
   const input = waitlistJoinRequest.safeParse(body);
   if (!input.success) throw badInput();
 

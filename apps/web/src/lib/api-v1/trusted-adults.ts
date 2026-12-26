@@ -1,5 +1,6 @@
 import type { SessionIdentity } from "@/lib/auth";
 import { isNotHouseholdManager } from "@/lib/api-v1/ride-errors";
+import type { Repeat } from "@/lib/api-v1/ride-route";
 import { mapTrustedAdults, type TrustedAdults } from "@/lib/api-v1/trusted-adults-map";
 import { getDelegateOverview, getHouseholdDelegates } from "@/lib/household-delegates";
 
@@ -18,3 +19,6 @@ export async function trustedAdults(identity: SessionIdentity): Promise<TrustedA
   const [household, { families }] = await Promise.all([managedHousehold(identity), getDelegateOverview(identity)]);
   return mapTrustedAdults(household, families);
 }
+
+/** For the routes that answer with the lists. */
+export const listsAgain: Repeat = { again: ({ identity }) => trustedAdults(identity!) };

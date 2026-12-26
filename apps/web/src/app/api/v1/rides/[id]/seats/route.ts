@@ -2,7 +2,7 @@ import { badInput } from "@/lib/api-v1/policy";
 import { driverOnly } from "@/lib/api-v1/ride-errors";
 import { callersRow } from "@/lib/api-v1/ride-guards";
 import { rideRoute } from "@/lib/api-v1/ride-route";
-import { rideOverview } from "@/lib/api-v1/rides-overview";
+import { overviewAgain, rideOverview } from "@/lib/api-v1/rides-overview";
 import { rideSeatsRequest } from "@/lib/api-v1/schemas";
 import { getDb } from "@/lib/db";
 import { updateRideSeatsAsCurrentUser } from "@/lib/product";
@@ -17,7 +17,7 @@ async function alreadyHasSeats(rideId: string, seats: number) {
 }
 
 /** Changes how many seats the driver's ride has, as the website does, and answers with the overview. */
-export const PUT = rideRoute({ auth: "session", organization: true }, async ({ identity, organizationId, body, params }) => {
+export const PUT = rideRoute({ auth: "session", organization: true, repeat: overviewAgain }, async ({ identity, organizationId, body, params }) => {
   const input = rideSeatsRequest.safeParse(body);
   if (!input.success) throw badInput();
 

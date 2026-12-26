@@ -136,10 +136,23 @@ test("every 429 declares retry-after", () => {
 test("the sign-in routes describe the three App Attest headers, and problem reports only the key", () => {
   const doc = buildOpenApiDocument() as any;
   for (const route of v1Routes) {
-    const headers = doc.paths[route.path][route.method.toLowerCase()].parameters.map((p: any) => p.name).filter((name: string) => name.includes("Attest"));
+    const headers = doc.paths[route.path][route.method.toLowerCase()].parameters.map((p: any) => p.name).filter((name?: string) => name?.includes("Attest"));
     const expected = route.path.startsWith("/api/v1/auth/") ? ["X-BandWagon-Attest-Key", "X-BandWagon-Attest-Challenge", "X-BandWagon-Attest-Assertion"]
       : route.path === "/api/v1/client-errors" ? ["X-BandWagon-Attest-Key"] : [];
     assert.deepEqual(headers, expected, route.path);
+  }
+});
+
+test("every ride write, and nothing else, takes an Idempotency-Key", async () => {
+  const doc = buildOpenApiDocument() as any;
+  const shared = { $ref: "#/components/parameters/IdempotencyKey" };
+  assert.deepEqual(doc.components.parameters.IdempotencyKey.schema, { type: "string", pattern: "^[A-Za-z0-9_-]{16,64}$" });
+  assert.deepEqual([doc.components.parameters.IdempotencyKey.name, doc.components.parameters.IdempotencyKey.in, doc.components.parameters.IdempotencyKey.required], ["Idempotency-Key", "header", false]);
+  for (const route of v1Routes) {
+    const file = new URL(`.${route.path.replace("/api/v1", "").replace(/\{(\w+)\}/g, "[$1]")}/route.ts`, api);
+    const takesKey = (await readFile(file, "utf8")).includes(`export const ${route.method} = rideRoute(`) && route.method !== "GET";
+    const parameters = doc.paths[route.path][route.method.toLowerCase()].parameters;
+    assert.equal(parameters.some((p: any) => p.$ref === shared.$ref), takesKey, `${route.method} ${route.path}`);
   }
 });
 

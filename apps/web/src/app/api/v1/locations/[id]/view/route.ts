@@ -1,4 +1,4 @@
-import { report } from "@/lib/api-v1/handler";
+import { report, type V1Context } from "@/lib/api-v1/handler";
 import { badInput } from "@/lib/api-v1/policy";
 import { createAccountLimit } from "@/lib/api-v1/rate-limit";
 import { addressNotShared } from "@/lib/api-v1/ride-errors";
@@ -20,7 +20,7 @@ const takeViewToken = createAccountLimit();
  * it and records each view, granted or not. Never put the answer in an error, a
  * log or a report.
  */
-export const POST = rideRoute({ auth: "session", organization: true }, async ({ request, identity, organizationId, body, params }) => {
+async function viewLocation({ request, identity, organizationId, body, params }: V1Context) {
   const input = locationViewRequest.safeParse(body);
   if (!input.success) throw badInput();
   const place = callersLocation(await rideOverview(identity!, organizationId!), params.id, input.data.rideId);
@@ -32,4 +32,7 @@ export const POST = rideRoute({ auth: "session", organization: true }, async ({ 
   if (!("address" in seen)) throw addressNotShared();
   // Only what the website's page shows. The library's answer has coordinates too.
   return { location: { label: seen.label, address: seen.address } };
-});
+}
+
+/** A repeat is one more look at the address, so it's checked, counted and recorded like the first. */
+export const POST = rideRoute({ auth: "session", organization: true, repeat: { again: viewLocation } }, viewLocation);

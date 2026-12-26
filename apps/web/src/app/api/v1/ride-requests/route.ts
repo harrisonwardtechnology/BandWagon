@@ -1,7 +1,7 @@
 import { badInput } from "@/lib/api-v1/policy";
 import { callersRow, riderToAskFor } from "@/lib/api-v1/ride-guards";
 import { rideRoute } from "@/lib/api-v1/ride-route";
-import { rideOverview } from "@/lib/api-v1/rides-overview";
+import { overviewAgain, rideOverview } from "@/lib/api-v1/rides-overview";
 import { rideRequestRequest } from "@/lib/api-v1/schemas";
 import { createUserRideRequest } from "@/lib/product";
 
@@ -9,7 +9,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** Asks for a ride as the website does, and answers with the overview. Addresses and notes go in and don't come back. */
-export const POST = rideRoute({ auth: "session", organization: true }, async ({ identity, organizationId, body }) => {
+export const POST = rideRoute({ auth: "session", organization: true, repeat: overviewAgain }, async ({ identity, organizationId, body }) => {
   const input = rideRequestRequest.safeParse(body);
   if (!input.success) throw badInput();
 
