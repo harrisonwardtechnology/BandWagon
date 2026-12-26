@@ -10,7 +10,7 @@ import { updateRideSeatsAsCurrentUser } from "@/lib/product";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** The overview says how many seats are left, not how many there are. */
+/** Asked of the database, because the overview read before this may be out of date by now. */
 async function alreadyHasSeats(rideId: string, seats: number) {
   const result = await getDb()!.query("select 1 from rides where id=$1 and capacity_snapshot=$2", [rideId, seats]);
   return result.rows.length > 0;

@@ -599,11 +599,16 @@ test("a trusted adult can't put the child in a waitlist, which the household pag
   expect([refused.status, refused.body]).toEqual([404, NOT_FOUND]);
 });
 
-test("a helped child's ride says when its event is all day", async () => {
+test("a helped child's ride says when its event is all day, and their request doesn't say when it is", async () => {
   const family = await seedFamily("All Day");
   const event = await seedEvent(org, `All Day Tournament ${runId}`);
   await pool.query("update events set all_day=true,starts_at=date_trunc('day',now(),'UTC')+interval '2 days' where id=$1", [event]);
   const driver = await seedPerson("All Day Driver");
   const ride = await seedRide(org, event, (await seedRequest(family.guardian, family.child, event)).id, driver.account);
-  expect((await overview(family.adult)).rides).toEqual([expect.objectContaining({ id: ride, eventAllDay: true })]);
+  const asked = (await seedRequest(family.guardian, family.child, event)).id;
+  const helping = await overview(family.adult);
+  expect(helping.rides).toEqual([expect.objectContaining({ id: ride, eventAllDay: true, seatsTotal: null })]);
+  expect(helping.requests).toEqual([expect.objectContaining({ id: asked, eventId: null, eventStartsAt: null, eventAllDay: false })]);
+  // The child's own family is told.
+  expect((await overview(family.guardian)).requests.find((r: { id: string }) => r.id === asked)).toMatchObject({ eventAllDay: true });
 });

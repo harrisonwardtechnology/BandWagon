@@ -42,11 +42,11 @@ function rows() {
     }],
     rides: [
       {
-        ...extras, id: RIDE, event_title: "Practice", event_starts_at: at, scheduled_pickup_at: later, status: "confirmed", driver_person_id: DRIVER, driver_name: "Dana Driver", remaining_seats: 2,
+        ...extras, id: RIDE, event_title: "Practice", event_starts_at: at, scheduled_pickup_at: later, status: "confirmed", driver_person_id: DRIVER, driver_name: "Dana Driver", remaining_seats: 2, capacity_snapshot: 3,
         pickup_verification_required: true, viewer_pickup_location_id: uuid(50), viewer_dropoff_location_id: uuid(51), primary_pickup_location_id: uuid(50), primary_dropoff_location_id: uuid(51),
       },
       {
-        ...extras, id: DRIVEN, event_title: null, event_starts_at: null, scheduled_pickup_at: later, status: "confirmed", driver_person_id: ME, driver_name: "Pat Parent", remaining_seats: 0,
+        ...extras, id: DRIVEN, event_title: null, event_starts_at: null, scheduled_pickup_at: later, status: "confirmed", driver_person_id: ME, driver_name: "Pat Parent", remaining_seats: 0, capacity_snapshot: 4,
         pickup_verification_required: false, viewer_pickup_location_id: uuid(52), viewer_dropoff_location_id: null, primary_pickup_location_id: uuid(52), primary_dropoff_location_id: null,
         waitlist: [{ ...extras, id: uuid(60), ride_id: DRIVEN, passenger_name: "Riley Rider", seats_needed: 1, position: 1, status: "waiting", pickup_area: "Lewisville, TX" }],
       },
@@ -95,12 +95,12 @@ test("only the fields on the list are left, and they match the schema", () => {
   assert.doesNotMatch(JSON.stringify(sent), new RegExp(SECRET));
   assert.deepEqual(Object.keys(sent.dashboard).sort(), ["carpools", "driver", "events", "openRequests", "people", "requests", "rides", "waitlists"]);
   assert.deepEqual(sent.dashboard.requests, [{
-    id: REQUEST, publicRef: "abc123", eventId: EVENT, eventTitle: "Practice", passengerPersonId: CHILD, passengerName: "Casey Child", direction: "to_event", seatsNeeded: 1, status: "pending_approval",
+    id: REQUEST, publicRef: "abc123", eventId: EVENT, eventTitle: "Practice", eventStartsAt: AT, eventAllDay: false, passengerPersonId: CHILD, passengerName: "Casey Child", direction: "to_event", seatsNeeded: 1, status: "pending_approval",
     requestedPickupAt: AT, pickupArea: "Flower Mound, TX", dropoffArea: null, needsApproval: true,
     offers: [{ id: uuid(40), driverName: "Dana Driver", status: "offered", seatsOffered: 3, proposedPickupAt: AT }],
   }]);
   assert.deepEqual(sent.dashboard.rides[0], {
-    id: RIDE, eventTitle: "Practice", eventStartsAt: AT, eventAllDay: false, scheduledPickupAt: LATER, status: "confirmed", role: "rider", driverName: "Dana Driver", passengerNames: ["Casey Child"], remainingSeats: 2,
+    id: RIDE, eventTitle: "Practice", eventStartsAt: AT, eventAllDay: false, scheduledPickupAt: LATER, status: "confirmed", role: "rider", driverName: "Dana Driver", passengerNames: ["Casey Child"], remainingSeats: 2, seatsTotal: null,
     pickupVerificationRequired: true, pickupLocationId: uuid(50), dropoffLocationId: uuid(51), nextStatuses: ["cancelled"],
   });
   assert.deepEqual(sent.dashboard.rides[1].waitlist, [{ id: uuid(60), passengerName: "Riley Rider", seatsNeeded: 1, position: 1, status: "waiting", pickupArea: "Lewisville, TX" }]);
@@ -265,12 +265,12 @@ test("a trusted adult's child, requests and rides hold only what the household p
   const overview = withChildren(helped({ requests: [helpedRequest()], rides: [helpedRide()] }));
   assert.deepEqual(overview.people.at(-1), { id: HELPED, displayName: "Harper", isSelf: false, actingFor: true, mayDo: ["request_rides", "view_ride_details"] });
   assert.deepEqual(overview.requests.slice(1), [{
-    id: HELPED_REQUEST, publicRef: null, eventId: null, eventTitle: "Recital", passengerPersonId: HELPED, passengerName: "Harper", direction: null, seatsNeeded: null, status: "open",
+    id: HELPED_REQUEST, publicRef: null, eventId: null, eventTitle: "Recital", eventStartsAt: null, eventAllDay: false, passengerPersonId: HELPED, passengerName: "Harper", direction: null, seatsNeeded: null, status: "open",
     requestedPickupAt: null, pickupArea: null, dropoffArea: null, needsApproval: false,
     offers: [{ id: uuid(41), driverName: "Dee Driver", status: "offered", seatsOffered: null, proposedPickupAt: null }],
   }]);
   assert.deepEqual(overview.rides.slice(2), [{
-    id: HELPED_RIDE, eventTitle: "Recital", eventStartsAt: AT, eventAllDay: false, scheduledPickupAt: LATER, status: "confirmed", role: "rider", driverName: "Dee Driver", passengerNames: ["Harper"], remainingSeats: null,
+    id: HELPED_RIDE, eventTitle: "Recital", eventStartsAt: AT, eventAllDay: false, scheduledPickupAt: LATER, status: "confirmed", role: "rider", driverName: "Dee Driver", passengerNames: ["Harper"], remainingSeats: null, seatsTotal: null,
     pickupVerificationRequired: null, pickupLocationId: null, dropoffLocationId: null, nextStatuses: ["cancelled"],
   }]);
 });
@@ -363,4 +363,28 @@ test("a place in line says nothing about an event the person may not see, or abo
   assert.deepEqual(entry(hidden), [AT, null, false]);
   // Its all-day start doesn't come through as a departure either.
   assert.deepEqual(entry({ ...hidden, untimedIds: new Set([uuid(70)]) }), [null, null, false]);
+});
+
+test("only a ride the person drives says how many seats there are", () => {
+  const overview = mapRideOverview(rows(), facts({ children: [helped({ rides: [helpedRide({ capacity_snapshot: 5 })] })] }));
+  assert.deepEqual(overview.rides.map((ride) => [ride.id, ride.seatsTotal]), [[RIDE, null], [DRIVEN, 4], [HELPED_RIDE, null]]);
+});
+
+test("a request says when its event is, only where the person may see the event", () => {
+  const sent = (eventId: string | null, overrides: Partial<RideOverviewFacts> = {}) => {
+    const input = rows();
+    input.requests[0].event_id = eventId as never;
+    const [request] = mapRideOverview(input, facts(overrides)).requests;
+    return [request.eventStartsAt, request.eventAllDay];
+  };
+  const allDayIds = new Set([REQUEST]);
+  assert.deepEqual(sent(EVENT), [AT, false]);
+  assert.deepEqual(sent(EVENT, { allDayIds }), [AT, true]);
+  assert.deepEqual(sent(null, { allDayIds }), [null, false]);
+  assert.deepEqual(sent(HIDDEN_EVENT, { allDayIds }), [null, false]);
+});
+
+test("a helped child's request says nothing about when its event is", () => {
+  const overview = withChildren(helped({ requests: [helpedRequest({ event_id: EVENT })] }));
+  assert.deepEqual([overview.requests[1].eventStartsAt, overview.requests[1].eventAllDay], [null, false]);
 });

@@ -958,6 +958,13 @@ test("a driver changes the seats, and the same number again changes nothing", as
   expect(after).toMatchObject({ seats: 5, seat_changes: 1 });
   const again = await setSeats(day.driver, day.id, { seats: 5 });
   expect([again.status, again.body]).toEqual([200, answer.body]);
+  // What the overview says the total is, sent back, is the number the ride already has.
+  const driven = (await overview(day.driver)).rides.find((r: { id: string }) => r.id === day.id);
+  expect(driven.seatsTotal).toBe(5);
+  const unchanged = await setSeats(day.driver, day.id, { seats: driven.seatsTotal });
+  expect([unchanged.status, unchanged.body]).toEqual([200, answer.body]);
+  expect(await rideState(day.id)).toEqual(after);
+  expect((await overview(parent)).rides.find((r: { id: string }) => r.id === day.id)).toMatchObject({ role: "rider", seatsTotal: null });
 
   const rider = await setSeats(parent, day.id, { seats: 2 });
   expect([rider.status, rider.body]).toEqual([403, DRIVER_ONLY]);
@@ -1234,5 +1241,24 @@ test("a ride, a carpool, a place in line and an open request say whether their e
     for (const row of await lists()) expect(row).toMatchObject({ eventStartsAt: start, eventAllDay: expected, departureAt: expected ? null : start });
     await pool.query("update rides set scheduled_pickup_at=$2 where id=$1", [made, setTime]);
     for (const row of await lists()) expect(row).toMatchObject({ eventStartsAt: start, eventAllDay: expected, departureAt: setTime });
+  }
+});
+
+test("a request says when its event is, if the person may see the event", async () => {
+  const soon = (days: number) => new Date(Math.ceil(Date.now() / 86_400_000 + days) * 86_400_000);
+  const timed = await seedEvent(org, `Scrimmage ${runId}`);
+  const allDay = await seedEvent(org, `Field Day ${runId}`);
+  await pool.query("update events set starts_at=$2 where id=$1", [timed, soon(2)]);
+  await pool.query("update events set starts_at=$2,all_day=true where id=$1", [allDay, soon(3)]);
+  const family = await seedPerson("Asking Family");
+  const cases = [
+    ["Timed", timed, soon(2).toISOString(), false],
+    ["All Day", allDay, soon(3).toISOString(), true],
+    ["No Event", null, null, false],
+    ["Private Event", privateEvent, null, false],
+  ] as const;
+  for (const [who, eventId, eventStartsAt, eventAllDay] of cases) {
+    const id = await seedRequestFor({ requesterId: family.id, passengerId: await seedChild(`${who} Asked`, family.id, org), eventId });
+    expect((await overview(family)).requests.find((r: { id: string }) => r.id === id)).toMatchObject({ eventStartsAt, eventAllDay });
   }
 });

@@ -42,7 +42,7 @@ export type RideOverviewFacts = {
   memberIds: ReadonlySet<string>;
   /** The events this person may see, with when each starts. */
   visibleEvents: ReadonlyMap<string, Date | null>;
-  /** The rides, open requests and places in line here whose event is all day. */
+  /** The rides, requests and places in line here whose event is all day. */
   allDayIds: ReadonlySet<string>;
   /** The carpools and places in line whose ride has no time anyone set, so its departure is the event's start. */
   untimedIds: ReadonlySet<string>;
@@ -88,6 +88,7 @@ const mapRequest = (row: Row, facts: RideOverviewFacts): RideOverview["requests"
   publicRef: row.public_ref,
   eventId: row.event_id,
   eventTitle: row.event_title,
+  ...eventStart(facts.visibleEvents.get(row.event_id), row.id, facts),
   passengerPersonId: row.passenger_person_id,
   passengerName: row.passenger_name,
   direction: row.direction,
@@ -128,6 +129,8 @@ function mapRide(row: Row, facts: RideOverviewFacts): RideOverview["rides"][numb
     driverName: row.driver_name,
     passengerNames: known.passengerNames,
     remainingSeats: row.remaining_seats,
+    // The column the seats route changes. Only the driver can.
+    seatsTotal: isDriver ? row.capacity_snapshot ?? null : null,
     pickupVerificationRequired: row.pickup_verification_required,
     pickupLocationId: location(row.viewer_pickup_location_id, row.primary_pickup_location_id),
     dropoffLocationId: location(row.viewer_dropoff_location_id, row.primary_dropoff_location_id),
@@ -173,6 +176,8 @@ function mapHelpedRequests(child: HelpedChild): RideOverview["requests"] {
     id: row.id,
     publicRef: null,
     eventId: null,
+    eventStartsAt: null,
+    eventAllDay: false,
     direction: null,
     seatsNeeded: null,
     dropoffArea: null,
@@ -203,6 +208,7 @@ function mapHelpedRides(facts: RideOverviewFacts, alreadyMapped: ReadonlySet<str
       passengerNames: [],
       // The page doesn't say these, or show a button for the exact places.
       remainingSeats: null,
+      seatsTotal: null,
       pickupVerificationRequired: null,
       pickupLocationId: null,
       dropoffLocationId: null,
