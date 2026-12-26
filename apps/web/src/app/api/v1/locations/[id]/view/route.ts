@@ -29,12 +29,6 @@ export const POST = rideRoute({ auth: "session", organization: true }, async ({ 
   const place = callersLocation(await rideOverview(identity!, organizationId!), params.id, input.data.rideId);
   const seen = await viewRideLocation(identity!, { ...place, organizationScopeId: organizationId });
   if (!("address" in seen)) throw addressNotShared();
-  return {
-    location: {
-      label: seen.label,
-      address: seen.address,
-      ...(seen.latitude === null ? {} : { latitude: seen.latitude }),
-      ...(seen.longitude === null ? {} : { longitude: seen.longitude }),
-    },
-  };
+  // Only what the website's page shows. The library's answer has coordinates too.
+  return { location: { label: seen.label, address: seen.address } };
 });

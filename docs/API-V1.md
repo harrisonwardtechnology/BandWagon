@@ -282,7 +282,7 @@ Both routes call what the website calls and answer `{ "dashboard": ... }`. `{id}
 
 - `{id}` is a `pickupLocationId` or `dropoffLocationId` from the overview's `rides`. Any other ID is `not_found`, and nothing is recorded.
 - The body is `{ "rideId": "..." }`, or at least `{}`. A driver has to send `rideId`, and the place has to be on that ride. The person whose place it is can leave it out.
-- The answer is `{ "location": { "label", "address", "latitude", "longitude" } }`. The coordinates are left out when none are stored, and `label` can be null.
+- The answer is `{ "location": { "label", "address" } }`, and `label` can be null. Coordinates are never sent, because the website's page doesn't show them.
 - Someone on the ride who may not see the address gets `not_allowed` with "The Exact Address Isn't Available to You Yet". That try is recorded too.
 - An account can ask 30 times in a clock hour. Every try with a well formed body counts, refused ones too. After that the answer is `too_many_requests` with `retry-after`.
 - The app should ask only when the person taps to see the address, and not store or log it. The server doesn't put it in any log or error report.

@@ -268,8 +268,6 @@ export const locationViewResponse = z.object({
   location: z.object({
     label: z.string().nullable(),
     address: z.string().describe("The exact address. Show it when asked, and don't store or log it."),
-    latitude: z.number().optional(),
-    longitude: z.number().optional(),
   }).strict(),
 }).strict();
 

@@ -245,7 +245,7 @@ test("a ride day change takes only the listed fields, within their limits", () =
   for (const wrong of [null, {}, { seats: 0 }, { seats: 9 }, { seats: 1.5 }, { seats: "2" }, { seats: 2, rideId: "x" }]) assert.equal(seats(wrong), false, JSON.stringify(wrong));
 });
 
-test("only the location view's answer has a place for an address or coordinates", () => {
+test("only the location view's answer has a place for an address, and none has one for coordinates", () => {
   const rideId = "00000000-0000-4000-8000-000000000000";
   assert.equal(locationViewRequest.safeParse({}).success, true);
   assert.equal(locationViewRequest.safeParse({ rideId }).success, true);
@@ -253,10 +253,10 @@ test("only the location view's answer has a place for an address or coordinates"
 
   const location = { label: "Pickup", address: "1 Test Way" };
   assert.equal(locationViewResponse.safeParse({ location }).success, true);
-  assert.equal(locationViewResponse.safeParse({ location: { ...location, latitude: 33, longitude: -97 } }).success, true);
-  assert.equal(locationViewResponse.safeParse({ location: { ...location, generalizedArea: "Flower Mound, TX" } }).success, false);
+  for (const more of [{ latitude: 33 }, { longitude: -97 }, { generalizedArea: "Flower Mound, TX" }]) assert.equal(locationViewResponse.safeParse({ location: { ...location, ...more } }).success, false, JSON.stringify(more));
 
   const doc = buildOpenApiDocument() as any;
-  const withPlace = v1Routes.filter((route) => /"(address|latitude|longitude)":/.test(JSON.stringify(doc.paths[route.path][route.method.toLowerCase()].responses["200"])));
-  assert.deepEqual(withPlace.map((route) => route.path), ["/api/v1/locations/{id}/view"]);
+  const withField = (field: RegExp) => v1Routes.filter((route) => field.test(JSON.stringify(doc.paths[route.path][route.method.toLowerCase()].responses["200"]))).map((route) => route.path);
+  assert.deepEqual(withField(/"address":/), ["/api/v1/locations/{id}/view"]);
+  assert.deepEqual(withField(/"(latitude|longitude)":/), []);
 });

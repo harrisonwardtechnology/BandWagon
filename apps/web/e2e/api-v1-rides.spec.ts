@@ -5,7 +5,7 @@ import { POST as setStatus } from "../src/app/api/v1/rides/[id]/status/route";
 import { V1Problem } from "../src/lib/api-v1/policy";
 import { rideRoute } from "../src/lib/api-v1/ride-route";
 import { dashboardResponse, locationViewResponse } from "../src/lib/api-v1/schemas";
-import { encryptSensitive } from "../src/lib/data-security";
+import { decryptSensitive, encryptSensitive } from "../src/lib/data-security";
 import { bearer, createV1Seeds } from "./v1-seeds";
 
 // Request API only: these tests never open a browser page. They need a session
@@ -925,7 +925,11 @@ test("the driver sees the exact address, with only the listed fields, and each v
   const seen = await view(day.driver, day.pickup.toUpperCase(), { rideId: day.id.toUpperCase() });
   expect(seen.status).toBe(200);
   expect(locationViewResponse.parse(seen.body)).toEqual(seen.body);
-  expect(seen.body).toEqual({ location: { label: "Pickup", address: `Pickup ${ADDRESS}`, latitude: 33.0146, longitude: -97.0969 } });
+  expect(seen.body).toEqual({ location: { label: "Pickup", address: `Pickup ${ADDRESS}` } });
+  // The place has coordinates stored. The website's page doesn't show them, so they aren't sent.
+  const stored = (await pool.query("select latitude_ciphertext,longitude_ciphertext from private_locations where id=$1", [day.pickup])).rows[0];
+  expect([decryptSensitive(stored.latitude_ciphertext), decryptSensitive(stored.longitude_ciphertext)]).toEqual(["33.0146", "-97.0969"]);
+  for (const number of ["33.0146", "97.0969"]) expect(seen.text).not.toContain(number);
   expect(await viewsOf(day.pickup)).toEqual([{ ride_id: day.id, actor_person_id: day.driver.id, access_type: "exact_address", granted: true, metadata: { reason: "matched_driver" } }]);
 
   const other = await view(day.driver, day.dropoff, { rideId: day.id });
