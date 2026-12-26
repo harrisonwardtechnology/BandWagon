@@ -1,0 +1,140 @@
+// The one place a screen learns who is signed in.
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+
+import { ApiError } from "../api/problem";
+import type { Account, Community, SessionResponse } from "../api/types";
+import { lockEnabled, unlock as askToUnlock } from "./lock";
+import {
+  authedRequest,
+  clearToken,
+  clearTokenIfCurrent,
+  onSignedOut,
+  readLastCommunity,
+  readToken,
+  saveLastCommunity,
+  saveToken,
+  setRequestCommunity,
+} from "./store";
+
+type State = {
+  status: "loading" | "signedOut" | "signedIn" | "locked";
+  account: Account | null;
+  communities: Community[];
+  communityId: string | null;
+  /** Why loading stopped. The token is kept, and retry() tries again. */
+  problem: "offline" | "unavailable" | null;
+};
+
+export type Session = State & {
+  /** Rejects only when the token can't be saved. */
+  signIn(token: string): Promise<void>;
+  signOut(): Promise<void>;
+  pickCommunity(id: string): void;
+  unlock(): Promise<boolean>;
+  retry(): Promise<void>;
+};
+
+const SIGNED_OUT: State = { status: "signedOut", account: null, communities: [], communityId: null, problem: null };
+const LOADING: State = { ...SIGNED_OUT, status: "loading" };
+
+const SessionContext = createContext<Session | null>(null);
+
+export function useSession(): Session {
+  const session = useContext(SessionContext);
+  if (!session) throw new Error("useSession() needs a SessionProvider above it");
+  return session;
+}
+
+export function SessionProvider({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<State>(LOADING);
+  // Goes up whenever who is signed in changes, so a slow answer for before is dropped.
+  const latest = useRef(0);
+
+  const showSignedOut = useCallback(() => {
+    latest.current += 1;
+    setRequestCommunity(null);
+    setState(SIGNED_OUT);
+  }, []);
+
+  const load = useCallback(async () => {
+    const mine = ++latest.current;
+    setState(LOADING);
+    try {
+      const session = await authedRequest<SessionResponse>("/api/v1/session");
+      const last = await readLastCommunity().catch(() => null);
+      if (mine !== latest.current) return;
+      const { person, communities } = session;
+      const communityId = (communities.find((c) => c.id === last) ?? communities[0])?.id ?? null;
+      setRequestCommunity(communityId);
+      setState({ status: "signedIn", account: person, communities, communityId, problem: null });
+    } catch (error) {
+      if (mine !== latest.current) return;
+      // Anything that isn't an ApiError came from the phone itself, such as the Keychain.
+      if (!(error instanceof ApiError) || error.problem.code === "not_signed_in") return showSignedOut();
+      setState({ ...LOADING, problem: error.problem.code === "offline" ? "offline" : "unavailable" });
+    }
+  }, [showSignedOut]);
+
+  useEffect(() => {
+    const stopListening = onSignedOut(showSignedOut);
+    const start = async () => {
+      const mine = ++latest.current;
+      const token = await readToken().catch(() => null);
+      if (mine !== latest.current) return;
+      if (!token) return showSignedOut();
+      // If the setting can't be read, stay locked rather than show the account.
+      const locked = await lockEnabled().catch(() => true);
+      if (mine !== latest.current) return;
+      if (locked) setState({ ...SIGNED_OUT, status: "locked" });
+      else await load();
+    };
+    void start();
+    return stopListening;
+  }, [load, showSignedOut]);
+
+  const signIn = async (token: string) => {
+    try {
+      await saveToken(token);
+    } catch (error) {
+      await clearToken().catch(() => {});
+      showSignedOut();
+      throw error;
+    }
+    await load();
+  };
+
+  const signOut = async () => {
+    const mine = ++latest.current;
+    const token = await readToken().catch(() => null);
+    // The phone signs out whether or not the server hears about it.
+    await authedRequest("/api/v1/session", { method: "DELETE" }).catch(() => {});
+    await (token ? clearTokenIfCurrent(token) : clearToken()).catch(() => {});
+    if (mine === latest.current) showSignedOut();
+  };
+
+  const pickCommunity = (id: string) => {
+    if (!state.communities.some((c) => c.id === id)) return;
+    setRequestCommunity(id);
+    setState((before) => ({ ...before, communityId: id }));
+    // Only remembering it can fail, and then the next start picks the first one.
+    saveLastCommunity(id).catch(() => {});
+  };
+
+  const unlock = async () => {
+    if (state.status !== "locked") return true;
+    const mine = latest.current;
+    const unlocked = await askToUnlock().catch(() => false);
+    if (unlocked && mine === latest.current) await load();
+    return unlocked;
+  };
+
+  const retry = async () => {
+    if (state.problem) await load();
+  };
+
+  return (
+    <SessionContext.Provider value={{ ...state, signIn, signOut, pickCommunity, unlock, retry }}>
+      {children}
+    </SessionContext.Provider>
+  );
+}

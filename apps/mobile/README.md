@@ -15,6 +15,7 @@ The native iPhone app for BandWagon, for parents, kids and drivers. Community ad
 | `src/app/` | Screens. Every file is a route. |
 | `src/config.ts` | The server this build talks to |
 | `src/api/` | The API client, its problems and the answer types |
+| `src/session/` | The sign-in token, who is signed in, and signed-in requests |
 | `src/integrity/` | App Attest: the phone's registered key and the headers that sign a request |
 | `src/strings/en.ts` | Every label the app shows |
 | `src/strings/index.ts` | `t(key)`, the one way screens read a label |
@@ -39,6 +40,14 @@ withAttestRetry((headers) => request(path, { method: "POST", bodyText, headers }
 ```
 
 It registers a key the first time, signs a fresh challenge for every request, sends signed requests one at a time, and tries once more with a new key if the server answers `not_allowed`. The key's ID is kept in the Keychain. Tests mock Apple's side, so signing is only proven by a run on a real iPhone.
+
+## The Session
+
+`useSession()` from `src/session/SessionProvider.tsx` is how a screen learns who is signed in. `status` is `loading`, `signedOut`, `signedIn` or `locked`. When the server can't be reached at start, `status` stays `loading`, `problem` says why, the token is kept and `retry()` tries again.
+
+Make signed-in requests with `authedRequest()` from `src/session/store.ts`. It adds the token and the community header. If the server answers `not_signed_in`, the token is cleared, the app signs out and nothing is retried.
+
+The Keychain holds the token and the ID of the last community picked. `src/session/lock.ts` says the Face ID lock is off until the lock is built.
 
 ## Which Server a Build Uses
 
@@ -68,7 +77,7 @@ There is no Mac in the loop. Builds run on Expo's build service and land in Test
 ## House Rules
 
 - No text literals in screens. Add the label to `src/strings/en.ts` and read it with `t()`. `__tests__/strings.test.ts` catches any text of two or more words in `src/app` and `src/components`.
-- Every network call goes through `request()` in `src/api/client.ts`.
+- Every network call goes through `request()` in `src/api/client.ts`. Signed-in ones go through `authedRequest()`.
 - Labels and headings use Title Case with small words lowercase.
 - No ad, analytics or tracking packages. `__tests__/config.test.ts` catches the common ones by name in this app's own dependency list. Read what a new package does before adding it.
 - No over-the-air updates. Every change ships through a build and TestFlight.

@@ -1,16 +1,66 @@
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 
 import { apiBaseUrl } from "../config";
+import { SessionProvider, useSession } from "../session/SessionProvider";
+import { t } from "../strings";
 
 // A build pointed at plain http stops here, before any screen can send anything.
 apiBaseUrl();
 
-export default function RootLayout() {
+const palette = {
+  light: { background: "#fffaf0", title: "#071a33", button: "#071a33", buttonText: "#ffffff" },
+  dark: { background: "#071a33", title: "#ffffff", button: "#f5a800", buttonText: "#071a33" },
+};
+
+/** Covers the screens while the session loads, or says why it couldn't. */
+function SessionCover() {
+  const { status, problem, retry } = useSession();
+  const colors = palette[useColorScheme() === "dark" ? "dark" : "light"];
+  if (status !== "loading") return null;
+
   return (
-    <>
-      <StatusBar style="auto" />
-      <Stack screenOptions={{ headerShown: false }} />
-    </>
+    // Modal to VoiceOver, so it can't reach the screen underneath.
+    <SafeAreaView accessibilityViewIsModal style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]}>
+      <ScrollView contentContainerStyle={styles.content}>
+        {problem ? (
+          <View style={styles.message}>
+            <Text accessibilityRole="header" style={[styles.title, { color: colors.title }]}>
+              {t(problem === "offline" ? "youAreOffline" : "notAvailable")}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("tryAgain")}
+              onPress={() => void retry()}
+              style={[styles.button, { backgroundColor: colors.button }]}
+            >
+              <Text style={[styles.buttonText, { color: colors.buttonText }]}>{t("tryAgain")}</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <ActivityIndicator size="large" color={colors.title} accessibilityLabel={t("loading")} accessible />
+        )}
+      </ScrollView>
+    </SafeAreaView>
   );
 }
+
+export default function RootLayout() {
+  return (
+    <SessionProvider>
+      <StatusBar style="auto" />
+      <Stack screenOptions={{ headerShown: false }} />
+      <SessionCover />
+    </SessionProvider>
+  );
+}
+
+const styles = StyleSheet.create({
+  content: { flexGrow: 1, alignItems: "center", justifyContent: "center", padding: 24 },
+  message: { alignItems: "center", gap: 24 },
+  title: { fontSize: 28, fontWeight: "700", textAlign: "center" },
+  button: { minHeight: 44, minWidth: 44, borderRadius: 12, paddingHorizontal: 24, paddingVertical: 12, justifyContent: "center" },
+  buttonText: { fontSize: 17, fontWeight: "600", textAlign: "center" },
+});

@@ -22,6 +22,9 @@ export type SessionResponse = {
   communities: Community[];
 };
 
+/** The signed-in person. */
+export type Account = SessionResponse["person"];
+
 /** GET /api/v1/devices */
 export type DevicesResponse = {
   devices: {

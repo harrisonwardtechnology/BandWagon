@@ -1,0 +1,356 @@
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react-native";
+import type { ReactNode } from "react";
+
+import RootLayout from "../src/app/_layout";
+import { lockEnabled, unlock } from "../src/session/lock";
+import { SessionProvider, useSession } from "../src/session/SessionProvider";
+import { authedRequest, clearToken, readToken, saveToken } from "../src/session/store";
+import { t } from "../src/strings";
+
+const mockStore = new Map<string, string>();
+jest.mock("expo-secure-store", () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 6,
+  getItemAsync: jest.fn(async (key: string) => mockStore.get(key) ?? null),
+  setItemAsync: jest.fn(async (key: string, value: string) => void mockStore.set(key, value)),
+  deleteItemAsync: jest.fn(async (key: string) => void mockStore.delete(key)),
+}));
+const secureStore = jest.requireMock("expo-secure-store") as {
+  getItemAsync: jest.Mock;
+  setItemAsync: jest.Mock;
+  deleteItemAsync: jest.Mock;
+};
+
+jest.mock("../src/session/lock", () => ({ lockEnabled: jest.fn(), unlock: jest.fn() }));
+const lockEnabledMock = jest.mocked(lockEnabled);
+const unlockMock = jest.mocked(unlock);
+
+jest.mock("expo-router", () => {
+  const { Text } = jest.requireActual("react-native");
+  return { Stack: () => <Text>the screens</Text> };
+});
+jest.mock("../src/config", () => ({ apiBaseUrl: () => "https://bandwagon.club" }));
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+
+const TOKEN_KEY = "bandwagon.sessionToken";
+const COMMUNITY_KEY = "bandwagon.lastCommunityId";
+
+const community = (id: string) => ({
+  id,
+  slug: id,
+  displayName: id,
+  primaryHostname: null,
+  branding: { communityName: null, tagline: "Tagline", welcomeText: null, logoUrl: null, accentColor: "#000000" },
+});
+const SESSION = {
+  person: { id: "person-1", displayName: "Test Person", type: "adult" as const },
+  householdId: "household-1",
+  communities: [community("north"), community("south")],
+};
+
+const answer = (status: number, body: unknown) => ({
+  ok: status < 400,
+  status,
+  headers: { get: () => null },
+  text: async () => JSON.stringify(body),
+});
+const good = () => answer(200, SESSION);
+const refused = () => answer(401, { error: { code: "not_signed_in", message: "Sign in to keep going." } });
+const unavailable = () => answer(503, { error: { code: "unavailable", message: "Not open." } });
+const noNetwork = () => {
+  throw new TypeError("Network request failed");
+};
+
+type Sent = { url: string; method: string; headers: Record<string, string> };
+let sent: Sent[] = [];
+let respond: (call: Sent) => unknown;
+
+beforeEach(() => {
+  mockStore.clear();
+  jest.clearAllMocks();
+  lockEnabledMock.mockResolvedValue(false);
+  unlockMock.mockResolvedValue(true);
+  sent = [];
+  respond = good;
+  global.fetch = jest.fn(async (url: string, init: { method: string; headers: Record<string, string> }) => {
+    const call = { url, method: init.method, headers: init.headers };
+    sent.push(call);
+    return respond(call);
+  }) as unknown as typeof fetch;
+});
+
+/** The provider, with every status it has shown, repeats left out. */
+async function session() {
+  const statuses: string[] = [];
+  const hook = await renderHook(
+    () => {
+      const value = useSession();
+      if (statuses[statuses.length - 1] !== value.status) statuses.push(value.status);
+      return value;
+    },
+    { wrapper: ({ children }: { children: ReactNode }) => <SessionProvider>{children}</SessionProvider> },
+  );
+  return { ...hook, statuses };
+}
+
+async function signedIn() {
+  mockStore.set(TOKEN_KEY, "token-1");
+  const hook = await session();
+  await waitFor(() => expect(hook.result.current.status).toBe("signedIn"));
+  return hook;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => (resolve = done));
+  return { promise, resolve };
+}
+
+test("the token is kept for this unlocked phone only", async () => {
+  await saveToken("token-1");
+  expect(secureStore.setItemAsync).toHaveBeenCalledWith(TOKEN_KEY, "token-1", { keychainAccessible: 6 });
+  expect(await readToken()).toBe("token-1");
+  await clearToken();
+  expect(await readToken()).toBeNull();
+});
+
+test("start with no token: signed out, and nothing is asked of the server", async () => {
+  const { result } = await session();
+  await waitFor(() => expect(result.current.status).toBe("signedOut"));
+  expect(result.current.account).toBeNull();
+  expect(sent).toEqual([]);
+});
+
+test("the status is loading while the token is being read", async () => {
+  const read = deferred<string | null>();
+  secureStore.getItemAsync.mockImplementationOnce(() => read.promise);
+  const { result } = await session();
+  expect(result.current.status).toBe("loading");
+  await act(async () => read.resolve(null));
+  await waitFor(() => expect(result.current.status).toBe("signedOut"));
+});
+
+test("start with a good token: signed in with the account, communities and first community", async () => {
+  const { result } = await signedIn();
+  expect(result.current.account).toEqual(SESSION.person);
+  expect(result.current.communities).toEqual(SESSION.communities);
+  expect(result.current.communityId).toBe("north");
+  expect(result.current.problem).toBeNull();
+  expect(sent).toHaveLength(1);
+  expect(sent[0].url).toBe("https://bandwagon.club/api/v1/session");
+  expect(sent[0].headers.authorization).toBe("Bearer token-1");
+});
+
+test("start with a token the server refuses: the token is cleared and the person is signed out", async () => {
+  mockStore.set(TOKEN_KEY, "token-1");
+  respond = refused;
+  const { result } = await session();
+  await waitFor(() => expect(result.current.status).toBe("signedOut"));
+  expect(mockStore.has(TOKEN_KEY)).toBe(false);
+  expect(sent).toHaveLength(1);
+});
+
+test.each([
+  ["offline", noNetwork],
+  ["unavailable", unavailable],
+  ["unavailable", () => answer(500, "not the problem shape")],
+])("start while %s keeps the token, and retry signs in", async (problem, failure) => {
+  mockStore.set(TOKEN_KEY, "token-1");
+  respond = failure;
+  const { result } = await session();
+  await waitFor(() => expect(result.current.problem).toBe(problem));
+  expect(result.current.status).toBe("loading");
+  expect(mockStore.get(TOKEN_KEY)).toBe("token-1");
+
+  respond = good;
+  await act(async () => result.current.retry());
+  expect(result.current.status).toBe("signedIn");
+  expect(result.current.problem).toBeNull();
+});
+
+test("a Keychain that can't be read at start means signed out", async () => {
+  secureStore.getItemAsync.mockRejectedValueOnce(new Error("keychain"));
+  const { result } = await session();
+  await waitFor(() => expect(result.current.status).toBe("signedOut"));
+  expect(sent).toEqual([]);
+});
+
+test("ten refusals at once clear the token once, sign out once, and nothing is retried", async () => {
+  const { result, statuses } = await signedIn();
+  sent = [];
+  respond = refused;
+  await act(async () => {
+    const calls = Array.from({ length: 10 }, () => authedRequest("/api/v1/devices"));
+    const outcomes = await Promise.allSettled(calls);
+    expect(outcomes.map((o) => o.status)).toEqual(Array(10).fill("rejected"));
+    for (const o of outcomes) expect((o as PromiseRejectedResult).reason.problem.code).toBe("not_signed_in");
+  });
+  expect(result.current.status).toBe("signedOut");
+  expect(result.current.account).toBeNull();
+  expect(result.current.communities).toEqual([]);
+  expect(result.current.communityId).toBeNull();
+  expect(secureStore.deleteItemAsync).toHaveBeenCalledTimes(1);
+  expect(statuses).toEqual(["loading", "signedIn", "signedOut"]);
+  expect(sent).toHaveLength(10);
+});
+
+test("a late refusal for an old token leaves the new sign-in alone", async () => {
+  const { result } = await signedIn();
+  const slow = deferred<unknown>();
+  respond = (call) => (call.url.endsWith("/devices") ? slow.promise : good());
+  const old = authedRequest("/api/v1/devices").catch((error) => error.problem.code);
+  await waitFor(() => expect(sent).toHaveLength(2));
+
+  await act(async () => result.current.signIn("token-2"));
+  await act(async () => {
+    slow.resolve(refused());
+    expect(await old).toBe("not_signed_in");
+  });
+  expect(mockStore.get(TOKEN_KEY)).toBe("token-2");
+  expect(result.current.status).toBe("signedIn");
+});
+
+test("a request with no token is refused without reaching the server", async () => {
+  await expect(authedRequest("/api/v1/devices")).rejects.toMatchObject({ problem: { code: "not_signed_in" } });
+  expect(sent).toEqual([]);
+});
+
+test("another failure mid-session changes nothing", async () => {
+  const { result } = await signedIn();
+  respond = noNetwork;
+  await act(async () => {
+    await expect(authedRequest("/api/v1/devices")).rejects.toMatchObject({ problem: { code: "offline" } });
+  });
+  expect(result.current.status).toBe("signedIn");
+  expect(mockStore.get(TOKEN_KEY)).toBe("token-1");
+});
+
+test("signing in saves the token and loads the session", async () => {
+  const { result } = await session();
+  await waitFor(() => expect(result.current.status).toBe("signedOut"));
+  await act(async () => result.current.signIn("token-9"));
+  expect(mockStore.get(TOKEN_KEY)).toBe("token-9");
+  expect(result.current.status).toBe("signedIn");
+  expect(sent[0].headers.authorization).toBe("Bearer token-9");
+});
+
+test("a token that can't be saved fails the sign-in and leaves the person signed out", async () => {
+  const { result } = await session();
+  await waitFor(() => expect(result.current.status).toBe("signedOut"));
+  secureStore.setItemAsync.mockRejectedValueOnce(new Error("keychain"));
+  await act(async () => {
+    await expect(result.current.signIn("token-9")).rejects.toThrow("keychain");
+  });
+  expect(result.current.status).toBe("signedOut");
+  expect(sent).toEqual([]);
+});
+
+test("sign-out tells the server, then clears the token", async () => {
+  const { result } = await signedIn();
+  sent = [];
+  respond = () => {
+    expect(mockStore.get(TOKEN_KEY)).toBe("token-1");
+    return answer(200, { ok: true });
+  };
+  await act(async () => result.current.signOut());
+  expect(sent).toMatchObject([{ method: "DELETE", url: "https://bandwagon.club/api/v1/session" }]);
+  expect(sent[0].headers.authorization).toBe("Bearer token-1");
+  expect(mockStore.has(TOKEN_KEY)).toBe(false);
+  expect(result.current.status).toBe("signedOut");
+});
+
+test.each([
+  ["there's no network", noNetwork],
+  ["the server fails", () => answer(500, {})],
+  ["the server already forgot the phone", refused],
+])("sign-out clears the token when %s", async (_why, failure) => {
+  const { result } = await signedIn();
+  respond = failure;
+  await act(async () => result.current.signOut());
+  expect(mockStore.has(TOKEN_KEY)).toBe(false);
+  expect(result.current.status).toBe("signedOut");
+});
+
+test("the last community picked is remembered by its ID alone and sent with requests", async () => {
+  const first = await signedIn();
+  await act(async () => first.result.current.pickCommunity("south"));
+  expect(first.result.current.communityId).toBe("south");
+  expect(mockStore.get(COMMUNITY_KEY)).toBe("south");
+  await authedRequest("/api/v1/dashboard");
+  expect(sent[sent.length - 1].headers["x-bandwagon-organization"]).toBe("south");
+  await first.unmount();
+
+  const second = await signedIn();
+  expect(second.result.current.communityId).toBe("south");
+});
+
+test("a remembered community the person has left falls back to the first", async () => {
+  mockStore.set(COMMUNITY_KEY, "gone");
+  const { result } = await signedIn();
+  expect(result.current.communityId).toBe("north");
+  await authedRequest("/api/v1/dashboard");
+  expect(sent[sent.length - 1].headers["x-bandwagon-organization"]).toBe("north");
+});
+
+test("a community that isn't in the session can't be picked", async () => {
+  const { result } = await signedIn();
+  await act(async () => result.current.pickCommunity("elsewhere"));
+  expect(result.current.communityId).toBe("north");
+  expect(mockStore.has(COMMUNITY_KEY)).toBe(false);
+});
+
+test("with the lock on, nothing is loaded until unlock succeeds", async () => {
+  mockStore.set(TOKEN_KEY, "token-1");
+  lockEnabledMock.mockResolvedValue(true);
+  const { result } = await session();
+  await waitFor(() => expect(result.current.status).toBe("locked"));
+  expect(result.current.account).toBeNull();
+
+  // Retry is for the offline screen and must not get past the lock.
+  await act(async () => result.current.retry());
+  unlockMock.mockResolvedValueOnce(false);
+  await act(async () => expect(await result.current.unlock()).toBe(false));
+  unlockMock.mockRejectedValueOnce(new Error("Face ID"));
+  await act(async () => expect(await result.current.unlock()).toBe(false));
+  expect(result.current.status).toBe("locked");
+  expect(sent).toEqual([]);
+
+  await act(async () => expect(await result.current.unlock()).toBe(true));
+  expect(result.current.status).toBe("signedIn");
+});
+
+test("a lock setting that can't be read keeps the app locked", async () => {
+  mockStore.set(TOKEN_KEY, "token-1");
+  lockEnabledMock.mockRejectedValue(new Error("keychain"));
+  const { result } = await session();
+  await waitFor(() => expect(result.current.status).toBe("locked"));
+  expect(sent).toEqual([]);
+});
+
+test("the lock starts off", async () => {
+  const real = jest.requireActual("../src/session/lock") as typeof import("../src/session/lock");
+  expect(await real.lockEnabled()).toBe(false);
+  expect(await real.unlock()).toBe(true);
+});
+
+test("the layout shows loading, then the screens", async () => {
+  const read = deferred<string | null>();
+  secureStore.getItemAsync.mockImplementationOnce(() => read.promise);
+  await render(<RootLayout />);
+  expect(screen.getByLabelText(t("loading"))).toBeTruthy();
+  await act(async () => read.resolve(null));
+  await waitFor(() => expect(screen.queryByLabelText(t("loading"))).toBeNull());
+  expect(screen.getByText("the screens")).toBeTruthy();
+});
+
+test.each([
+  ["youAreOffline", noNetwork],
+  ["notAvailable", unavailable],
+] as const)("the layout shows %s with Try Again", async (title, failure) => {
+  mockStore.set(TOKEN_KEY, "token-1");
+  respond = failure;
+  await render(<RootLayout />);
+  expect(await screen.findByRole("header", { name: t(title) })).toBeTruthy();
+  respond = good;
+  await fireEvent.press(screen.getByRole("button", { name: t("tryAgain") }));
+  await waitFor(() => expect(screen.queryByRole("header", { name: t(title) })).toBeNull());
+});
