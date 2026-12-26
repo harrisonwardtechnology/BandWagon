@@ -4,10 +4,12 @@ import { useState } from "react";
 import { shareMyData } from "../../../account/export";
 import { actionMessage } from "../../../account/message";
 import { Body, Busy, Button, ErrorText, Screen } from "../../../components/ui";
+import { useFailureWords } from "../../../reporting/useFailureWords";
 import { t } from "../../../strings";
 
 export default function Privacy() {
   const router = useRouter();
+  const failureWords = useFailureWords();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -17,7 +19,7 @@ export default function Privacy() {
     try {
       await shareMyData();
     } catch (failure) {
-      setError(actionMessage(failure));
+      setError(failureWords(failure, actionMessage));
     } finally {
       setBusy(false);
     }

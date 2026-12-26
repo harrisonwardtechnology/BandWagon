@@ -7,6 +7,7 @@ import { ApiError } from "../../../api/problem";
 import type { DevicesResponse } from "../../../api/types";
 import { StateMessage } from "../../../components/StateScreen";
 import { Body, Busy, Button, ErrorText, Screen, Title, useColors } from "../../../components/ui";
+import { useFailureWords } from "../../../reporting/useFailureWords";
 import { useSession } from "../../../session/SessionProvider";
 import { authedRequest, sessionPass } from "../../../session/store";
 import { t } from "../../../strings";
@@ -16,6 +17,7 @@ type Phone = DevicesResponse["devices"][number];
 export default function Phones() {
   const colors = useColors();
   const { signOut } = useSession();
+  const failureWords = useFailureWords();
   const { data, problem, loading, load } = useLoad<DevicesResponse>("/api/v1/devices");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -28,13 +30,13 @@ export default function Phones() {
     } catch (failure) {
       // Already gone is as good as removed, and the list below shows it.
       if (!(failure instanceof ApiError && failure.problem.code === "not_found")) {
-        setError(actionMessage(failure));
+        setError(failureWords(failure, actionMessage));
         setBusy(false);
         return;
       }
     }
     // Removing this iPhone signs it out here too.
-    if (phone.current) return signOut().catch(() => Alert.alert(t("somethingWentWrong")));
+    if (phone.current) return signOut().catch((failure) => Alert.alert(failureWords(failure)));
     await load();
     setBusy(false);
   };

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Alert, Pressable, StyleSheet, Switch, Text, View } from "react-native";
 
 import { Body, Busy, Button, ErrorText, Screen, Title, useColors } from "../../../components/ui";
+import { useFailureWords } from "../../../reporting/useFailureWords";
 import { lockIsOn, setLockEnabled } from "../../../session/lock";
 import { useSession } from "../../../session/SessionProvider";
 import { t } from "../../../strings";
@@ -10,6 +11,7 @@ import { t } from "../../../strings";
 /** The whole row is the switch, so it's easy to hit and grows with the text. */
 function LockSwitch() {
   const colors = useColors();
+  const failureWords = useFailureWords();
   const [on, setOn] = useState(lockIsOn);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -21,8 +23,8 @@ function LockSwitch() {
       const result = await setLockEnabled(!on);
       if (result === "done") setOn(!on);
       if (result === "noFaceId") setError(t("faceIdNotSetUp"));
-    } catch {
-      setError(t("somethingWentWrong"));
+    } catch (failure) {
+      setError(failureWords(failure));
     } finally {
       setBusy(false);
     }
@@ -53,13 +55,14 @@ function LockSwitch() {
 export default function Account() {
   const router = useRouter();
   const { account, signOut } = useSession();
+  const failureWords = useFailureWords();
   const [busy, setBusy] = useState(false);
 
   const leave = () => {
     setBusy(true);
     // The app has signed out by the time this fails, so it takes an alert to be seen.
     signOut()
-      .catch(() => Alert.alert(t("somethingWentWrong")))
+      .catch((failure) => Alert.alert(failureWords(failure)))
       .finally(() => setBusy(false));
   };
 

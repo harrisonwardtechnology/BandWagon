@@ -5,6 +5,7 @@ import { useLoad } from "../../../account/useLoad";
 import type { AccountResponse } from "../../../api/types";
 import { StateMessage } from "../../../components/StateScreen";
 import { Body, Busy, Button, ErrorText, Field, Screen, Title } from "../../../components/ui";
+import { useFailureWords } from "../../../reporting/useFailureWords";
 import { authedRequest } from "../../../session/store";
 import { t } from "../../../strings";
 
@@ -16,6 +17,7 @@ const day = (iso: string) =>
 
 export default function DeleteAccount() {
   const { data, problem, loading, load } = useLoad<AccountResponse>("/api/v1/account");
+  const failureWords = useFailureWords();
   const [phrase, setPhrase] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,7 +29,7 @@ export default function DeleteAccount() {
       await authedRequest(path, { method, body });
       setPhrase("");
     } catch (failure) {
-      setError(actionMessage(failure));
+      setError(failureWords(failure, actionMessage));
     }
     // Asked again either way: a refusal can mean something now blocks it.
     await load();

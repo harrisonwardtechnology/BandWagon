@@ -18,6 +18,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { useFailureWords } from "../reporting/useFailureWords";
 import { t } from "../strings";
 
 // BandWagon brand: navy, gold and cream, the same as the website.
@@ -118,11 +119,12 @@ export function Button({ label, onPress, disabled = false, plain = false, access
 /** Opens a web page in the browser. */
 export function WebLink({ label, url }: { label: string; url: string }) {
   const colors = useColors();
+  const failureWords = useFailureWords();
   return (
     <Pressable
       accessibilityRole="link"
       accessibilityLabel={label}
-      onPress={() => void Linking.openURL(url).catch(() => Alert.alert(t("somethingWentWrong")))}
+      onPress={() => void Linking.openURL(url).catch((failure) => Alert.alert(failureWords(failure)))}
       style={styles.link}
     >
       <Text style={[styles.buttonText, styles.underlined, { color: colors.title }]}>{label}</Text>

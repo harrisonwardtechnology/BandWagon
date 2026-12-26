@@ -37,11 +37,11 @@ async function send(error: unknown, screen: string) {
   await clearIfFreshInstall();
   const token = await readToken().catch(() => null);
   const headers: Record<string, string> = {};
-  if (!token) {
-    const keyId = await storedKeyId();
-    if (!keyId) return;
-    headers["X-BandWagon-Attest-Key"] = keyId;
-  }
+  // The key goes along even with a token: after a sign-out the phone couldn't
+  // finish, the server no longer takes the token and counts the report by the key.
+  const keyId = await storedKeyId().catch(() => null);
+  if (keyId) headers["X-BandWagon-Attest-Key"] = keyId;
+  if (!token && !keyId) return;
 
   const thrown = error instanceof Error ? error : null;
   const body = {

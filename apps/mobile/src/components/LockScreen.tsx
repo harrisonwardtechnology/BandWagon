@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, AppState, StyleSheet, View } from "react-native";
 import { FullWindowOverlay } from "react-native-screens";
 
+import { useFailureWords } from "../reporting/useFailureWords";
 import { useSession } from "../session/SessionProvider";
 import { systemSheetOpen } from "../session/sheets";
 import { t } from "../strings";
@@ -24,6 +25,7 @@ function Overlay({ testID, children }: { testID: string; children: ReactNode }) 
 
 export function LockScreen() {
   const { unlock, signOut } = useSession();
+  const failureWords = useFailureWords();
   const [busy, setBusy] = useState(false);
   const asking = useRef(false);
 
@@ -42,7 +44,7 @@ export function LockScreen() {
   const leave = () => {
     setBusy(true);
     // The app has signed out by the time this fails, so it takes an alert to be seen.
-    signOut().catch(() => Alert.alert(t("somethingWentWrong")));
+    signOut().catch((failure) => Alert.alert(failureWords(failure)));
   };
 
   return (
