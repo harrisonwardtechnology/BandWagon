@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -108,10 +108,27 @@ test("the iPhone build skips with a notice until the App Store Connect app ID is
   assert.ok(wf.indexOf("uses: actions/checkout@v4") < wf.indexOf("id: config"), "checkout comes before the configuration check");
 });
 
-test("the iPhone app's .easignore keeps key files and local settings out of an upload", async () => {
-  const lines = (await readFile(new URL("../../mobile/.easignore", import.meta.url), "utf8")).split(/\r?\n/);
-  for (const entry of ["*.p8", "*.p12", "*.mobileprovision", "credentials.json", ".env*", "__tests__/", "coverage/", "node_modules/"]) {
-    assert.ok(lines.includes(entry), `.easignore lists ${entry}`);
+test("the root .gitignore keeps key files and local settings out of the repo and EAS uploads", async () => {
+  const lines = (await readFile(new URL("../../../.gitignore", import.meta.url), "utf8")).split(/\r?\n/);
+  for (const entry of ["*.p8", "*.p12", "*.mobileprovision", "credentials.json", ".env", ".env.*"]) {
+    assert.ok(lines.includes(entry), `.gitignore lists ${entry}`);
   }
-  assert.deepEqual(lines.filter((line) => line.startsWith("!")), [], "nothing is let back in");
+});
+
+async function easignoreFiles(dir: URL): Promise<string[]> {
+  const found: string[] = [];
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (entry.name === "node_modules" || entry.name === ".git") continue;
+    if (entry.name === ".easignore") found.push(new URL(entry.name, dir).pathname);
+    else if (entry.isDirectory()) found.push(...(await easignoreFiles(new URL(`${encodeURIComponent(entry.name)}/`, dir))));
+  }
+  return found;
+}
+
+test("the repo has no .easignore", async () => {
+  assert.deepEqual(
+    await easignoreFiles(new URL("../../../", import.meta.url)),
+    [],
+    "EAS reads .easignore only at the repo root, and one there replaces every .gitignore for uploads. Use .gitignore instead.",
+  );
 });

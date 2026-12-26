@@ -5,6 +5,7 @@
 ### BandWagon for iPhone: App Shell
 
 - **Foundations.** The app now has one API client that every network call goes through. It turns each failure into the same kind of problem, gives up after 10 seconds, refuses any server that isn't `https`, and sends the sign-in token only in the `Authorization` header to that server. Preview builds talk to staging and production builds talk to `bandwagon.club`. The build asks for App Attest's production environment and explains the Face ID prompt. Screen text is read through one `t()` helper, and a test fails when a screen holds a sentence of its own.
+- **Uploads.** EAS uploads follow the root `.gitignore`, which keeps signing keys and local settings out. There is deliberately no `.easignore`, and a test fails if one appears.
 - **Packages.** Added `expo-secure-store` 58.0.4, `expo-local-authentication` 58.0.3, `@expo/app-integrity` 58.0.2 and `react-native-passkeys` 0.4.2, pinned exactly, for the sign-in work that follows. Removed template packages the app didn't use.
 
 ### BandWagon for iPhone: API Foundation

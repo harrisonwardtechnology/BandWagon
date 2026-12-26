@@ -12,7 +12,6 @@ The native iPhone app for BandWagon, for parents, kids and drivers. Community ad
 | --- | --- |
 | `app.config.ts` | App name, bundle ID, icon, linked site for passkeys |
 | `eas.json` | Build profiles for Expo's build service, with each one's server |
-| `.easignore` | Files to leave out of an upload. See the note inside it. |
 | `src/app/` | Screens. Every file is a route. |
 | `src/config.ts` | The server this build talks to |
 | `src/api/` | The API client, its problems and the answer types |
@@ -63,6 +62,7 @@ There is no Mac in the loop. Builds run on Expo's build service and land in Test
 - No ad, analytics or tracking packages. `__tests__/config.test.ts` catches the common ones by name in this app's own dependency list. Read what a new package does before adding it.
 - No over-the-air updates. Every change ships through a build and TestFlight.
 - Nothing secret in this folder: no tokens, no key files, no Apple Team ID.
+- Uploads to EAS follow the `.gitignore` at the top of the repository. There is deliberately no `.easignore`: EAS reads one only from the top folder, and it would replace every `.gitignore`.
 - Expo changes with every SDK release. Before using an Expo API, check the docs for the SDK version in `package.json`.
 
 ## More
