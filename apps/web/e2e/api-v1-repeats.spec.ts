@@ -142,12 +142,16 @@ test("two taps at once with one key make one request, and both are answered", as
   expect(await requestsWithNote(note)).toHaveLength(1);
 });
 
-/** Runs with email set up, and a stand-in for the service that sends it. */
+/**
+ * Runs with email set up, and a stand-in for the service that sends it. A build labelled staging only sends
+ * to addresses on its allow-list, and CI runs this spec on such a build, so this run's addresses go on it.
+ */
 async function withEmail(run: (sent: { to: string[]; text_body: string }[]) => Promise<void>) {
   const realFetch = globalThis.fetch;
-  const real = { SMTP2GO_API_KEY: process.env.SMTP2GO_API_KEY, EMAIL_FROM: process.env.EMAIL_FROM };
+  const real = { SMTP2GO_API_KEY: process.env.SMTP2GO_API_KEY, EMAIL_FROM: process.env.EMAIL_FROM, SANDBOX_ALLOWED_EMAILS: process.env.SANDBOX_ALLOWED_EMAILS };
   const sent: { to: string[]; text_body: string }[] = [];
-  Object.assign(process.env, { SMTP2GO_API_KEY: "not-a-real-key", EMAIL_FROM: "rides@example.org" });
+  const allowed = ["family", "gail", "unread", "private"].map((who) => `${who}-${runId}@example.org`).join(",");
+  Object.assign(process.env, { SMTP2GO_API_KEY: "not-a-real-key", EMAIL_FROM: "rides@example.org", SANDBOX_ALLOWED_EMAILS: allowed });
   globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     if (!String(input).startsWith("https://api.smtp2go.com/")) return realFetch(input, init);
     sent.push(JSON.parse(String(init!.body)));
