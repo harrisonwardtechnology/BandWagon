@@ -254,8 +254,8 @@ test("a ride day change takes only the listed fields, within their limits", () =
     assert.equal(status(wrong), false, JSON.stringify(wrong));
   }
   const seats = (value: unknown) => rideSeatsRequest.safeParse(value).success;
-  for (const count of [1, 8]) assert.equal(seats({ seats: count }), true);
-  for (const wrong of [null, {}, { seats: 0 }, { seats: 9 }, { seats: 1.5 }, { seats: "2" }, { seats: 2, rideId: "x" }]) assert.equal(seats(wrong), false, JSON.stringify(wrong));
+  for (const count of [1, 8, 10, 12]) assert.equal(seats({ seats: count }), true);
+  for (const wrong of [null, {}, { seats: 0 }, { seats: 13 }, { seats: 1.5 }, { seats: "2" }, { seats: 2, rideId: "x" }]) assert.equal(seats(wrong), false, JSON.stringify(wrong));
 });
 
 test("only the location view's answer has a place for an address, and none has one for coordinates", () => {

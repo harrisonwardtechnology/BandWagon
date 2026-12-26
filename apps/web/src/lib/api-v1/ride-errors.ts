@@ -69,6 +69,10 @@ export const phoneInviteOnWebsite = () => new V1Problem("bad_request", "Invite b
 const WEBSITE_INVITE: Answer = ["not_allowed", "Open This Invitation on the Website"];
 const NEW_INVITE: Answer = ["bad_request", "Ask for a New Invitation"];
 
+/** A seat change takes what the website takes, 1 to 12. */
+const SEATS_OUT_OF_RANGE: Answer = ["bad_request", "Choose Between 1 and 12 Seats"];
+export const seatsOutOfRange = () => new V1Problem(...SEATS_OUT_OF_RANGE);
+
 const ANSWERS = new Map<string, Answer>(Object.entries({
   // ---- Not there, or not theirs ----
   "Ride not found": NOT_FOUND,
@@ -115,7 +119,7 @@ const ANSWERS = new Map<string, Answer>(Object.entries({
   "Driver does not have enough seats for this request": ["bad_request", "That's Not Enough Seats for This Request"],
   "Driver is no longer enabled for this organization": DRIVER_CANNOT_DRIVE,
   "Passenger cannot be the driver for this request": ["not_allowed", "You Can't Drive for Your Own Ride Request"],
-  "Seats must be between 1 and 12": ["bad_request", "Choose Between 1 and 8 Seats"],
+  "Seats must be between 1 and 12": SEATS_OUT_OF_RANGE,
   "Seats can only change before the driver leaves": ["bad_request", "Seats Can Only Change Before the Driver Leaves"],
 
   // ---- Ride day ----

@@ -198,13 +198,14 @@ export async function rideOverview(identity: SessionIdentity, organizationId: st
   ];
   const openRequestIds: string[] = dashboard.openRequests.map((request: Row) => request.id);
   const entryIds: string[] = dashboard.waitlists.map((entry: Row) => entry.id);
-  const behind = await eventsBehind(organizationId, rideIds, openRequestIds, entryIds);
+  const requestIds: string[] = [...openRequestIds, ...dashboard.requests.map((request: Row) => request.id)];
+  const behind = await eventsBehind(organizationId, rideIds, requestIds, entryIds);
   const allDayIds = new Set(behind.filter((row) => row.all_day).map((row) => row.id));
   const untimedIds = new Set(behind.filter((row) => !row.timed).map((row) => row.id));
   const waitlistEventIds = new Map(behind.filter((row) => entryIds.includes(row.id)).map((row) => [row.id, row.event_id]));
   const eventIds: string[] = [
     ...dashboard.events.map((event: Row) => event.id),
-    ...[...dashboard.carpools, ...dashboard.openRequests].map((row: Row) => row.event_id).filter(Boolean),
+    ...[...dashboard.carpools, ...dashboard.openRequests, ...dashboard.requests].map((row: Row) => row.event_id).filter(Boolean),
     ...waitlistEventIds.values(),
   ];
   const [memberIds, visibleEvents, approvablePassengerIds, rides, driver, myOffers] = await Promise.all([
