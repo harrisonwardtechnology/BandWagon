@@ -22,15 +22,35 @@ const SERVER_UNAVAILABLE = "ERR_APP_INTEGRITY_SERVER_UNAVAILABLE";
 /** Signing failures that mean the phone no longer holds the key, as after a reinstall. */
 const KEY_GONE = ["ERR_APP_INTEGRITY_INVALID_KEY", "ERR_APP_INTEGRITY_INVALID_INPUT"];
 
+/**
+ * How long to wait for Apple. A first attestation goes over the network to Apple
+ * and can be slow, so this is far longer than request() waits for our server.
+ */
+const APPLE_TIMEOUT_MS = 60_000;
+
 const save = (name: string, keyId: string) =>
   SecureStore.setItemAsync(name, keyId, { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
 
 const errorCode = (error: unknown) => (error as { code?: unknown } | null)?.code;
 
+const appleUnavailable = () => new ApiError({ code: "unavailable", message: t("integrityAppleUnavailable") });
+
 /** Turns a failure from Apple's side into the shape the screens handle. */
 function appleProblem(error: unknown): ApiError {
-  if (errorCode(error) !== SERVER_UNAVAILABLE) return serverProblem();
-  return new ApiError({ code: "unavailable", message: t("integrityAppleUnavailable") });
+  if (error instanceof ApiError) return error;
+  return errorCode(error) === SERVER_UNAVAILABLE ? appleUnavailable() : serverProblem();
+}
+
+/**
+ * Apple's calls have no time limit of their own, and one that never settled would
+ * hold up every later sign-in. Giving up leaves the key where it is.
+ */
+function withTimeout<T>(call: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(appleUnavailable()), APPLE_TIMEOUT_MS);
+  });
+  return Promise.race([call, limit]).finally(() => clearTimeout(timer));
 }
 
 export function integritySupported(): boolean {
@@ -59,7 +79,7 @@ async function newChallenge(): Promise<string> {
 async function registerNewKey(): Promise<string> {
   let keyId = await SecureStore.getItemAsync(PENDING_KEY);
   if (!keyId) {
-    keyId = await AppIntegrity.generateKeyAsync().catch((error) => {
+    keyId = await withTimeout(AppIntegrity.generateKeyAsync()).catch((error) => {
       throw appleProblem(error);
     });
     await save(PENDING_KEY, keyId);
@@ -68,10 +88,11 @@ async function registerNewKey(): Promise<string> {
   const challenge = await newChallenge();
   let attestation: string;
   try {
-    attestation = await AppIntegrity.attestKeyAsync(keyId, challenge);
+    attestation = await withTimeout(AppIntegrity.attestKeyAsync(keyId, challenge));
   } catch (error) {
-    if (errorCode(error) !== SERVER_UNAVAILABLE) await SecureStore.deleteItemAsync(PENDING_KEY);
-    throw appleProblem(error);
+    const problem = appleProblem(error);
+    if (problem.problem.code !== "unavailable") await SecureStore.deleteItemAsync(PENDING_KEY);
+    throw problem;
   }
   // Apple attests a key only once, so from here a failure means starting over with a new one.
   await SecureStore.deleteItemAsync(PENDING_KEY);
@@ -94,14 +115,16 @@ export function ensureAttestedKey(): Promise<string> {
   return registering;
 }
 
-/** The three headers for one request. Each set works once. */
+/**
+ * The three headers for one request. Each set works once.
+ * Sign-in code must go through withAttestRetry: calling this directly skips the queue.
+ */
 export async function attestHeaders(method: string, path: string, bodyText: string): Promise<Record<string, string>> {
   const signedPath = path.split("?")[0];
   const sign = async (keyId: string) => {
     const challenge = await newChallenge();
-    const assertion = await AppIntegrity.generateAssertionAsync(
-      keyId,
-      signedPayload(method, signedPath, bodyText, challenge),
+    const assertion = await withTimeout(
+      AppIntegrity.generateAssertionAsync(keyId, signedPayload(method, signedPath, bodyText, challenge)),
     );
     return {
       "X-BandWagon-Attest-Key": keyId,
@@ -118,7 +141,7 @@ export async function attestHeaders(method: string, path: string, bodyText: stri
     if (!KEY_GONE.includes(errorCode(error) as string)) throw appleProblem(error);
     await forgetKey(keyId);
     return sign(await ensureAttestedKey()).catch((again) => {
-      throw again instanceof ApiError ? again : appleProblem(again);
+      throw appleProblem(again);
     });
   }
 }

@@ -279,3 +279,41 @@ describe("withAttestRetry", () => {
     expect(order).toEqual(["first sent", "second sent"]);
   });
 });
+
+describe("an Apple call that never answers", () => {
+  const never = () => new Promise<string>(() => {});
+  const gaveUp = { problem: { code: "unavailable", message: t("integrityAppleUnavailable") } };
+
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  test.each([
+    ["generateKeyAsync", 1],
+    // The key is kept, so no second one is made.
+    ["attestKeyAsync", 1],
+  ] as const)("%s gives up, and the next ensureAttestedKey works", async (name, keysMade) => {
+    mockApple[name].mockImplementationOnce(never);
+
+    const first = expect(ensureAttestedKey()).rejects.toMatchObject(gaveUp);
+    await jest.advanceTimersByTimeAsync(60_000);
+    await first;
+
+    await expect(ensureAttestedKey()).resolves.toBe("key-1");
+    expect(mockApple.generateKeyAsync).toHaveBeenCalledTimes(name === "generateKeyAsync" ? 2 : keysMade);
+  });
+
+  test("generateAssertionAsync gives up, keeps the key and lets the next signed call through", async () => {
+    await ensureAttestedKey();
+    mockApple.generateAssertionAsync.mockImplementationOnce(never);
+    const send = jest.fn(async () => "sent");
+
+    const first = expect(withAttestRetry(send, "POST", PATH, BODY)).rejects.toMatchObject(gaveUp);
+    const second = withAttestRetry(send, "POST", PATH, BODY);
+    await jest.advanceTimersByTimeAsync(60_000);
+    await first;
+
+    await expect(second).resolves.toBe("sent");
+    expect(send).toHaveBeenCalledTimes(1);
+    await expect(storedKeyId()).resolves.toBe("key-1");
+  });
+});
