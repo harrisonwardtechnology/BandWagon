@@ -81,6 +81,16 @@ test("app reports are JavaScript, under a source of their own", () => {
   assert.equal(event.transaction, "/rides");
 });
 
+test("a tag that is exactly a UUID is kept, and one with anything else in it is redacted", () => {
+  const tagsFor = (note: string) => buildGlitchTipEvent({ eventId: "e4", source: "server", name: "Error", message: "x", tags: { note } }).tags.note;
+  // Digit runs long enough to look like a phone number or a code.
+  for (const uuid of ["12345678-1234-4234-8234-123456789012", "a1b2c3d4-0000-4000-8000-000000482913", "00000000-1111-4222-9333-abcdefabcdef", "ABCDEF12-3456-4890-9234-5678901234AB"]) {
+    assert.equal(tagsFor(uuid), uuid);
+  }
+  assert.ok(!tagsFor("12345678-1234-4234-8234-123456789012 469-555-0100").includes("469"));
+  assert.ok(!tagsFor("469-555-0100").includes("469"));
+});
+
 test("safeRoute drops query strings and fragments", () => {
   assert.equal(safeRoute("/rides/r_abc?invite=xyz#top"), "/rides/r_abc");
 });

@@ -4,7 +4,7 @@
 // Everything sent is already redacted by redactApplicationErrorText and
 // carries no user id, email, IP, cookies, headers, or request bodies.
 
-import { redactApplicationErrorText } from "./error-monitoring-policy.ts";
+import { isUuid, redactApplicationErrorText } from "./error-monitoring-policy.ts";
 
 export type GlitchTipDsn = { envelopeUrl: string; publicKey: string; projectId: string; host: string };
 
@@ -83,7 +83,9 @@ export function buildGlitchTipEvent(input: GlitchTipEventInput) {
   const tags: Record<string, string> = { source: input.source, route };
   if (input.method) tags.method = String(input.method).toUpperCase().slice(0, 10);
   for (const [key, value] of Object.entries(input.tags || {})) {
-    if (value !== undefined && value !== null) tags[key.slice(0, 32)] = redactApplicationErrorText(String(value)).slice(0, 200);
+    if (value === undefined || value === null) continue;
+    const text = String(value);
+    tags[key.slice(0, 32)] = isUuid(text) ? text : redactApplicationErrorText(text).slice(0, 200);
   }
   const frames = parseStackFrames(stack);
   return {
