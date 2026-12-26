@@ -31,7 +31,10 @@ export const v1Methods: Record<string, readonly V1Method[]> = {
   "/api/v1/ride-requests/[id]/offers/[offerId]/accept": ["POST"],
   "/api/v1/rides/[id]/seats": ["PUT"],
   "/api/v1/rides/[id]/status": ["POST"],
+  "/api/v1/rides/[id]/waitlist": ["POST"],
   "/api/v1/session": ["GET", "DELETE"],
+  "/api/v1/waitlist-entries/[id]": ["DELETE"],
+  "/api/v1/waitlist-entries/[id]/standby": ["POST"],
 };
 
 /** The route a path belongs to, or null when no route has it. */

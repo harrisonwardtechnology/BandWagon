@@ -6,7 +6,7 @@ import type { V1Method } from "./route-methods.ts";
 import {
   accountResponse, attestChallengeResponse, attestRegisterRequest, clientErrorRequest, codeRequest, codeRequestResponse, codeVerifyRequest, codeVerifyResponse,
   dashboardResponse, deletionRequest, deletionResponse, devicesResponse, exportResponse, locationViewRequest, locationViewResponse, okResponse, openApiResponse, passkeyOptionsResponse, passkeyRegisterRequest,
-  passkeyRegisterResponse, passkeyVerifyRequest, pingResponse, problem, rideApprovalRequest, rideOfferRequest, rideRequestRequest, rideSeatsRequest, rideStatusRequest, sessionResponse,
+  passkeyRegisterResponse, passkeyVerifyRequest, pingResponse, problem, rideApprovalRequest, rideOfferRequest, rideRequestRequest, rideSeatsRequest, rideStatusRequest, standbyAnswerRequest, waitlistJoinRequest, sessionResponse,
 } from "./schemas.ts";
 
 type V1Route = {
@@ -49,6 +49,9 @@ export const v1Routes: V1Route[] = [
   { method: "POST", path: "/api/v1/ride-requests/{id}/offers/{offerId}/accept", operationId: "acceptRideOffer", summary: "Accept a driver's offer", auth: "session", organization: true, response: dashboardResponse },
   { method: "POST", path: "/api/v1/rides/{id}/status", operationId: "setRideStatus", summary: "Move a ride to its next status, or cancel it", auth: "session", organization: true, request: rideStatusRequest, response: dashboardResponse },
   { method: "PUT", path: "/api/v1/rides/{id}/seats", operationId: "setRideSeats", summary: "Change how many seats a driver's ride has", auth: "session", organization: true, request: rideSeatsRequest, response: dashboardResponse },
+  { method: "POST", path: "/api/v1/rides/{id}/waitlist", operationId: "joinWaitlist", summary: "Put a rider in line for a full carpool", auth: "session", organization: true, request: waitlistJoinRequest, response: dashboardResponse },
+  { method: "DELETE", path: "/api/v1/waitlist-entries/{id}", operationId: "leaveWaitlist", summary: "Give up a place in line", auth: "session", organization: true, response: dashboardResponse },
+  { method: "POST", path: "/api/v1/waitlist-entries/{id}/standby", operationId: "answerStandbyOffer", summary: "Take or pass on a seat that opened", auth: "session", organization: true, request: standbyAnswerRequest, response: dashboardResponse },
   { method: "POST", path: "/api/v1/locations/{id}/view", operationId: "viewLocation", summary: "See the exact address of a ride's pickup or drop-off place, which is recorded", auth: "session", organization: true, request: locationViewRequest, response: locationViewResponse },
   { method: "GET", path: "/api/v1/ping", operationId: "ping", summary: "Check a sign-in and a community", auth: "session", organization: true, response: pingResponse },
   { method: "POST", path: "/api/v1/client-errors", operationId: "reportProblem", summary: "Report a problem in the app", auth: "none", organization: false, optionalSignIn: true, request: clientErrorRequest, response: okResponse },

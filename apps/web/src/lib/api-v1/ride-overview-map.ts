@@ -3,7 +3,7 @@
 // spread. Pure functions only. Keep imports relative so tests can load this file.
 import type { z } from "zod";
 import { canActorTransitionRide, canTransitionRide, RIDE_STATUSES, type RideStatus } from "../ride-policy.ts";
-import type { rideOverviewSchema } from "./schemas.ts";
+import { waitlistEndReason, type rideOverviewSchema } from "./schemas.ts";
 
 export type RideOverview = z.infer<typeof rideOverviewSchema>;
 
@@ -127,9 +127,15 @@ export function mapRideOverview(dashboard: DashboardRows, facts: RideOverviewFac
       id: row.id,
       rideId: row.ride_id,
       eventTitle: row.event_title,
+      passengerPersonId: row.passenger_person_id,
       passengerName: row.passenger_name,
+      direction: row.direction,
+      departureAt: moment(row.departure_at),
       position: row.position,
+      waitlistLength: row.waitlist_count,
       status: row.status,
+      awaitingApproval: row.status === "waiting" && (row.request_status === "pending_approval" || row.guardian_approval_status === "pending"),
+      endReason: waitlistEndReason.safeParse(row.end_reason).data ?? null,
       standbyOfferExpiresAt: row.status === "offered" ? moment(row.offer_expires_at) : null,
     })),
     // No driver here: the website doesn't say who drives a carpool before someone has a seat in it.
@@ -137,8 +143,12 @@ export function mapRideOverview(dashboard: DashboardRows, facts: RideOverviewFac
       rideId: row.id,
       eventTitle: row.event_title,
       eventStartsAt: moment(facts.visibleEvents.get(row.event_id)),
+      direction: row.direction,
+      departureAt: moment(row.departure_at),
+      pickupArea: row.pickup_area,
       remainingSeats: row.open_seats,
       waitlistLength: row.waitlist_count,
+      waitlistsEnabled: row.waitlists_enabled === true,
     })),
     openRequests: dashboard.openRequests.filter(mayShow).map((row) => ({
       id: row.id,

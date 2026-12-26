@@ -79,6 +79,10 @@ export const rideOfferRequest = z.object({
   proposedPickupAt: moment.optional(),
 }).strict();
 
+export const waitlistJoinRequest = z.object({ passengerPersonId: id.describe("Who the seat is for: one of the dashboard's people.") }).strict();
+
+export const standbyAnswerRequest = z.object({ accept: z.boolean().describe("False passes the seat to the next in line.") }).strict();
+
 export const rideStatusRequest = z.object({
   toStatus: z.enum(RIDE_STATUSES).exclude(["confirmed"]).describe("One of the ride's nextStatuses. The status it already has changes nothing."),
   reason: typed(300).optional().describe("Kept with the ride. No answer repeats it."),
@@ -181,6 +185,11 @@ const rideStatus = z.enum(RIDE_STATUSES);
 const waitlistStatus = z.enum(WAITLIST_STATUSES);
 const area = z.string().nullable().describe("A general area, never an address.");
 const eventTitle = z.string().nullable();
+/** Why a place in line ended. ride-waitlists.ts writes these. */
+export const waitlistEndReason = z.enum([
+  "accepted", "declined", "offer_expired", "left", "seated_elsewhere", "ride_cancelled", "ride_departed",
+  "waitlists_disabled", "left_organization", "request_closed", "guardian_denied",
+]);
 const seats = z.number().int();
 
 /** A family's rides in one community. ride-overview-map.ts fills it in. A field that isn't here is never sent. */
@@ -237,12 +246,28 @@ export const rideOverviewSchema = z.object({
     id,
     rideId: id,
     eventTitle,
+    passengerPersonId: id,
     passengerName: z.string(),
+    direction,
+    departureAt: moment.nullable(),
     position: seats.nullable().describe("The place in line. Null when it's no longer waiting."),
+    waitlistLength: seats.describe("How many are in that line."),
     status: waitlistStatus,
+    awaitingApproval: z.boolean().describe("True while it's waiting and no seat can be offered until a guardian approves."),
+    endReason: waitlistEndReason.nullable().describe("Why it ended. Null while it's waiting or offered."),
     standbyOfferExpiresAt: moment.nullable(),
   }).strict()).describe("The family's own places in line."),
-  carpools: z.array(z.object({ rideId: id, eventTitle, eventStartsAt: moment.nullable(), remainingSeats: seats, waitlistLength: seats }).strict())
+  carpools: z.array(z.object({
+    rideId: id,
+    eventTitle,
+    eventStartsAt: moment.nullable(),
+    direction,
+    departureAt: moment.nullable(),
+    pickupArea: area,
+    remainingSeats: seats,
+    waitlistLength: seats,
+    waitlistsEnabled: z.boolean().describe("Whether a full carpool here takes a waitlist."),
+  }).strict())
     .describe("Upcoming carpools in the community. Who drives isn't said before a match."),
   openRequests: z.array(z.object({
     id,

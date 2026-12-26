@@ -193,6 +193,9 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 | POST | `/api/v1/ride-requests/{id}/offers/{offerId}/accept` | Yes | Yes | Accepts a driver's offer |
 | POST | `/api/v1/rides/{id}/status` | Yes | Yes | Moves a ride to its next status, or cancels it |
 | PUT | `/api/v1/rides/{id}/seats` | Yes | Yes | Changes how many seats a driver's ride has |
+| POST | `/api/v1/rides/{id}/waitlist` | Yes | Yes | Puts a rider in line for a full carpool |
+| DELETE | `/api/v1/waitlist-entries/{id}` | Yes | Yes | Gives up a place in line |
+| POST | `/api/v1/waitlist-entries/{id}/standby` | Yes | Yes | Takes or passes on a seat that opened |
 | POST | `/api/v1/locations/{id}/view` | Yes | Yes | Shows one exact address, and records it |
 | GET | `/api/v1/ping` | Yes | Yes | Checks a sign-in and a community |
 | POST | `/api/v1/client-errors` | No | No | Reports a problem in the app |
@@ -208,8 +211,8 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 | `events` | Upcoming events for the whole community |
 | `requests` | The family's own ride requests, with the open offers on each and the accepted one. Offers that were declined, withdrawn or ran out aren't sent. `needsApproval` is true when a request waits for approval and this person may give it. |
 | `rides` | Rides the family is in or the person drives |
-| `waitlists` | The family's own places in line |
-| `carpools` | Upcoming carpools in the community, without who drives them |
+| `waitlists` | The family's own places in line, with who each is for, the place, how long the line is, and why it waits or ended |
+| `carpools` | Upcoming carpools in the community, without who drives them: direction, departure, general pickup area, seats left, the length of the line and whether there is one to join |
 | `openRequests` | Other families' requests that need a driver |
 | `driver` | Whether the person may offer rides here. When not, `setupUrl` is where to finish setup on the website. |
 
@@ -275,6 +278,19 @@ Both routes call what the website calls and answer `{ "dashboard": ... }`. `{id}
 - **Checked Pickups.** When the pickup has to be checked first, `picked_up` is `not_allowed` with "This Pickup Needs to Be Checked First".
 
 `PUT /api/v1/rides/{id}/seats` takes `{ "seats": 4 }`, from 1 to 8. It counts every seat for riders in the car, the taken ones included, while the overview's `remainingSeats` is what's left. Only the driver can change it, before leaving, and not below what's taken or offered. The number the ride already has answers 200 and changes nothing.
+
+## Waitlists
+
+All three routes use what the website's waitlist buttons use, and answer with the new overview.
+
+`POST /api/v1/rides/{id}/waitlist` takes `{ "passengerPersonId": "..." }`. `{id}` is a `rideId` from the overview's `carpools`, and the rider is one of its `people`. Anything else is `not_found`.
+
+`DELETE /api/v1/waitlist-entries/{id}` gives up a place, and `POST /api/v1/waitlist-entries/{id}/standby` takes `{ "accept": true }` or `false`. `{id}` is an `id` from the overview's `waitlists`. Another family's entry is `not_found`, and so is one on a ride the person drives.
+
+- **A Seat That Opens.** The entry's `status` becomes `offered` and `standbyOfferExpiresAt` says until when. Taking it gives the rider a seat. Passing offers it to the next in line.
+- **Two Taps.** Joining while the rider is already in that line, giving the same answer to an offer again, or leaving a place this person already left answers 200 and changes nothing.
+- **Too Late.** Answering an offer that ran out or was answered the other way is `bad_request` with "That Seat Isn't Available Anymore". Leaving a place that ended any other way is `not_found`.
+- **Who Gets Offered.** A background job offers open seats, so the overview can show the offer a little after the seat opens.
 
 ## Seeing an Exact Address
 

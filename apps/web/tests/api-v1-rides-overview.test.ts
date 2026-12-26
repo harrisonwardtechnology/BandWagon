@@ -49,11 +49,14 @@ function rows() {
         waitlist: [{ ...extras, id: uuid(60), ride_id: DRIVEN, passenger_name: "Riley Rider", seats_needed: 1, position: 1, status: "waiting", pickup_area: "Lewisville, TX" }],
       },
     ],
-    waitlists: [{ ...extras, id: uuid(70), ride_id: RIDE, event_title: "Practice", passenger_name: "Casey Child", position: 2, status: "waiting", offer_expires_at: null }],
+    waitlists: [{
+      ...extras, id: uuid(70), ride_id: RIDE, event_title: "Practice", passenger_person_id: CHILD, passenger_name: "Casey Child", direction: "to_event", departure_at: at,
+      position: 2, waitlist_count: 3, status: "waiting", request_status: "open", offer_expires_at: null,
+    }],
     carpools: [
-      { ...extras, id: uuid(80), event_id: EVENT, event_title: "Practice", departure_at: at, open_seats: 1, waitlist_count: 0, driver_name: SECRET },
-      { ...extras, id: uuid(81), event_id: HIDDEN_EVENT, event_title: "Hidden", departure_at: at, open_seats: 1, waitlist_count: 0 },
-      { ...extras, id: uuid(82), event_id: null, event_title: null, departure_at: null, open_seats: 0, waitlist_count: 4 },
+      { ...extras, id: uuid(80), event_id: EVENT, event_title: "Practice", direction: "to_event", departure_at: at, pickup_area: "Argyle, TX", open_seats: 1, waitlist_count: 0, waitlists_enabled: true, driver_name: SECRET },
+      { ...extras, id: uuid(81), event_id: HIDDEN_EVENT, event_title: "Hidden", direction: "to_event", departure_at: at, pickup_area: null, open_seats: 1, waitlist_count: 0, waitlists_enabled: true },
+      { ...extras, id: uuid(82), event_id: null, event_title: null, direction: "other", departure_at: null, pickup_area: null, open_seats: 0, waitlist_count: 4, waitlists_enabled: false },
     ],
     openRequests: [
       { ...extras, id: uuid(90), public_ref: "def456", event_id: EVENT, event_title: "Practice", event_starts_at: at, direction: "to_event", seats_needed: 1, requested_pickup_at: null, passenger_name: "Someone Elses Child", pickup_area: "Argyle, TX" },
@@ -95,7 +98,28 @@ test("only the fields on the list are left, and they match the schema", () => {
   });
   assert.deepEqual(sent.dashboard.rides[1].waitlist, [{ id: uuid(60), passengerName: "Riley Rider", seatsNeeded: 1, position: 1, status: "waiting", pickupArea: "Lewisville, TX" }]);
   assert.equal(sent.dashboard.rides[1].role, "driver");
-  assert.deepEqual(sent.dashboard.waitlists, [{ id: uuid(70), rideId: RIDE, eventTitle: "Practice", passengerName: "Casey Child", position: 2, status: "waiting", standbyOfferExpiresAt: null }]);
+  assert.deepEqual(sent.dashboard.waitlists, [{
+    id: uuid(70), rideId: RIDE, eventTitle: "Practice", passengerPersonId: CHILD, passengerName: "Casey Child", direction: "to_event", departureAt: AT,
+    position: 2, waitlistLength: 3, status: "waiting", awaitingApproval: false, endReason: null, standbyOfferExpiresAt: null,
+  }]);
+  assert.deepEqual(sent.dashboard.carpools, [
+    { rideId: uuid(80), eventTitle: "Practice", eventStartsAt: AT, direction: "to_event", departureAt: AT, pickupArea: "Argyle, TX", remainingSeats: 1, waitlistLength: 0, waitlistsEnabled: true },
+    { rideId: uuid(82), eventTitle: null, eventStartsAt: null, direction: "other", departureAt: null, pickupArea: null, remainingSeats: 0, waitlistLength: 4, waitlistsEnabled: false },
+  ]);
+});
+
+test("a place in line says why it waits or why it ended, as the website does", () => {
+  const entry = (row: Record<string, unknown>) => {
+    const input = rows();
+    Object.assign(input.waitlists[0], row);
+    return mapRideOverview(input, facts()).waitlists[0];
+  };
+  assert.equal(entry({ request_status: "pending_approval" }).awaitingApproval, true);
+  assert.equal(entry({ guardian_approval_status: "pending" }).awaitingApproval, true);
+  assert.equal(entry({ status: "offered", request_status: "pending_approval" }).awaitingApproval, false);
+  assert.equal(entry({ status: "cancelled", end_reason: "ride_cancelled" }).endReason, "ride_cancelled");
+  // A reason the app doesn't know isn't passed on.
+  assert.equal(entry({ status: "cancelled", end_reason: "something_new" }).endReason, null);
 });
 
 test("people are the ones in this community, and only one is the person asking", () => {

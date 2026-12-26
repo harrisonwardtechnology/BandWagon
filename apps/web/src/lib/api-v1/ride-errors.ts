@@ -30,6 +30,15 @@ const WRONG_STEP_PATTERN = /^Invalid ride transition: \w+ -> \w+$/;
 export const isWrongStep = (error: unknown) => error instanceof Error && WRONG_STEP_PATTERN.test(error.message);
 /** For someone on the ride whom the library doesn't show the exact address to. */
 export const addressNotShared = () => new V1Problem("not_allowed", "The Exact Address Isn't Available to You Yet");
+/** The library's words when a waitlist join finds the rider already in line. */
+export const isAlreadyWaiting = (error: unknown) => error instanceof Error && error.message === "This rider is already on the waitlist for this carpool.";
+const ENTRY_CHANGED = new Set([
+  "This rider is no longer on the waitlist.",
+  "This standby offer is no longer available.",
+  "This waitlist entry just changed. Please try again.",
+]);
+/** Whether the library refused because the place in line has moved on, as a second tap finds it. */
+export const isEntryChanged = (error: unknown) => error instanceof Error && ENTRY_CHANGED.has(error.message);
 const NEEDS_GUARDIAN: Answer = ["not_allowed", "A Parent or Guardian Needs to Approve This Ride First"];
 const REQUEST_CLOSED: Answer = ["bad_request", "That Ride Request Isn't Open Anymore"];
 const DRIVER_CANNOT_DRIVE: Answer = ["bad_request", "That Driver Can't Drive Right Now. Choose Another Offer."];
