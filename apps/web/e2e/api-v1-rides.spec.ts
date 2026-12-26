@@ -1,11 +1,13 @@
 import crypto from "node:crypto";
 import { test, expect, request, type APIRequestContext } from "@playwright/test";
 import { POST as askForRide } from "../src/app/api/v1/ride-requests/route";
+import { PUT as putSeats } from "../src/app/api/v1/rides/[id]/seats/route";
 import { POST as setStatus } from "../src/app/api/v1/rides/[id]/status/route";
 import { V1Problem } from "../src/lib/api-v1/policy";
 import { rideRoute } from "../src/lib/api-v1/ride-route";
 import { dashboardResponse, locationViewResponse } from "../src/lib/api-v1/schemas";
 import { decryptSensitive, encryptSensitive } from "../src/lib/data-security";
+import { getDb } from "../src/lib/db";
 import { bearer, createV1Seeds } from "./v1-seeds";
 
 // Request API only: these tests never open a browser page. They need a session
@@ -891,6 +893,71 @@ test("a driver changes the seats, and the same number again changes nothing", as
   const late = await setSeats(day.driver, day.id, { seats: 4 });
   expect([late.status, late.body.error.message]).toEqual([400, "Seats Can Only Change Before the Driver Leaves"]);
   expect(await rideState(day.id)).toMatchObject({ seats: 5, seat_changes: 1 });
+});
+
+/**
+ * Runs a route in this process and lets `change` finish just before the route asks
+ * the database whether the change was already made, which is after it read the overview.
+ */
+async function withChangeBeforeCheck<T>(check: string, change: () => Promise<unknown>, run: () => Promise<T>): Promise<T> {
+  const db = getDb()!;
+  const realQuery = db.query;
+  let changes = 0;
+  db.query = (async (...args: unknown[]) => {
+    if (changes === 0 && typeof args[0] === "string" && args[0].startsWith(check)) {
+      changes++;
+      await change();
+    }
+    return (realQuery as (...all: unknown[]) => unknown).apply(db, args);
+  }) as typeof db.query;
+  try {
+    const result = await run();
+    expect(changes).toBe(1);
+    return result;
+  } finally {
+    db.query = realQuery;
+  }
+}
+
+test("a second cancel that overlaps the first answers with the ride gone, not as it was", async () => {
+  const family = await seedPerson("Overlapping Family");
+  const day = await seedRideDay("Overlapping Cancel", family);
+  let first: Awaited<ReturnType<typeof move>> | undefined;
+  const second = await withChangeBeforeCheck("select 1 from rides r join ride_status_events", async () => { first = await move(family, day.id, "cancelled"); }, async () => {
+    const res = await setStatus(new Request(`${baseURL}/api/v1/rides/${day.id}/status`, { method: "POST", headers: inCommunity(family.token), body: JSON.stringify({ toStatus: "cancelled" }) }), { params: Promise.resolve({ id: day.id }) });
+    return { status: res.status, body: await res.json() };
+  });
+  expect(first!.status).toBe(200);
+  expect(second.status).toBe(200);
+  expect(rideIn(second.body.dashboard, day.id)).toBeUndefined();
+  expect(second.body).toEqual(first!.body);
+  expect(await rideState(day.id)).toMatchObject({ status: "cancelled", changes: 1 });
+});
+
+test("a second seat change that overlaps the first answers with the new number", async () => {
+  const day = await seedRideDay("Overlapping Seats");
+  const second = await withChangeBeforeCheck("select 1 from rides where id=$1 and capacity_snapshot", async () => { expect((await setSeats(day.driver, day.id, { seats: 6 })).status).toBe(200); }, async () => {
+    const res = await putSeats(new Request(`${baseURL}/api/v1/rides/${day.id}/seats`, { method: "PUT", headers: inCommunity(day.driver.token), body: JSON.stringify({ seats: 6 }) }), { params: Promise.resolve({ id: day.id }) });
+    return { status: res.status, body: await res.json() };
+  });
+  expect(second.status).toBe(200);
+  expect(rideIn(second.body.dashboard, day.id)).toMatchObject({ remainingSeats: 5 });
+  expect(await rideState(day.id)).toMatchObject({ seats: 6, seat_changes: 1 });
+});
+
+test("a driver ends a ride with one rider as a no show, and doing it again changes nothing", async () => {
+  const day = await seedRideDay("No Show");
+  const answer = await move(day.driver, day.id, "no_show", { reason: NOTE });
+  expect(answer.status).toBe(200);
+  expect(dashboardResponse.parse(answer.body)).toEqual(answer.body);
+  expect(rideIn(answer.body.dashboard, day.id)).toMatchObject({ status: "no_show", nextStatuses: [] });
+  expect((await pool.query("select no_show_reason,no_show_reported_by_person_id from rides where id=$1", [day.id])).rows[0]).toEqual({ no_show_reason: NOTE, no_show_reported_by_person_id: day.driver.id });
+  const after = await rideState(day.id);
+  expect(after).toMatchObject({ status: "no_show", changes: 1 });
+
+  const again = await move(day.driver, day.id, "no_show", { reason: NOTE });
+  expect([again.status, again.body]).toEqual([200, answer.body]);
+  expect(await rideState(day.id)).toEqual(after);
 });
 
 // ---- The one answer that holds an exact address ----

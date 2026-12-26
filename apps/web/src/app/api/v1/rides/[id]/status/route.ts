@@ -33,7 +33,10 @@ export const POST = rideRoute({ auth: "session", organization: true }, async ({ 
   const { toStatus, reason } = input.data;
 
   const mine = await rideOverview(identity!, organizationId!);
-  if (toStatus === "cancelled" && (await alreadyCancelled(parseUuid(params.id), organizationId!, identity!.personId))) return { dashboard: mine };
+  if (toStatus === "cancelled" && (await alreadyCancelled(parseUuid(params.id), organizationId!, identity!.personId))) {
+    // Read again: the first tap may have finished after `mine` was read.
+    return { dashboard: await rideOverview(identity!, organizationId!) };
+  }
   const ride = callersRow(mine, "rides", params.id);
   // The same button again changes nothing and alerts no one.
   if (ride.status === toStatus) return { dashboard: mine };

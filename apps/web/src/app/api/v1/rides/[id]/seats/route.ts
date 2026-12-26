@@ -24,8 +24,9 @@ export const PUT = rideRoute({ auth: "session", organization: true }, async ({ i
   const mine = await rideOverview(identity!, organizationId!);
   const ride = callersRow(mine, "rides", params.id);
   if (ride.role !== "driver") throw driverOnly();
-  if (await alreadyHasSeats(ride.id, input.data.seats)) return { dashboard: mine };
-
-  await updateRideSeatsAsCurrentUser(identity!, { rideId: ride.id, seats: input.data.seats, organizationScopeId: organizationId });
+  if (!(await alreadyHasSeats(ride.id, input.data.seats))) {
+    await updateRideSeatsAsCurrentUser(identity!, { rideId: ride.id, seats: input.data.seats, organizationScopeId: organizationId });
+  }
+  // Read again either way: the first tap may have finished after `mine` was read.
   return { dashboard: await rideOverview(identity!, organizationId!) };
 });
