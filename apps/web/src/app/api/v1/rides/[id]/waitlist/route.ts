@@ -10,7 +10,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** Puts a rider in line for a full carpool, as the website does, and answers with the overview. */
-export const POST = rideRoute({ auth: "session", organization: true, repeat: overviewAgain }, async ({ identity, organizationId, body, params }) => {
+export const POST = rideRoute({ auth: "session", organization: true, repeat: overviewAgain }, async ({ identity, organizationId, body, params }, wrote) => {
   const input = waitlistJoinRequest.safeParse(body);
   if (!input.success) throw badInput();
 
@@ -21,6 +21,7 @@ export const POST = rideRoute({ auth: "session", organization: true, repeat: ove
   if (!inLine) {
     try {
       await joinWaitlistAsCurrentUser(identity!, { rideId, passengerPersonId: rider.id, organizationScopeId: organizationId });
+      await wrote();
     } catch (error) {
       // Two taps at once: the library locks the ride, so the second finds the first one's entry.
       if (!isAlreadyWaiting(error)) throw error;

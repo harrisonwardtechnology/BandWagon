@@ -8,6 +8,7 @@ import { redisOutage } from "../src/lib/api-v1/rate-limit";
 import { rideRoute } from "../src/lib/api-v1/ride-route";
 import { dashboardResponse, trustedAdultInviteResponse } from "../src/lib/api-v1/schemas";
 import { encryptSensitive } from "../src/lib/data-security";
+import { getDb } from "../src/lib/db";
 import { previewDelegateInvitation } from "../src/lib/household-delegates";
 import { getRedis } from "../src/lib/redis";
 import { bearer, createV1Seeds } from "./v1-seeds";
@@ -207,6 +208,67 @@ test("inviting twice with one key sends one email, and its link still works", as
     await send(inviteAdult, guardian, invitation("gail"), inviting(newKey()));
     expect(sent).toHaveLength(2);
     expect((await previewDelegateInvitation(token))?.state).not.toBe("active");
+  });
+});
+
+/** Fails one query that starts with `start`, the first one after `armed` says so. `armed` hears each query that went before. */
+async function withFailedRead(start: string, armed: (earlier: string[]) => boolean, run: () => Promise<void>) {
+  const db = getDb()!;
+  const realQuery = db.query;
+  const failure = "The read after the write failed in the repeat tests";
+  const forget = () => pool.query("delete from application_errors where message=$1", [failure]);
+  let failures = 0;
+  const earlier: string[] = [];
+  db.query = ((...args: unknown[]) => {
+    const text = String(args[0]).trimStart();
+    if (failures === 0 && armed(earlier) && text.startsWith(start)) {
+      failures++;
+      return Promise.reject(new Error(failure));
+    }
+    earlier.push(text);
+    return (realQuery as (...all: unknown[]) => unknown).apply(db, args);
+  }) as typeof db.query;
+  try {
+    await run();
+    expect(failures).toBe(1);
+  } finally {
+    db.query = realQuery;
+    await forget();
+  }
+}
+
+test("a ride asked for whose answer couldn't be read isn't asked for again by a repeat", async () => {
+  const note = `${NOTE} unread`;
+  const data = { passengerPersonId: child, eventId: event, direction: "to_event", pickupNote: note };
+  const key = newKey();
+  await takeAlerts(guardian.id, adult.id);
+  // The dashboard's first query, once the request is saved.
+  await withFailedRead("select o.id,coalesce(o.display_name,o.name) as name,o.slug", (earlier) => earlier.some((text) => text.startsWith("insert into ride_requests")), async () => {
+    const first = await send(askForRide, adult, data, { key });
+    expect([first.status, first.body.error.code]).toEqual([500, "server_problem"]);
+  });
+  const [row] = await requestsWithNote(note);
+  const again = await send(askForRide, adult, data, { key });
+  expect(again.status).toBe(200);
+  expect(again.body.dashboard.requests.map((r: { id: string }) => r.id)).toContain(row.id);
+  expect(await requestsWithNote(note)).toHaveLength(1);
+  expect(await takeAlerts(guardian.id, adult.id)).toEqual([guardian.id]);
+});
+
+test("an invitation whose answer couldn't be read isn't sent again by a repeat", async () => {
+  await withEmail(async (sent) => {
+    const sending = inviting(newKey());
+    await withFailedRead("select hd.*,h.name as household_name", () => sent.length > 0, async () => {
+      const first = await send(inviteAdult, guardian, invitation("unread"), sending);
+      expect([first.status, first.body.error.code]).toEqual([500, "server_problem"]);
+    });
+    const again = await send(inviteAdult, guardian, invitation("unread"), sending);
+    expect([again.status, again.body.emailSent]).toEqual([200, true]);
+    expect(trustedAdultInviteResponse.parse(again.body)).toEqual(again.body);
+    expect(sent).toHaveLength(1);
+    expect((await pool.query("select count(*)::int as count from household_delegate_invitations where normalized_email=$1", [invitation("unread").contact])).rows[0].count).toBe(1);
+    const token = sent[0].text_body.match(/\/household-invite\/([A-Za-z0-9_-]+)/)![1];
+    expect((await previewDelegateInvitation(token))?.state).toBe("active");
   });
 });
 

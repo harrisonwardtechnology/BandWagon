@@ -9,7 +9,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** Pauses, resumes or removes a trusted adult, as the website does, and answers with the lists. */
-export const POST = rideRoute({ auth: "session", organization: true, repeat: listsAgain }, async ({ identity, body, params }) => {
+export const POST = rideRoute({ auth: "session", organization: true, repeat: listsAgain }, async ({ identity, body, params }, wrote) => {
   const input = trustedAdultStatusRequest.safeParse(body);
   if (!input.success) throw badInput();
   const { status } = input.data;
@@ -21,6 +21,7 @@ export const POST = rideRoute({ auth: "session", organization: true, repeat: lis
   if (adult.status !== status) {
     try {
       await setDelegateStatus(identity!, { delegateId: adult.id, status });
+      await wrote();
     } catch (error) {
       // Two taps at once: the library locks the row, so the second finds the adult already removed.
       if (status !== "revoked" || (await theirs())?.status !== "revoked") throw error;

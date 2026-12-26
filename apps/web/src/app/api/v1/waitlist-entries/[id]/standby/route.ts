@@ -11,7 +11,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** Takes or passes on a seat that opened, as the website does, and answers with the overview. */
-export const POST = rideRoute({ auth: "session", organization: true, repeat: overviewAgain }, async ({ identity, organizationId, body, params }) => {
+export const POST = rideRoute({ auth: "session", organization: true, repeat: overviewAgain }, async ({ identity, organizationId, body, params }, wrote) => {
   const input = standbyAnswerRequest.safeParse(body);
   if (!input.success) throw badInput();
   const { accept } = input.data;
@@ -25,6 +25,7 @@ export const POST = rideRoute({ auth: "session", organization: true, repeat: ove
   if (!(entry.status === answer && (await answeredAlready()))) {
     try {
       await respondToStandbyOfferAsCurrentUser(identity!, { entryId: entry.id, accept, organizationScopeId: organizationId });
+      await wrote();
     } catch (error) {
       // Two taps at once: the second finds the offer already answered.
       if (!isEntryChanged(error) || !(await answeredAlready())) throw error;

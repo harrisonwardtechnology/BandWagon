@@ -18,12 +18,13 @@ async function alreadyLeft(id: string | null, personId: string) {
 }
 
 /** Stops helping a family, as the website's button does, and answers with the lists. */
-export const POST = rideRoute({ auth: "session", organization: true, body: "ignored", repeat: listsAgain }, async ({ identity, params }) => {
+export const POST = rideRoute({ auth: "session", organization: true, body: "ignored", repeat: listsAgain }, async ({ identity, params }, wrote) => {
   const id = parseUuid(params.id);
   const family = (await trustedAdults(identity!)).familiesHelped.find((entry) => entry.id === id);
   if (family) {
     try {
       await leaveDelegation(identity!, family.id);
+      await wrote();
     } catch (error) {
       // Two taps at once: the second finds it already ended.
       if (!(await alreadyLeft(id, identity!.personId))) throw error;

@@ -9,7 +9,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** Asks for a ride as the website does, and answers with the overview. Addresses and notes go in and don't come back. */
-export const POST = rideRoute({ auth: "session", organization: true, repeat: overviewAgain }, async ({ identity, organizationId, body }) => {
+export const POST = rideRoute({ auth: "session", organization: true, repeat: overviewAgain }, async ({ identity, organizationId, body }, wrote) => {
   const input = rideRequestRequest.safeParse(body);
   if (!input.success) throw badInput();
 
@@ -27,5 +27,6 @@ export const POST = rideRoute({ auth: "session", organization: true, repeat: ove
     organizationId: organizationId!,
     organizationScopeId: organizationId,
   });
+  await wrote();
   return { dashboard: await rideOverview(identity!, organizationId!) };
 });

@@ -127,7 +127,7 @@ Every ride and trusted adult route that isn't a `GET` takes an optional `Idempot
 - **A Repeat.** Within 15 minutes, the same key with the same body writes nothing, sends no alert or email, and answers 200 with a fresh read of the same lists. A repeated invitation says the same `emailSent` as the first.
 - **A Changed Body.** The same key with another body is `bad_request` with "That was already sent with something else in it. Start again."
 - **While the First Still Runs.** The repeat waits up to 5 seconds for it. After that it's `unavailable`, so try again with the same key.
-- **After a Problem.** Any answer other than 200 gives the key back, so the next try with it runs. If the server stops halfway through a write, or Redis fails just after one, the key answers `unavailable` until its 15 minutes are over, because nobody can say whether the write was made. Look at the overview before using a new key.
+- **After a Problem.** When the write wasn't made, because it was refused or failed, the key is given back and the next try with it runs. When the write was made and only reading its answer failed, the first try answers `server_problem` and the key stays used: the next try writes nothing and answers 200 with a fresh read. If the server stops halfway through a write, or Redis fails just after one, the key answers `unavailable` until its 15 minutes are over, because nobody can say whether the write was made. Look at the overview before using a new key.
 - **Exact Addresses.** A repeat of `POST /api/v1/locations/{id}/view` is one more look at the address, so it's checked, counted and recorded like the first.
 - **What's Kept.** Redis holds a keyed hash of the body, the status and, for an invitation, whether the email went out. It never holds a name, an address, an ID, the key or anything else that was sent.
 - **When Redis Is Down.** The write goes ahead as if there were no key, the same as the limits below, and the outage is part of the same one report.
@@ -401,7 +401,7 @@ Ride routes are made with `rideRoute(...)` in `src/lib/api-v1/ride-route.ts`, wh
 
 - **One Table of Words.** The ride library's errors are looked up in `src/lib/api-v1/ride-errors.ts` and answered in the table's words, never the library's. An ID that doesn't exist, belongs to another family or belongs to another community gets one `not_found` answer. A message that isn't in the table is reported and answers `server_problem`. A test fails when the library gains a message without a row.
 - **Your Own IDs Only.** Before it calls the library, a ride route checks each ID it was sent against the caller's own overview for the header's community (`src/lib/api-v1/ride-guards.ts`). One that isn't there is `not_found`, the same as a made-up one.
-- **Safe to Send Again.** Each write says how it answers a repeat with the same `Idempotency-Key` (`src/lib/api-v1/repeats.ts`). See [Sending a Write Again](#sending-a-write-again).
+- **Safe to Send Again.** Each write says how it answers a repeat with the same `Idempotency-Key` (`src/lib/api-v1/repeats.ts`), and calls `wrote()` right after the library made the write, before it reads the answer. See [Sending a Write Again](#sending-a-write-again).
 - **A Limit on Writes.** An account can make 60 ride writes a minute, on top of the general limit. After that the answer is `too_many_requests` with `retry-after`.
 
 ## Checks v1 Adds on Top of the Website

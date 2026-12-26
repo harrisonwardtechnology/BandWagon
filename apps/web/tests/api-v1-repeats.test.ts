@@ -29,8 +29,7 @@ function setup() {
   const tools = { claims, guard: createRedisGuard({ now, outage: createOutageWatch() }), now, wait: async (ms: number) => { state.now += ms; await state.onWait(); } };
   const send = (more: Partial<Parameters<typeof answerOnce>[0]> = {}) => answerOnce({
     scope: ["account", "community", "POST", "/api/v1/ride-requests"], key: KEY, body: "{}",
-    run: async () => { state.writes++; return { read: ++state.reads, emailSent: true }; },
-    keep: ({ emailSent }) => ({ emailSent: emailSent as boolean }),
+    run: async (wrote) => { state.writes++; await wrote({ emailSent: true }); return { read: ++state.reads, emailSent: true }; },
     again: async (kept) => ({ read: ++state.reads, ...kept }),
     report: async (error) => { state.reports.push(error); },
     ...more,
@@ -69,15 +68,23 @@ test("a write that fails gives the key back", async () => {
   assert.equal(state.writes, 1);
 });
 
+test("a write that was made keeps the key, even when the read after it fails", async () => {
+  const { state, send } = setup();
+  const failure = new Error("the read failed");
+  await assert.rejects(send({ run: async (wrote) => { state.writes++; await wrote({ emailSent: true }); throw failure; } }), (error) => error === failure);
+  assert.deepEqual(await send(), { read: 1, emailSent: true });
+  assert.equal(state.writes, 1);
+});
+
 test("a repeat waits for the first to finish, and gives up after 5 seconds without writing", async () => {
   const { state, send } = setup();
   let finish = (_: unknown) => {};
-  const first = send({ run: () => { state.writes++; return new Promise((resolve) => { finish = resolve; }); } });
+  const first = send({ run: async (wrote) => { state.writes++; await new Promise((resolve) => { finish = resolve; }); await wrote({ emailSent: false }); return {}; } });
   const startedAt = state.now;
   await assert.rejects(send(), unavailable);
   assert.ok(state.now - startedAt >= 5_000 && state.now - startedAt < 5_500, `${state.now - startedAt}`);
 
-  state.onWait = async () => { finish({ emailSent: false }); await first; };
+  state.onWait = async () => { finish(null); await first; };
   assert.deepEqual(await send(), { read: 1, emailSent: false });
   assert.equal(state.writes, 1);
 });
@@ -114,6 +121,16 @@ test("nothing that was sent is in what's stored", async () => {
   assert.match(name, /^v1:repeat:[0-9a-f]{64}$/);
   assert.deepEqual(JSON.parse(answer), { body: JSON.parse(answer).body, status: 200, kept: { emailSent: true } });
   assert.match(JSON.parse(answer).body, /^[0-9a-f]{64}$/);
+});
+
+test("every ride write says when it was made, before it reads its answer", async () => {
+  const routes = new URL("../src/app/api/v1/", import.meta.url);
+  for (const file of (await readdir(routes, { recursive: true })).filter((path) => path.endsWith("route.ts"))) {
+    const source = await readFile(new URL(file, routes), "utf8");
+    // A look at an address is checked and recorded each time, so it has nothing to keep.
+    if (!source.includes("repeat:") || file.startsWith("locations")) continue;
+    assert.match(source, /await wrote\(/, file);
+  }
 });
 
 test("every ride write says how it answers a repeat", async () => {

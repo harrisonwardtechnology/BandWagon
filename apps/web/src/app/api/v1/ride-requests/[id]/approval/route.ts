@@ -10,7 +10,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** Approves or declines a request that waits for this person, and answers with the overview. */
-export const POST = rideRoute({ auth: "session", organization: true, repeat: overviewAgain }, async ({ identity, organizationId, body, params }) => {
+export const POST = rideRoute({ auth: "session", organization: true, repeat: overviewAgain }, async ({ identity, organizationId, body, params }, wrote) => {
   const input = rideApprovalRequest.safeParse(body);
   if (!input.success) throw badInput();
 
@@ -24,5 +24,6 @@ export const POST = rideRoute({ auth: "session", organization: true, repeat: ove
   }
 
   await approveRideAsCurrentUser(identity!, { rideRequestId: request.id, approve: input.data.approve, organizationScopeId: organizationId });
+  await wrote();
   return { dashboard: await rideOverview(identity!, organizationId!) };
 });

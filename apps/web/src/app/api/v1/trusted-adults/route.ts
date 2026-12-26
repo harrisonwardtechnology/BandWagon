@@ -31,12 +31,11 @@ async function areTheirChildren(personId: string, organizationId: string, childI
 
 /** Whether the email went out is only known when it's sent, so it's kept. */
 const invitedAgain: Repeat = {
-  keep: ({ emailSent }) => ({ emailSent }),
   again: async ({ identity }, { emailSent }) => ({ ...(await trustedAdults(identity!)), emailSent }),
 };
 
 /** Invites a trusted adult by email, as the website does. The invitation's link holds a token, so it isn't sent: only whether an email went out. */
-export const POST = rideRoute({ auth: "session", organization: true, repeat: invitedAgain }, async ({ request, identity, organizationId, body }) => {
+export const POST = rideRoute({ auth: "session", organization: true, repeat: invitedAgain }, async ({ request, identity, organizationId, body }, wrote) => {
   if ((body as { contactType?: unknown } | null)?.contactType === "phone") throw phoneInviteOnWebsite();
   const input = trustedAdultInviteRequest.safeParse(body);
   if (!input.success) throw badInput();
@@ -49,6 +48,7 @@ export const POST = rideRoute({ auth: "session", organization: true, repeat: inv
 
   try {
     const { emailSent } = await createDelegateInvitation(identity!, { ...input.data, childIds });
+    await wrote({ emailSent });
     return { ...(await trustedAdults(identity!)), emailSent };
   } catch (error) {
     // It counts the last hour and day, and doesn't say when either ends.

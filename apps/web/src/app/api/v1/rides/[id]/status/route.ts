@@ -17,7 +17,7 @@ async function hasStatus(rideId: string, status: string) {
 }
 
 /** One of the ride day buttons, as on the website. Answers with the overview. The reason goes in and doesn't come back. */
-export const POST = rideRoute({ auth: "session", organization: true, repeat: overviewAgain }, async ({ identity, organizationId, body, params }) => {
+export const POST = rideRoute({ auth: "session", organization: true, repeat: overviewAgain }, async ({ identity, organizationId, body, params }, wrote) => {
   const input = rideStatusRequest.safeParse(body);
   if (!input.success) throw badInput();
   const { toStatus, reason } = input.data;
@@ -34,6 +34,7 @@ export const POST = rideRoute({ auth: "session", organization: true, repeat: ove
 
   try {
     await transitionRideAsCurrentUser(identity!, { rideId: ride.id, toStatus, reason: reason || null, organizationScopeId: organizationId });
+    await wrote();
   } catch (error) {
     // Two taps at once: the library locks the ride, so the second finds the status already changed.
     if (!isWrongStep(error) || !(await hasStatus(ride.id, toStatus))) throw error;

@@ -17,7 +17,7 @@ async function alreadyHasSeats(rideId: string, seats: number) {
 }
 
 /** Changes how many seats the driver's ride has, as the website does, and answers with the overview. */
-export const PUT = rideRoute({ auth: "session", organization: true, repeat: overviewAgain }, async ({ identity, organizationId, body, params }) => {
+export const PUT = rideRoute({ auth: "session", organization: true, repeat: overviewAgain }, async ({ identity, organizationId, body, params }, wrote) => {
   const input = rideSeatsRequest.safeParse(body);
   if (!input.success) throw badInput();
 
@@ -26,6 +26,7 @@ export const PUT = rideRoute({ auth: "session", organization: true, repeat: over
   if (ride.role !== "driver") throw driverOnly();
   if (!(await alreadyHasSeats(ride.id, input.data.seats))) {
     await updateRideSeatsAsCurrentUser(identity!, { rideId: ride.id, seats: input.data.seats, organizationScopeId: organizationId });
+    await wrote();
   }
   // Read again either way: the first tap may have finished after `mine` was read.
   return { dashboard: await rideOverview(identity!, organizationId!) };

@@ -22,6 +22,9 @@ export function parseIdempotencyKey(header: string | null): string | null {
 /** What a repeat can't read again from the database. Yes or no only, so nothing about a person fits. */
 export type Kept = Record<string, boolean>;
 
+/** A route calls this as soon as its write is made, with what can't be read again. It never throws. */
+export type Wrote = (kept?: Kept) => Promise<void>;
+
 /** What's in Redis under a key: who is still writing, or how the write was answered. */
 type Stored = { body: string; writer: string } | { body: string; status: 200; kept: Kept };
 
@@ -69,8 +72,7 @@ type Write = {
   scope: readonly string[];
   key: string;
   body: string;
-  run(): Promise<unknown>;
-  keep?(answer: any): Kept;
+  run(wrote: Wrote): Promise<unknown>;
   /** Answers a repeat with what's true now. */
   again(kept: Kept): Promise<unknown>;
   report(error: unknown): Promise<void>;
@@ -79,10 +81,12 @@ type Write = {
 /**
  * Runs a write once for each key. A repeat with the same body does no write and
  * gets a fresh answer. One that comes while the first still runs waits for it.
+ * The key is given back only when the write wasn't made: once `run` has said that it
+ * was, a failure after that, like reading the answer, leaves the key used up.
  * Like the limits, a Redis outage never stops anyone from getting their rides:
  * a write whose key can't be checked goes ahead.
  */
-export async function answerOnce({ scope, key, body, run, keep, again, report }: Write, { claims, guard, now, wait } = redisTools): Promise<unknown> {
+export async function answerOnce({ scope, key, body, run, again, report }: Write, { claims, guard, now, wait } = redisTools): Promise<unknown> {
   // Hashed with the server's secret, so Redis holds no ID and nothing that was sent can be guessed from it.
   const name = `v1:repeat:${privateHmac([...scope, key].join("\n"))}`;
   const bodyHash = privateHmac(body);
@@ -108,13 +112,19 @@ export async function answerOnce({ scope, key, body, run, keep, again, report }:
   }
 
   const settle = (answer: string | null) => guard(() => claims.settle(name, mine, answer), undefined, report);
-  let answer: unknown;
+  let made = false;
+  const wrote: Wrote = async (kept = {}) => {
+    if (made) return;
+    made = true;
+    await settle(JSON.stringify({ body: bodyHash, status: 200, kept } satisfies Stored));
+  };
   try {
-    answer = await run();
+    const answer = await run(wrote);
+    // For a route that found there was nothing left to write.
+    await wrote();
+    return answer;
   } catch (error) {
-    await settle(null);
+    if (!made) await settle(null);
     throw error;
   }
-  await settle(JSON.stringify({ body: bodyHash, status: 200, kept: keep?.(answer) ?? {} } satisfies Stored));
-  return answer;
 }
