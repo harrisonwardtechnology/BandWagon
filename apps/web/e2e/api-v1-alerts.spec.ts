@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import http2 from "node:http2";
+import type { AddressInfo } from "node:net";
 import { test, expect, request, type APIRequestContext } from "@playwright/test";
 import { deliverToIphones, iphonesFor } from "../src/lib/apns-delivery";
 import { alertSettingsResponse, deviceResponse, devicesResponse, testAlertResponse } from "../src/lib/api-v1/schemas";
@@ -7,6 +9,7 @@ import { clearPushTokensOf } from "../src/lib/api-v1/push-token";
 import { GET as alertSettingsRoute } from "../src/app/api/v1/alert-settings/route";
 import type { SessionIdentity } from "../src/lib/auth";
 import { updateNotificationPreferences } from "../src/lib/notification-preferences";
+import { routeNotification } from "../src/lib/notification-router";
 import { setManagedStudentAccountAccess, updateManagedStudentSettings } from "../src/lib/onboarding";
 import { processPrivacyMaintenance } from "../src/lib/privacy-maintenance";
 import { bearer, createV1Seeds } from "./v1-seeds";
@@ -369,8 +372,8 @@ test("an alert goes to a person's own signed-in iPhones with alerts on, newest f
   const pushToken = newPushToken();
   await register(second, pushToken, "sandbox");
   expect(await iphonesFor(await personIdFor(phone.account))).toEqual([
-    { deviceId: second.deviceId, token: pushToken, environment: "sandbox" },
-    { deviceId: phone.deviceId, token: phone.pushToken, environment: "production" },
+    { deviceId: second.deviceId, token: pushToken, environment: "sandbox", seenRecently: true },
+    { deviceId: phone.deviceId, token: phone.pushToken, environment: "production", seenRecently: true },
   ]);
   expect(await alerted(stranger.account)).toEqual([stranger.deviceId]);
 
@@ -380,6 +383,28 @@ test("an alert goes to a person's own signed-in iPhones with alerts on, newest f
     await register(more[0], newPushToken());
   }
   expect(await alerted(phone.account)).toEqual([...more.map((one) => one.deviceId), second.deviceId]);
+});
+
+test("a phone counts as recently seen for 3 days after its own app session was last used", async () => {
+  const phone = await seedPhoneWithAlerts("Quiet Parent");
+  const personId = await personIdFor(phone.account);
+  const seen = async (ago: string) => {
+    await pool.query("update auth_sessions set last_seen_at=now()-$2::interval where device_id=$1", [phone.deviceId, ago]);
+    return (await iphonesFor(personId)).map((one) => one.seenRecently);
+  };
+  expect(await seen("2 days 23 hours 59 minutes")).toEqual([true]);
+  expect(await seen("3 days 1 minute")).toEqual([false]);
+  // Only a working app session on that same phone says anything about it.
+  const other = await seedAppSession(phone.account, "Newer iPhone");
+  await register(other, newPushToken());
+  await seedWebSession(phone.account);
+  expect(await iphonesFor(personId)).toMatchObject([{ deviceId: other.deviceId, seenRecently: true }, { deviceId: phone.deviceId, seenRecently: false }]);
+  await pool.query(
+    `insert into auth_sessions(user_account_id,token_hash,expires_at,last_seen_at,revoked_at,client_kind,device_id)
+     select user_account_id,$2,expires_at,now(),now(),client_kind,device_id from auth_sessions where device_id=$1`,
+    [phone.deviceId, crypto.randomBytes(32).toString("hex")]
+  );
+  expect(await iphonesFor(personId)).toMatchObject([{ deviceId: other.deviceId, seenRecently: true }, { deviceId: phone.deviceId, seenRecently: false }]);
 });
 
 test("an alert never goes to a phone or a person that couldn't use the app now", async () => {
@@ -459,7 +484,7 @@ test("a dead token is forgotten unless the phone has a new one, and each phone g
         return { ok: false, reason: "gone", status: 410 };
       },
     });
-    expect(counts).toEqual({ attempted: 3, accepted: 1, failed: 2 });
+    expect(counts).toEqual({ attempted: 3, accepted: 1, failed: 2, acceptedRecentlySeen: 1 });
   });
 
   expect(await storedOn(dead.deviceId)).toEqual(NOTHING_STORED);
@@ -474,6 +499,53 @@ test("a dead token is forgotten unless the phone has a new one, and each phone g
   });
   for (const row of rows) expect(row).toMatchObject({ organization_id: org, notification_type: "ride_matched", channel: "push", urgency: "important", correlation_id: correlationId });
   expect(JSON.stringify(rows)).not.toMatch(/Juniper|Sample|[0-9a-f]{64}/);
+});
+
+test("a driver on the way reaches the phone through the real router and sender, and Apple hears nothing personal", async () => {
+  const phone = await seedPhoneWithAlerts("Juniper Example");
+  const personId = await personIdFor(phone.account);
+  // Stands in for Apple on this computer. The sender's own way of connecting is used, pointed here.
+  const seen: { path: string; headers: string; body: string }[] = [];
+  const apple = http2.createServer();
+  apple.on("stream", (stream, headers) => {
+    let body = "";
+    stream.setEncoding("utf8");
+    stream.on("data", (chunk) => { body += chunk; });
+    stream.on("end", () => {
+      seen.push({ path: String(headers[":path"]), headers: JSON.stringify(headers), body });
+      stream.respond({ ":status": 200, "apns-id": "apple-made-this" });
+      stream.end();
+    });
+  });
+  await new Promise<void>((resolve) => apple.listen(0, "127.0.0.1", resolve));
+  const realConnect = http2.connect;
+  const asked: string[] = [];
+  const clients: http2.ClientHttp2Session[] = [];
+  http2.connect = ((authority: string) => {
+    asked.push(authority);
+    const client = realConnect(`http://127.0.0.1:${(apple.address() as AddressInfo).port}`);
+    clients.push(client);
+    return client;
+  }) as typeof http2.connect;
+  try {
+    await withAppleOn(async () => {
+      const result = await routeNotification({
+        notificationType: "driver_arriving", title: "Juniper Example's Ride", body: "Your driver is on the way.", url: "/rides/juniper-at-12-sample-street", personId, organizationId: org,
+      });
+      expect(result.push).toEqual({ attempted: 1, accepted: 1, failed: 0, iphones: { attempted: 1, accepted: 1, failed: 0, acceptedRecentlySeen: 1 } });
+    });
+  } finally {
+    http2.connect = realConnect;
+    for (const client of clients) client.destroy();
+    await new Promise((resolve) => apple.close(resolve));
+  }
+  expect(asked).toEqual(["https://api.push.apple.com"]);
+  expect(seen).toHaveLength(1);
+  expect(seen[0].path).toBe(`/3/device/${phone.pushToken}`);
+  expect(JSON.parse(seen[0].body)).toEqual({ aps: { alert: { title: "Driver Update", body: "Your driver is on the way." }, sound: "default" }, t: "driver_arriving", o: org });
+  expect(seen[0].headers + seen[0].body).not.toMatch(/juniper|sample|\/rides/i);
+  for (const ours of [personId, phone.account, phone.deviceId]) expect(seen[0].headers + seen[0].body).not.toContain(ours);
+  expect((await deliveriesTo(personId)).map((row) => [row.destination_ref, row.notification_type, row.status, row.provider_message_id])).toEqual([[phone.deviceId, "driver_arriving", "accepted", "apple-made-this"]]);
 });
 
 const TEST_ALERT = "/api/v1/alert-settings/test";

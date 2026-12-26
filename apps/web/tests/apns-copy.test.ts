@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import test from "node:test";
-import { ALERT_WORDS, alertWords, DEFAULT_ALERT_WORDS, SAFE_SENTENCES } from "../src/lib/apns-copy.ts";
+import { ALERT_WORDS, alertWords, DEFAULT_ALERT_WORDS, NOT_SENT_TO_IPHONES, SAFE_SENTENCES } from "../src/lib/apns-copy.ts";
 
 // The router has "@/" imports, which Node can't resolve by itself. This lets the
 // tests ask the real router for its table instead of reading its source.
@@ -30,10 +30,13 @@ async function typesCallersUse() {
   return types;
 }
 
-test("every type the router pushes has its own words", () => {
+test("every type the router pushes has its own words or is on the not-sent list, and never both", () => {
   assert.ok(pushed.length >= 15, `expected the full policy table, got ${pushed.length}`);
+  assert.deepEqual([...NOT_SENT_TO_IPHONES].sort(), ["credential_expiring", "event_proposal_decision", "event_proposal_submitted"]);
+  for (const type of NOT_SENT_TO_IPHONES) assert.ok(pushed.includes(type), `${type} isn't a type the router pushes`);
   for (const type of pushed) {
-    assert.ok(Object.hasOwn(ALERT_WORDS, type), `${type} needs a row in ALERT_WORDS`);
+    assert.notEqual(Object.hasOwn(ALERT_WORDS, type), NOT_SENT_TO_IPHONES.includes(type), `${type} needs a row in ALERT_WORDS or a place in NOT_SENT_TO_IPHONES`);
+    if (NOT_SENT_TO_IPHONES.includes(type)) continue;
     assert.deepEqual(alertWords(type, "Anything at all."), ALERT_WORDS[type], type);
   }
 });
@@ -42,7 +45,7 @@ test("a type callers use that the policy table doesn't list has a row too, and n
   const known = new Set(policies.map((policy) => policy.type));
   const unlisted = [...await typesCallersUse()].filter((type) => !known.has(type));
   assert.deepEqual(unlisted, ["ride_no_show"]);
-  assert.deepEqual(Object.keys(ALERT_WORDS).sort(), [...pushed, ...unlisted].sort());
+  assert.deepEqual([...Object.keys(ALERT_WORDS), ...NOT_SENT_TO_IPHONES].sort(), [...pushed, ...unlisted].sort());
 });
 
 test("any other type gets the default words", () => {

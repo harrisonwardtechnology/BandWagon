@@ -9,7 +9,7 @@ import type { sendApns } from "../src/lib/apns.ts";
 // database picks is tested against a real one in e2e/api-v1-alerts.spec.ts.
 type Outcome = Awaited<ReturnType<typeof sendApns>>;
 type Sent = { target: Parameters<typeof sendApns>[0]; alert: Parameters<typeof sendApns>[1] };
-type Phone = { device_id: string; token: string; environment: string };
+type Phone = { device_id: string; token: string; environment: string; seen_recently: boolean };
 type World = {
   mode: "on" | "off";
   phones: Phone[];
@@ -57,11 +57,14 @@ const { sendTestAlert } = await import("../src/lib/api-v1/test-alert.ts");
 const PERSON = "00000000-0000-4000-8000-00000000000a";
 const COMMUNITY = "00000000-0000-4000-8000-00000000000b";
 const CORRELATION = "00000000-0000-4000-8000-00000000000c";
-const phone = (n: number): Phone => ({ device_id: `00000000-0000-4000-8000-00000000000${n}`, token: String(n).repeat(64), environment: "production" });
+const phone = (n: number): Phone => ({ device_id: `00000000-0000-4000-8000-00000000000${n}`, token: String(n).repeat(64), environment: "production", seen_recently: true });
+/** One that Apple still takes alerts for, though the app on it hasn't been used for days. */
+const stalePhone = (n: number): Phone => ({ ...phone(n), seen_recently: false });
 const request = {
   notificationType: "ride_matched", title: "Juniper Example Has a Ride", body: "Juniper Example rides from 12 Sample Street.", url: "/rides/juniper",
   personId: PERSON, organizationId: COMMUNITY, correlationId: CORRELATION,
 };
+const NO_IPHONES = { attempted: 0, accepted: 0, failed: 0, acceptedRecentlySeen: 0 };
 const accepted: Outcome = { ok: true, apnsId: "apple-made-this" };
 /** A turn of the event loop, for everything that isn't held up to get as far as it can. */
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -86,11 +89,11 @@ const cleared = () => world.queries.filter(({ sql }) => /update app_devices/.tes
 
 test("every one of the person's phones is sent to, with what the sender asks for and no title", async () => {
   start({ phones: [phone(1), { ...phone(2), environment: "sandbox" }] });
-  assert.deepEqual(await deliver(), { attempted: 2, accepted: 2, failed: 0 });
+  assert.deepEqual(await deliver(), { attempted: 2, accepted: 2, failed: 0, acceptedRecentlySeen: 2 });
   const alert = { type: "ride_matched", callerBody: request.body, organizationId: COMMUNITY, urgency: "important", correlationId: CORRELATION };
   assert.deepEqual(world.sent, [
-    { target: { deviceId: phone(1).device_id, token: phone(1).token, environment: "production" }, alert },
-    { target: { deviceId: phone(2).device_id, token: phone(2).token, environment: "sandbox" }, alert },
+    { target: { deviceId: phone(1).device_id, token: phone(1).token, environment: "production", seenRecently: true }, alert },
+    { target: { deviceId: phone(2).device_id, token: phone(2).token, environment: "sandbox", seenRecently: true }, alert },
   ]);
   assert.equal(world.queries[0].params[0], PERSON);
 });
@@ -98,7 +101,7 @@ test("every one of the person's phones is sent to, with what the sender asks for
 test("each phone gets one row in the delivery log, with no token and no words", async () => {
   const outcomes: Outcome[] = [accepted, busy, gone, { ok: false, reason: "refused", status: 403 }, { ok: false, reason: "unreachable" }];
   start({ phones: [1, 2, 3, 4, 5].map(phone), apple: ({ target }) => outcomes[Number(target.deviceId.slice(-1)) - 1] });
-  assert.deepEqual(await deliver(), { attempted: 5, accepted: 1, failed: 4 });
+  assert.deepEqual(await deliver(), { attempted: 5, accepted: 1, failed: 4, acceptedRecentlySeen: 1 });
   const row = (n: number, status: string, apnsId: string | null, metadata: object) => [PERSON, COMMUNITY, "ride_matched", phone(n).device_id, apnsId, status, JSON.stringify(metadata), "important", CORRELATION];
   assert.deepEqual(logged().sort((a, b) => String(a[3]).localeCompare(String(b[3]))), [
     row(1, "accepted", "apple-made-this", { provider: "apns" }),
@@ -119,7 +122,7 @@ test("each phone's row has the ID its own send had, and they share the correlati
 
 test("a gone answer forgets that phone's token, only the one that was sent to, and no other phone's", async () => {
   start({ phones: [phone(1), phone(2)], apple: ({ target }) => target.token === phone(1).token ? gone : accepted });
-  assert.deepEqual(await deliver(), { attempted: 2, accepted: 1, failed: 1 });
+  assert.deepEqual(await deliver(), { attempted: 2, accepted: 1, failed: 1, acceptedRecentlySeen: 1 });
   assert.deepEqual(cleared(), [[phone(1).device_id, phone(1).token]]);
 });
 
@@ -136,19 +139,19 @@ test("phones are sent to together, so a slow one doesn't hold up the next", asyn
 
 test("with Apple push off, or with nobody named, nothing is looked up or sent", async () => {
   start({ mode: "off" });
-  assert.deepEqual(await deliver(), { attempted: 0, accepted: 0, failed: 0 });
+  assert.deepEqual(await deliver(), NO_IPHONES);
   start();
-  assert.deepEqual(await deliverToIphones({ ...request, personId: null }, { urgency: "important" }, CORRELATION), { attempted: 0, accepted: 0, failed: 0 });
+  assert.deepEqual(await deliverToIphones({ ...request, personId: null }, { urgency: "important" }, CORRELATION), NO_IPHONES);
   assert.deepEqual([world.queries, world.sent], [[], []]);
 });
 
 test("a failure on our side never escapes, is reported once and says nothing about anyone", async () => {
   const cases: [string, Partial<World>, object][] = [
-    ["finding the phones", { failing: /from app_devices/ }, { attempted: 1, accepted: 0, failed: 1 }],
-    ["the sender", { apple: () => { throw new Error(`Bad token ${phone(1).token}`); } }, { attempted: 2, accepted: 0, failed: 2 }],
-    ["forgetting a token", { apple: () => gone, failing: /update app_devices/ }, { attempted: 2, accepted: 0, failed: 2 }],
+    ["finding the phones", { failing: /from app_devices/ }, { attempted: 1, accepted: 0, failed: 1, acceptedRecentlySeen: 0 }],
+    ["the sender", { apple: () => { throw new Error(`Bad token ${phone(1).token}`); } }, { attempted: 2, accepted: 0, failed: 2, acceptedRecentlySeen: 0 }],
+    ["forgetting a token", { apple: () => gone, failing: /update app_devices/ }, { attempted: 2, accepted: 0, failed: 2, acceptedRecentlySeen: 0 }],
     // Apple has the alert, so it isn't sent again as a text.
-    ["the delivery log", { failing: /into notification_deliveries/ }, { attempted: 2, accepted: 2, failed: 0 }],
+    ["the delivery log", { failing: /into notification_deliveries/ }, { attempted: 2, accepted: 2, failed: 0, acceptedRecentlySeen: 2 }],
   ];
   for (const [what, change, counts] of cases) {
     start({ phones: [phone(1), phone(2)], ...change });
@@ -161,7 +164,6 @@ test("a failure on our side never escapes, is reported once and says nothing abo
 
 // The router
 
-const NO_IPHONES = { attempted: 0, accepted: 0, failed: 0 };
 /** What the router answers for ride_matched when no push arrives, with the iPhone counts apart. */
 const fellBack = (push: object) => ({
   correlationId: CORRELATION, notificationType: "ride_matched", urgency: "important",
@@ -174,24 +176,65 @@ const pushArrived = (push: object) => ({ ...fellBack(push), email: { attempted: 
 
 test("an iPhone that got the alert means no text and no email", async () => {
   start();
-  assert.deepEqual(await routeNotification(request), pushArrived({ attempted: 1, accepted: 1, failed: 0, iphones: { attempted: 1, accepted: 1, failed: 0 } }));
+  assert.deepEqual(await routeNotification(request), pushArrived({ attempted: 1, accepted: 1, failed: 0, iphones: { attempted: 1, accepted: 1, failed: 0, acceptedRecentlySeen: 1 } }));
   assert.deepEqual([world.sent.length, world.texts, world.emails], [1, [], []]);
 });
 
 test("when Apple can't take it, the text and the email go as if there were no push", async () => {
   for (const apple of [() => busy, () => gone, () => { throw new Error("no"); }]) {
     start({ apple });
-    assert.deepEqual(await routeNotification(request), fellBack({ attempted: 1, accepted: 0, failed: 1, iphones: { attempted: 1, accepted: 0, failed: 1 } }));
+    assert.deepEqual(await routeNotification(request), fellBack({ attempted: 1, accepted: 0, failed: 1, iphones: { attempted: 1, accepted: 0, failed: 1, acceptedRecentlySeen: 0 } }));
     assert.equal(world.texts[0].body, request.body);
     assert.equal(world.emails[0].subject, request.title);
   }
 });
 
+test("an iPhone that hasn't been used for days still gets the alert, and the text and the email go too", async () => {
+  start({ phones: [stalePhone(1)] });
+  assert.deepEqual(await routeNotification(request), fellBack({ attempted: 1, accepted: 1, failed: 0, iphones: { attempted: 1, accepted: 1, failed: 0, acceptedRecentlySeen: 0 } }));
+  assert.deepEqual([world.sent.length, world.texts.length, world.emails.length], [1, 1, 1]);
+  assert.deepEqual(logged().map((params) => params[5]), ["accepted"]);
+  // A type that's never texted falls back to the email alone.
+  start({ phones: [stalePhone(1)] });
+  await routeNotification({ ...request, notificationType: "driver_offer" });
+  assert.deepEqual([world.texts.length, world.emails.length], [0, 1]);
+  // The email waits for Apple's answer even when the text doesn't.
+  start({ phones: [stalePhone(1)] });
+  await routeNotification({ ...request, notificationType: "last_minute_cancellation" });
+  assert.deepEqual([world.texts.length, world.emails.length], [1, 1]);
+});
+
+test("one iPhone in use among old ones means no text and no email, but only if it got the alert", async () => {
+  start({ phones: [stalePhone(1), phone(2)] });
+  assert.deepEqual(await routeNotification(request), pushArrived({ attempted: 2, accepted: 2, failed: 0, iphones: { attempted: 2, accepted: 2, failed: 0, acceptedRecentlySeen: 1 } }));
+  start({ phones: [stalePhone(1), phone(2)], apple: ({ target }) => target.token === phone(2).token ? busy : accepted });
+  assert.deepEqual(await routeNotification(request), fellBack({ attempted: 2, accepted: 1, failed: 1, iphones: { attempted: 2, accepted: 1, failed: 1, acceptedRecentlySeen: 0 } }));
+});
+
+test("web push counts as it always did beside an iPhone that hasn't been used for days", async () => {
+  start({ phones: [stalePhone(1)], subscriptions: [{ endpoint: "one" }] });
+  assert.deepEqual(await routeNotification(request), pushArrived({ attempted: 2, accepted: 2, failed: 0, iphones: { attempted: 1, accepted: 1, failed: 0, acceptedRecentlySeen: 0 } }));
+});
+
+test("a type the app has no screen for never goes to an iPhone, and the email goes as if there were none", async () => {
+  for (const notificationType of ["credential_expiring", "event_proposal_submitted", "event_proposal_decision"]) {
+    for (const subscriptions of [[], [{ endpoint: "one" }]]) {
+      start({ phones: [], subscriptions });
+      const withoutPhone = await routeNotification({ ...request, notificationType });
+      start({ subscriptions });
+      assert.deepEqual(await routeNotification({ ...request, notificationType }), withoutPhone, notificationType);
+      assert.equal(world.emails.length, subscriptions.length ? 0 : 1, notificationType);
+      assert.deepEqual([world.sent, logged()], [[], []]);
+      assert.ok(!world.queries.some(({ sql }) => /from app_devices/.test(sql)), "no phone is even looked up");
+    }
+  }
+});
+
 test("both kinds of push are added up, and either one counts as delivered", async () => {
   start({ subscriptions: [{ endpoint: "one" }, { endpoint: "two" }], apple: () => busy });
-  assert.deepEqual(await routeNotification(request), pushArrived({ attempted: 3, accepted: 2, failed: 1, iphones: { attempted: 1, accepted: 0, failed: 1 } }));
+  assert.deepEqual(await routeNotification(request), pushArrived({ attempted: 3, accepted: 2, failed: 1, iphones: { attempted: 1, accepted: 0, failed: 1, acceptedRecentlySeen: 0 } }));
   start({ subscriptions: [{ endpoint: "one" }], webPushWorks: false });
-  assert.deepEqual(await routeNotification(request), pushArrived({ attempted: 2, accepted: 1, failed: 1, iphones: { attempted: 1, accepted: 1, failed: 0 } }));
+  assert.deepEqual(await routeNotification(request), pushArrived({ attempted: 2, accepted: 1, failed: 1, iphones: { attempted: 1, accepted: 1, failed: 0, acceptedRecentlySeen: 1 } }));
 });
 
 test("with no iPhone, or with Apple push off, the answer is what it always was", async () => {
@@ -224,7 +267,7 @@ test("an immediate text doesn't wait for Apple, and the counts and the email sti
     answer(outcome);
     const { push, messaging } = await routing;
     const counts = { attempted: 1, accepted: Number(outcome.ok), failed: Number(!outcome.ok) };
-    assert.deepEqual(push, { ...counts, iphones: counts });
+    assert.deepEqual(push, { ...counts, iphones: { ...counts, acceptedRecentlySeen: counts.accepted } });
     assert.equal(messaging.accepted, true);
     assert.equal(world.texts.length, 1);
     assert.equal(world.emails.length, notificationType === "last_minute_cancellation" ? 1 : 0);

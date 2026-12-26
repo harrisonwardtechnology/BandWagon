@@ -1,4 +1,5 @@
 import { sendApns, apnsMode, type ApnsAlert, type ApnsEnvironment, type ApnsOutcome, type ApnsTarget } from "@/lib/apns";
+import { NOT_SENT_TO_IPHONES } from "@/lib/apns-copy";
 import { forgetPushToken } from "@/lib/api-v1/push-token";
 import { sessionIdleDays } from "@/lib/auth-policy";
 import { getDb } from "@/lib/db";
@@ -9,9 +10,19 @@ import type { NotificationRequest, NotificationUrgency } from "@/lib/notificatio
 // runs this too, so nothing here may need a request. Never log or report a
 // push token or an alert's words. A phone is named by its device ID.
 
-export type IphoneCounts = { attempted: number; accepted: number; failed: number };
+/** seenRecently: the app on it was used within RECENTLY_SEEN_DAYS. */
+export type Iphone = ApnsTarget & { seenRecently: boolean };
+/** acceptedRecentlySeen is the part of accepted that can stand in for a text or an email. */
+export type IphoneCounts = { attempted: number; accepted: number; failed: number; acceptedRecentlySeen: number };
 /** Only tests pass their own. */
 export type SendAlert = (target: ApnsTarget, alert: ApnsAlert) => Promise<ApnsOutcome>;
+
+/**
+ * Apple goes on accepting alerts for a while after the app is deleted, and for a
+ * phone where the person turned alerts off in iOS. So an accepted alert only stands in
+ * for a text or an email when the app was used within this many days.
+ */
+const RECENTLY_SEEN_DAYS = 3;
 
 function dbRequired() {
   const db = getDb();
@@ -25,9 +36,12 @@ function dbRequired() {
  * couldn't open the app now mustn't get its alerts. A session ID narrows it to
  * the phone that session is on.
  */
-export async function iphonesFor(personId: string, sessionId: string | null = null): Promise<ApnsTarget[]> {
-  const result = await dbRequired().query<{ device_id: string; token: string; environment: ApnsEnvironment }>(
-    `select d.id as device_id,d.apns_token as token,d.apns_environment as environment
+export async function iphonesFor(personId: string, sessionId: string | null = null): Promise<Iphone[]> {
+  const result = await dbRequired().query<{ device_id: string; token: string; environment: ApnsEnvironment; seen_recently: boolean }>(
+    `select d.id as device_id,d.apns_token as token,d.apns_environment as environment,
+            exists(select 1 from auth_sessions s
+                    where s.device_id=d.id and s.user_account_id=ua.id and s.client_kind='ios'
+                      and s.revoked_at is null and s.expires_at>now() and s.last_seen_at>now()-($4||' days')::interval) as seen_recently
        from app_devices d
        join user_accounts ua on ua.id=d.user_account_id and ua.status='active'
        join people p on p.id=ua.person_id and p.status='active'
@@ -48,9 +62,9 @@ export async function iphonesFor(personId: string, sessionId: string | null = nu
           )
         )
       order by d.created_at desc,d.id limit 10`,
-    [personId,String(sessionIdleDays(process.env.SESSION_IDLE_DAYS)),sessionId]
+    [personId,String(sessionIdleDays(process.env.SESSION_IDLE_DAYS)),sessionId,String(RECENTLY_SEEN_DAYS)]
   );
-  return result.rows.map((row) => ({ deviceId: row.device_id, token: row.token, environment: row.environment }));
+  return result.rows.map((row) => ({ deviceId: row.device_id, token: row.token, environment: row.environment, seenRecently: row.seen_recently }));
 }
 
 /** The same statuses web push writes in push.ts. */
@@ -104,22 +118,25 @@ export async function sendToIphones(phones: ApnsTarget[], personId: string, aler
   return outcomes;
 }
 
-/** The router's iPhone path. With Apple push off, nobody named or no phone to send to, it does nothing. Never throws. */
+/** The router's iPhone path. With Apple push off, nobody named, a type that iPhones don't get or no phone to send to, it does nothing. Never throws. */
 export async function deliverToIphones(
   request: NotificationRequest,
   policy: { urgency: NotificationUrgency },
   correlationId: string,
   { send }: { send?: SendAlert } = {}
 ): Promise<IphoneCounts> {
-  if (!request.personId || apnsMode() === "off") return { attempted: 0, accepted: 0, failed: 0 };
+  if (!request.personId || NOT_SENT_TO_IPHONES.includes(request.notificationType) || apnsMode() === "off") {
+    return { attempted: 0, accepted: 0, failed: 0, acceptedRecentlySeen: 0 };
+  }
   try {
     const phones = await iphonesFor(request.personId);
     const alert = { type: request.notificationType, callerBody: request.body, organizationId: request.organizationId || null, urgency: policy.urgency, correlationId };
     const outcomes = await sendToIphones(phones, request.personId, alert, send);
     const accepted = outcomes.filter((outcome) => outcome.ok).length;
-    return { attempted: outcomes.length, accepted, failed: outcomes.length - accepted };
+    const acceptedRecentlySeen = outcomes.filter((outcome, index) => outcome.ok && phones[index].seenRecently).length;
+    return { attempted: outcomes.length, accepted, failed: outcomes.length - accepted, acceptedRecentlySeen };
   } catch (error) {
     reportFailure(error);
-    return { attempted: 1, accepted: 0, failed: 1 };
+    return { attempted: 1, accepted: 0, failed: 1, acceptedRecentlySeen: 0 };
   }
 }
