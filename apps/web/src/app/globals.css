@@ -433,3 +433,46 @@ nav a { display: inline-flex; align-items: center; min-height: 44px; }
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+/* Ride passes, driver scanner and printed rider badges */
+.ride-pass-list, .scan-page { display: grid; gap: 18px; max-width: 460px; margin: 0 auto; padding-bottom: max(24px, env(safe-area-inset-bottom)); }
+.ride-pass { overflow: hidden; border: 1px solid var(--line); border-radius: 24px; background: var(--surface); box-shadow: var(--shadow-card); text-align: center; }
+.ride-pass-head { display: grid; gap: 4px; padding: 18px 20px; background: var(--navy); color: #fff; }
+.ride-pass-head strong { font-size: 20px; }
+.ride-pass-head span:first-child { color: var(--gold); font-size: 13px; font-weight: 900; }
+.ride-pass h1 { margin: 18px 20px 12px; font-size: 32px; overflow-wrap: anywhere; }
+.ride-pass > p { margin: 0 20px 22px; color: var(--text-3); line-height: 1.5; }
+.ride-pass dl { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 32px; margin: 18px 20px; }
+.ride-pass dt { color: var(--text-muted); font-size: 13px; }
+.ride-pass dd { margin: 2px 0 0; font-weight: 800; }
+.ride-pass-qr { width: min(300px, 78vw); aspect-ratio: 1; margin: 0 auto; border-radius: 16px; overflow: hidden; background: #fff; }
+.ride-pass-qr svg { display: block; width: 100%; height: 100%; }
+.ride-pass-in { border-color: var(--line-success); background: var(--bg-success); }
+.ride-pass-done { display: grid; justify-items: center; gap: 6px; padding: 24px; color: var(--text-success); }
+.ride-pass-done strong { font-size: 28px; }
+
+.scan-page h1 { margin: 0; }
+.scan-start { display: flex; width: 100%; min-height: 60px; align-items: center; justify-content: center; gap: 10px; border: 0; border-radius: 16px; background: var(--btn-solid); color: var(--on-btn-solid); font: inherit; font-size: 19px; font-weight: 900; cursor: pointer; }
+.scan-camera { position: relative; overflow: hidden; border-radius: 24px; background: #000; aspect-ratio: 1; }
+.scan-camera video { width: 100%; height: 100%; object-fit: cover; }
+.scan-camera span { position: absolute; inset: 16%; border: 4px solid var(--gold); border-radius: 24px; }
+.scan-camera-error { margin: 0; padding: 14px; border: 1px solid var(--line-warn); border-radius: 14px; background: var(--bg-warn); color: var(--text-warn); }
+.scan-result { display: grid; justify-items: center; padding: 26px 20px; border-radius: 24px; color: #fff; text-align: center; }
+.scan-result strong { font-size: 30px; }
+.scan-result p { margin: 6px 0 0; font-size: 18px; }
+.scan-checked_in { background: #15703a; }
+.scan-already { background: #8a5a00; }
+.scan-refused { background: #b42318; }
+.scan-riders { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.scan-riders li { display: flex; min-height: 60px; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--line-soft); }
+.scan-riders li > svg { color: var(--text-success); }
+.scan-riders small { display: block; color: var(--text-muted); }
+.scan-riders button, .badge-actions button { min-height: 44px; padding: 0 16px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-weight: 800; cursor: pointer; }
+.badge-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.rider-badge { display: grid; width: 3in; margin: 0 auto; padding: .2in; justify-items: center; gap: .08in; border: 2px dashed #64748b; border-radius: .2in; background: #fff; color: #071a33; text-align: center; font-weight: 800; }
+.rider-badge strong { font-size: 24px; }
+.rider-badge .ride-pass-qr { width: 2.4in; }
+@media print {
+  .no-print, .site-header, footer, .staging-banner { display: none !important; }
+  .rider-badge { break-inside: avoid; }
+}
