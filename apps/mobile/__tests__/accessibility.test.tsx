@@ -4,14 +4,18 @@ import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testi
 import { router } from "expo-router";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import { AppState, Linking, Pressable, ScrollView, Switch, Text, View } from "react-native";
+import { Alert, AppState, Linking, Pressable, ScrollView, Switch, Text, View } from "react-native";
 
 import { clearPending } from "../src/auth/code";
 import { endOffer } from "../src/auth/offer";
 import { t } from "../src/strings";
+import { contrastRatio } from "../src/theme";
 import { carpool, event, openRequest, overview, place, request, ride } from "../test-support/rides";
 import { flat, nodes, type Node } from "../test-support/tree";
 
+// accessibility-dark.test.tsx runs this whole file again with "dark".
+const mockScheme = (globalThis as { sweepScheme?: "light" | "dark" }).sweepScheme ?? "light";
+jest.mock("react-native/Libraries/Utilities/useColorScheme", () => ({ __esModule: true, default: () => mockScheme }));
 const mockStore = new Map<string, string>();
 jest.mock("expo-secure-store", () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 6,
@@ -73,9 +77,10 @@ function problems(root: Node): string[] {
       .join(" ")
       .slice(0, 40);
 
-  const visit = (node: Node, scrolls: boolean, hidden: boolean) => {
+  const visit = (node: Node, scrolls: boolean, hidden: boolean, behind: string | null) => {
     const { type, props } = node;
     const style = flat(props.style);
+    const background = typeof style.backgroundColor === "string" ? style.backgroundColor : behind;
     const name = `${type} "${props.accessibilityLabel ?? words(node)}"`;
     // A hidden part is only a picture, so whatever draws over it speaks for it.
     const unseen = hidden || props.accessibilityElementsHidden === true;
@@ -97,12 +102,18 @@ function problems(root: Node): string[] {
     if (props.numberOfLines !== undefined) found.push(`${name}: limited lines`);
     if (props.allowFontScaling === false || props.maxFontSizeMultiplier !== undefined) found.push(`${name}: capped text`);
     if (!scrolls && !unseen && (type === "Text" || field || pressable)) found.push(`${name}: not in a scroll view`);
+    // With no color of its own, text is black, which Dark Mode can't show.
+    const written = field || (type === "Text" && node.children.some((child) => typeof child === "string"));
+    if (written && !unseen) {
+      if (typeof style.color !== "string") found.push(`${name}: no text color`);
+      else if (background && contrastRatio(style.color, background) < 4.5) found.push(`${name}: hard to read`);
+    }
 
     const inside = scrolls || type === "RCTScrollView";
     // Its children are part of the control, not controls of their own.
-    for (const child of node.children) if (typeof child !== "string") visit(child, inside, unseen || pressable);
+    for (const child of node.children) if (typeof child !== "string") visit(child, inside, unseen || pressable, background);
   };
-  visit(root, false, false);
+  visit(root, false, false, null);
   return found;
 }
 
@@ -118,6 +129,9 @@ test("the check finds each kind of fault", async () => {
       <Switch value />
       <ScrollView>
         <Text numberOfLines={1}>One line</Text>
+        <View style={{ backgroundColor: "#071a33" }}>
+          <Text style={{ color: "#3b4a5f" }}>Dim</Text>
+        </View>
       </ScrollView>
     </View>,
   );
@@ -130,6 +144,8 @@ test("the check finds each kind of fault", async () => {
     "fixed height",
     "limited lines",
     "not in a scroll view",
+    "no text color",
+    "hard to read",
   ]) {
     expect(found).toContain(fault);
   }
@@ -711,6 +727,109 @@ test("a screen that breaks behind the lock stays behind it", async () => {
   sweep();
 });
 
+// ---- Every Other Ride State ----
+
+test("the screens are drawn in the color scheme being swept", async () => {
+  await ridesTab();
+  const behind = nodes(drawn()).find((node) => node.children.some((child) => typeof child !== "string" && child.props.testID === "rides-scroll"));
+  const background = flat(behind?.props.style).backgroundColor;
+  expect(background).toBe(mockScheme === "dark" ? "#071a33" : "#fffaf0");
+});
+
+const STATUSES = ["confirmed", "driver_en_route", "arrived", "picked_up", "completed", "cancelled", "no_show"] as const;
+const DRIVER_MAY = {
+  confirmed: ["driver_en_route", "no_show", "cancelled"],
+  driver_en_route: ["arrived", "cancelled"],
+  arrived: ["picked_up", "no_show", "cancelled"],
+  picked_up: ["completed", "cancelled"],
+  completed: [],
+  cancelled: [],
+  no_show: [],
+} as const;
+const RIDER_MAY: Record<string, "cancelled"[]> = { confirmed: ["cancelled"], driver_en_route: ["cancelled"], arrived: ["cancelled"] };
+
+test.each(STATUSES.flatMap((status) => [["driver", status] as const, ["rider", status] as const]))(
+  "a %s's ride that is %s, in the list and on its own screen",
+  async (role, status) => {
+    const nextStatuses = role === "driver" ? [...DRIVER_MAY[status]] : (RIDER_MAY[status] ?? []);
+    const RIDE = ride("d", soon(), status, { role, nextStatuses, passengerNames: ["Test Child"], seatsTotal: role === "driver" ? 4 : null });
+    await ridesTab(overview({ rides: [RIDE] }));
+    sweep();
+    await go("/rides/ride/d");
+    await screen.findByText("Riding: Test Child");
+    sweep();
+  },
+);
+
+test("the seat stepper after a change, and at the most seats", async () => {
+  await ridesTab(overview({ rides: [ride("d", soon(), "confirmed", { role: "driver", seatsTotal: 11 })] }));
+  await go("/rides/ride/d");
+  await header(t("totalSeats"));
+  await press(t("moreSeats"));
+  expect(screen.getByRole("button", { name: t("moreSeats") })).toBeDisabled();
+  expect(screen.getByRole("button", { name: t("saveSeats") })).toBeEnabled();
+  sweep();
+});
+
+test("a revealed address on an iPhone without Google Maps, and one that can't be asked for offline", async () => {
+  jest.spyOn(Linking, "canOpenURL").mockResolvedValue(false);
+  routes["/api/v1/locations/l1/view"] = () => ok({ location: { label: "Home", address: "1 Test Way" } });
+  routes["/api/v1/locations/l2/view"] = offline;
+  await ridesTab(overview({ rides: [ride("d", soon(), "confirmed", { pickupLocationId: "l1", dropoffLocationId: "l2" })] }));
+  await go("/rides/ride/d");
+  await press(t("showPickupAddress"));
+  await screen.findByRole("button", { name: t("openInAppleMaps") });
+  await press(t("showDropoffAddress"));
+  await screen.findByText(t("youAreOffline"));
+  expect(screen.queryByRole("button", { name: t("openInGoogleMaps") })).toBeNull();
+  sweep();
+});
+
+test("Drive for someone no longer ready who still has a ride to drive", async () => {
+  await ridesTab(overview({ rides: DRIVING.rides, driver: { ready: false, seatCapacity: null, setupUrl: "https://bandwagon.club/app/driver" } }));
+  await press(t("drive"));
+  await header(t("drivingTitle"));
+  await header(t("driverSetupTitle"));
+  sweep();
+});
+
+test("a full carpool the family already rides in and already waits for, and a helped child's matched request", async () => {
+  await ridesTab(
+    overview({
+      people: [person("p", "Test Person"), person("h", "Helped Child", true)],
+      rides: [ride("full", soon(), "confirmed", { remainingSeats: 0 })],
+      requests: [request("m", "matched", { passengerPersonId: "h", passengerName: "Helped Child" })],
+      carpools: [carpool("full")],
+      waitlists: [place("w", { rideId: "full", passengerPersonId: "p", passengerName: "Test Person" })],
+    }),
+  );
+  await screen.findByText(t("familyAlreadyRides"));
+  await screen.findByText(t("alreadyInLine"));
+  sweep();
+});
+
+test("the ride screens while they're still loading", async () => {
+  routes["/api/v1/dashboard"] = () => ok({ dashboard: DASHBOARD });
+  const answer = global.fetch;
+  global.fetch = jest.fn((url: string, init?: RequestInit) =>
+    url.endsWith("/dashboard") ? new Promise<Response>(() => {}) : answer(url, init),
+  ) as unknown as typeof fetch;
+  const app = await renderRouter("./src/app");
+  await screen.findByTestId("home-scroll");
+  for (const [path, testID] of [
+    ["/rides", "rides-scroll"],
+    ["/rides/ask", "ask-scroll"],
+    ["/rides/offer/o", "offer-scroll"],
+    ["/rides/request/q", "request-scroll"],
+    ["/rides/ride/d", "ride-scroll"],
+  ]) {
+    await go(path);
+    await screen.findByTestId(testID);
+    sweep();
+  }
+  await app.unmount();
+});
+
 // ---- Trusted Adults ----
 
 const TRUSTED = {
@@ -772,5 +891,78 @@ test.each([
   routes["/api/v1/trusted-adults"] = () => ok({ ...TRUSTED, emailSent, invitationId });
   await press(t("sendInvitation"));
   await screen.findByText(shows);
+  sweep();
+});
+
+test("Trusted Adults who haven't started or have ended, and an invitation with its address hidden", async () => {
+  const [adult] = TRUSTED.trustedAdults;
+  routes["/api/v1/trusted-adults"] = () =>
+    ok({
+      ...TRUSTED,
+      trustedAdults: [
+        { ...adult, id: "n", name: "Later Sample", status: "not_started" },
+        { ...adult, id: "e", name: "Past Sample", status: "expired", allChildren: false, childNames: [] },
+      ],
+      invitations: [{ ...TRUSTED.invitations[0], contactHint: null }],
+    });
+  await trustedScreen("/account/trusted-adults", "trusted-scroll");
+  await screen.findByText(t("hiddenAddress"));
+  await screen.findByText(t("trustedNotStarted"));
+  await screen.findByText(t("trustedExpired"));
+  sweep();
+});
+
+test("Trusted Adults while it's still loading", async () => {
+  const answer = global.fetch;
+  global.fetch = jest.fn((url: string, init?: RequestInit) =>
+    url.endsWith("/trusted-adults") ? new Promise<Response>(() => {}) : answer(url, init),
+  ) as unknown as typeof fetch;
+  await trustedScreen("/account/trusted-adults", "trusted-scroll");
+  sweep();
+});
+
+/** Not by way of home(), since the overview here may hold no event, or not load at all. */
+async function inviteForm() {
+  await renderRouter("./src/app");
+  await screen.findAllByTestId(/-scroll$/);
+  await go("/account/invite-trusted-adult");
+  await screen.findByTestId("invite-scroll");
+  await screen.findByLabelText(t("theirEmail"));
+}
+
+test.each([
+  ["with nothing filled in", () => ok({ dashboard: RIDES_WITH_CHILD }), t("needEmail")],
+  ["with no children here", () => ok({ dashboard: overview() }), t("noChildrenHere")],
+  ["offline", offline, t("youAreOffline")],
+  ["not answering", unavailable, t("notAvailable")],
+] as const)("the invite form %s", async (_name, dashboard, shows) => {
+  routes["/api/v1/dashboard"] = dashboard;
+  await inviteForm();
+  if (shows !== t("needEmail")) await press(t("chosenChildrenChoice"));
+  // Home behind it may say the same thing.
+  await screen.findAllByText(shows);
+  sweep();
+});
+
+test("inviting with an end that has passed, then cancelling one whose email failed", async () => {
+  routes["/api/v1/dashboard"] = () => ok({ dashboard: RIDES_WITH_CHILD });
+  await inviteForm();
+  await fireEvent.changeText(screen.getByLabelText(t("theirEmail")), "gran@example.test");
+  await fireEvent.press(screen.getByRole("switch", { name: t("mayRequestRides") }));
+  await press(t("allChildrenChoice"));
+  await press(t("addEndDate"));
+  await fireEvent(screen.getByTestId("pickup-picker"), "valueChange", {}, new Date("2020-01-01T00:00:00Z"));
+  await press(t("sendInvitation"));
+  await screen.findByText(t("endDatePassed"));
+  sweep();
+
+  await press(t("removeEndDate"));
+  routes["/api/v1/trusted-adults"] = () => ok({ ...TRUSTED, emailSent: false, invitationId: "i" });
+  routes["/api/v1/trusted-adults/invitations/i"] = () => ok({ ...TRUSTED, invitations: [] });
+  const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+  await press(t("sendInvitation"));
+  await press(t("cancelInvitationFor").replace("{name}", "o***@example.test"));
+  await act(async () => alert.mock.calls[0][2]!.find((button) => button.style === "destructive")!.onPress!());
+  await screen.findByText(t("invitationCancelled"));
   sweep();
 });

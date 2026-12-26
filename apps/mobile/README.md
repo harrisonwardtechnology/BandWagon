@@ -4,7 +4,7 @@
 
 The native iPhone app for BandWagon, for parents, kids and drivers. Community admin stays on the website.
 
-**Status:** Phase 2. You can sign in with a passkey or with a code sent by email or text. Signed in, there are five tabs. Home shows the next event, your next ride and your open requests, and you can switch communities. Account has your phones, passkeys, trusted adults, the Face ID lock, your data and account deletion, About and Sign Out. On Rides a family asks for a ride and accepts a driver's offer, and on its Drive view a driver offers seats. Tapping a ride opens it, with the ride day buttons and the exact addresses. Ride Pass and Alerts say they're coming later. There are no screenshots yet, because the app has not run on a real iPhone.
+**Status:** Phase 3. You can sign in with a passkey or with a code sent by email or text. Signed in, there are five tabs. Home shows the next event, your next ride and your open requests, and you can switch communities. Account has your phones, passkeys, trusted adults, the Face ID lock, your data and account deletion, About and Sign Out. On Rides a family asks for a ride and accepts a driver's offer, and on its Drive view a driver offers seats. Tapping a ride opens it, with the ride day buttons and the exact addresses. Ride Pass and Alerts say they're coming later. There are no screenshots yet, because the app has not run on a real iPhone.
 
 ## Where Things Are
 
@@ -161,7 +161,11 @@ The screens are in `src/app/(app)/account/`, under the iPhone's own header with 
 
 ## Accessibility
 
-`__tests__/accessibility.test.tsx` draws every screen and state and fails on a control with no label or role, a touch target under 44 points, a fixed or capped text size, or anything outside a scroll view. It also fails when a route file is added without being listed there. It can't judge how VoiceOver sounds or how large text looks, which the [Test Run](../../docs/mobile/PHASE-2-TEST-RUN.md) checks on a real iPhone.
+`__tests__/accessibility.test.tsx` draws every screen and state and fails on a control with no label or role, a touch target under 44 points, a fixed or capped text size, or anything outside a scroll view. It also fails when a route file is added without being listed there. It also fails on text with no color of its own, or under 4.5 to 1 against what's behind it, and `__tests__/accessibility-dark.test.tsx` runs the whole sweep again in Dark Mode. It can't judge how VoiceOver sounds or how large text looks, which the [Phase 2](../../docs/mobile/PHASE-2-TEST-RUN.md) and [Phase 3](../../docs/mobile/PHASE-3-TEST-RUN.md) test runs check on a real iPhone.
+
+## Where Ride Data May Go
+
+Names, addresses and notes stay in memory. `__tests__/strings.test.ts` fails when a file under `src/rides/`, `src/components/rides/`, `src/components/trusted/`, `src/app/(app)/rides/` or either trusted adult screen imports the Keychain, files, AsyncStorage or problem reporting, or uses `console`. The one exception is `useFailureWords()`, which only reports a failure shown as "Something went wrong", by the screen's route.
 
 ## Which Server a Build Uses
 
@@ -191,7 +195,7 @@ node --experimental-strip-types -e "import('./src/lib/api-v1/openapi.ts').then(m
 There is no Mac in the loop. Builds run on Expo's build service and land in TestFlight.
 
 - **First build:** follow the [Setup Guide](../../docs/mobile/SETUP-GUIDE.md).
-- **Trying it on staging:** follow the [Phase 2 Test Run](../../docs/mobile/PHASE-2-TEST-RUN.md). It uses a `staging` build, installed from TestFlight.
+- **Trying it on staging:** follow the [Phase 2 Test Run](../../docs/mobile/PHASE-2-TEST-RUN.md), then the [Phase 3 Test Run](../../docs/mobile/PHASE-3-TEST-RUN.md) for rides. Both use a `staging` build, installed from TestFlight.
 - **Every build after that:** on GitHub, open **Actions**, pick **Mobile Build**, then **Run Workflow**. Pick the `production` or `staging` profile.
 
 ## House Rules
