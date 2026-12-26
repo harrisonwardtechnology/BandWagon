@@ -100,7 +100,7 @@ beforeEach(() => {
       const error = { code: "not_signed_in", message: "Sign in to keep going." };
       return { ok: false, status: 401, headers: { get: () => null }, text: async () => JSON.stringify({ error }) };
     }
-    const phone = { id: "old", label: "iPhone 12", current: false, signedIn: true };
+    const phone = { id: "old", label: "iPhone 12", lastSeenAt: "2026-01-02T00:00:00.000Z", current: false, signedIn: true };
     const body =
       url.endsWith("/devices")
         ? { devices: [phone] }

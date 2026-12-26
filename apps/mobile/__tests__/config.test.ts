@@ -58,10 +58,44 @@ test.each([
   }
 });
 
-test("new packages are pinned exactly", () => {
-  for (const name of ["@expo/app-integrity", "expo-local-authentication", "expo-secure-store", "react-native-passkeys"]) {
-    expect((pkg.dependencies as Record<string, string>)[name]).toMatch(/^\d+\.\d+\.\d+$/);
-  }
+/** What the Phase 0 template brought in, with Expo's own ranges. Never add to this list. */
+const FROM_THE_TEMPLATE = [
+  "expo",
+  "expo-constants",
+  "expo-font",
+  "expo-linking",
+  "expo-router",
+  "expo-splash-screen",
+  "expo-status-bar",
+  "expo-symbols",
+  "react-native-gesture-handler",
+  "react-native-safe-area-context",
+  "react-native-screens",
+  "@testing-library/react-native",
+  "@types/jest",
+  "@types/react",
+  "jest",
+  "jest-expo",
+  "typescript",
+];
+
+test("every package added since the template is pinned exactly", () => {
+  const all: Record<string, string> = { ...pkg.dependencies, ...pkg.devDependencies };
+  const added = Object.entries(all).filter(([name]) => !FROM_THE_TEMPLATE.includes(name));
+  expect(added.map(([name]) => name)).toEqual(
+    expect.arrayContaining([
+      "@expo/app-integrity",
+      "@types/node",
+      "expo-application",
+      "expo-device",
+      "expo-file-system",
+      "expo-local-authentication",
+      "expo-secure-store",
+      "expo-sharing",
+      "react-native-passkeys",
+    ]),
+  );
+  expect(added.filter(([, version]) => !/^\d+\.\d+\.\d+$/.test(version))).toEqual([]);
 });
 
 test("the staging profile is a store build, for TestFlight, that talks to staging", () => {

@@ -14,6 +14,10 @@ import { t } from "../../../strings";
 
 type Phone = DevicesResponse["devices"][number];
 
+/** In the phone's own language and time zone. */
+const day = (iso: string) =>
+  new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+
 export default function Phones() {
   const colors = useColors();
   const { signOut } = useSession();
@@ -44,7 +48,8 @@ export default function Phones() {
   const ask = (phone: Phone) => {
     // An alert stays up through a lock, and then its button must do nothing.
     const stillOpen = sessionPass();
-    Alert.alert(t("removePhoneTitle"), t(phone.current ? "removeThisPhoneText" : "removePhoneText"), [
+    const title = t("removePhoneTitle").replace("{name}", () => phone.label);
+    Alert.alert(title, t(phone.current ? "removeThisPhoneText" : "removePhoneText"), [
       { text: t("cancel"), style: "cancel" },
       {
         text: t("removePhone"),
@@ -63,6 +68,7 @@ export default function Phones() {
       {data?.devices.map((phone) => (
         <View key={phone.id} style={[styles.card, { backgroundColor: colors.field }]}>
           <Title>{phone.label}</Title>
+          <Body>{t("lastUsed").replace("{date}", day(phone.lastSeenAt))}</Body>
           {phone.current ? <Body>{t("thisIphone")}</Body> : null}
           {phone.signedIn ? null : <Body>{t("signedOutPhone")}</Body>}
           <Button

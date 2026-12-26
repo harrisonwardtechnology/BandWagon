@@ -35,9 +35,10 @@ jest.mock("expo-file-system", () => ({
   },
 }));
 jest.mock("expo-sharing", () => ({}));
-jest.mock("react-native-passkeys", () => ({}));
+jest.mock("react-native-passkeys", () => ({ create: jest.fn() }));
 jest.mock("expo-application", () => ({ nativeApplicationVersion: "1.0.0", nativeBuildVersion: "7" }));
-jest.mock("../src/config", () => ({ apiBaseUrl: () => "https://bandwagon.club" }));
+let mockServer = "https://bandwagon.club";
+jest.mock("../src/config", () => ({ apiBaseUrl: () => mockServer }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
 /** Set to make the Rides screen break while drawing. */
 let mockBroken = false;
@@ -174,6 +175,7 @@ beforeEach(async () => {
   endOffer();
   mockStore.clear();
   mockStore.set("bandwagon.sessionToken", "token-1");
+  mockServer = "https://bandwagon.club";
   mockSupported = true;
   mockBroken = false;
   jest.restoreAllMocks();
@@ -181,7 +183,7 @@ beforeEach(async () => {
     "/api/v1/session": session(COMMUNITIES),
     "/api/v1/dashboard": () => ok({ dashboard: DASHBOARD }),
     "/api/v1/devices": () =>
-      ok({ devices: [{ id: "a", label: "iPhone 17", current: true, signedIn: true }, { id: "b", label: "iPhone 12", current: false, signedIn: false }] }),
+      ok({ devices: [{ id: "a", label: "iPhone 17", lastSeenAt: "2026-01-02T00:00:00.000Z", current: true, signedIn: true }, { id: "b", label: "iPhone 12", lastSeenAt: "2026-01-01T00:00:00.000Z", current: false, signedIn: false }] }),
     "/api/v1/account": account([], []),
     "/api/v1/attest/challenge": () => ok({ challenge: "nonce" }),
     "/api/v1/attest/register": () => ok({ ok: true }),
@@ -190,7 +192,7 @@ beforeEach(async () => {
     "/api/v1/client-errors": () => ok({ ok: true }),
   };
   global.fetch = jest.fn(async (url: string) => {
-    const reply = routes[url.replace("https://bandwagon.club", "")]();
+    const reply = routes[url.replace(mockServer, "")]();
     return {
       ok: reply.status < 400,
       status: reply.status,
@@ -358,6 +360,36 @@ test("each Account screen", async () => {
     await screen.findByText(shows);
     sweep();
   }
+});
+
+test("Account when Face ID Lock can't be turned off", async () => {
+  mockStore.set("bandwagon.faceIdLock", "on");
+  const faceId = jest.requireMock("expo-local-authentication").authenticateAsync as jest.Mock;
+  faceId.mockResolvedValueOnce({ success: true });
+  await home();
+  await go("/account");
+  await fireEvent.press(await screen.findByRole("switch", { name: t("faceIdLock") }));
+  await screen.findByText(t("lockStillOn"));
+  sweep();
+});
+
+test("Passkeys when Face ID can't be used", async () => {
+  routes["/api/v1/passkeys/options"] = () => ok({ flowId: "flow", options: { challenge: "c" } });
+  const { create } = jest.requireMock("react-native-passkeys") as { create: jest.Mock };
+  create.mockRejectedValueOnce(Object.assign(new Error("Biometrics must be enabled"), { code: "ERR_BIOMETRIC" }));
+  await home();
+  await go("/account/passkeys");
+  await press(t("addPasskey"));
+  await screen.findByText(t("passkeyNeedsFaceId"));
+  sweep();
+});
+
+test("About in a build that talks to staging", async () => {
+  mockServer = "https://staging.bandwagon.club";
+  await home();
+  await go("/account/about");
+  await screen.findByText("Server: staging.bandwagon.club");
+  sweep();
 });
 
 test.each([

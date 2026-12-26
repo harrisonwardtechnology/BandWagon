@@ -43,7 +43,8 @@ jest.mock("react-native-passkeys", () => ({ create: jest.fn() }));
 jest.mock("expo-application", () => ({ nativeApplicationVersion: "1.0.0", nativeBuildVersion: "7" }));
 // This phone has run the app before. A first start is fresh-install.test.tsx's job.
 jest.mock("../src/session/freshInstall", () => ({ clearIfFreshInstall: async () => {} }));
-jest.mock("../src/config", () => ({ apiBaseUrl: () => "https://bandwagon.club" }));
+let mockServer = "https://bandwagon.club";
+jest.mock("../src/config", () => ({ apiBaseUrl: () => mockServer }));
 jest.mock("@expo/app-integrity", () => ({ isSupported: true }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
 
@@ -94,6 +95,7 @@ let account: { requests: unknown[]; deletionBlockers: unknown[] };
 
 beforeEach(() => {
   mockStore.clear();
+  mockServer = "https://bandwagon.club";
   mockStore.set("bandwagon.sessionToken", "token-1");
   mockFiles.clear();
   jest.clearAllMocks();
@@ -128,7 +130,7 @@ beforeEach(() => {
     },
   };
   global.fetch = jest.fn(async (url: string, init: { method: string; body?: string }) => {
-    const path = url.replace("https://bandwagon.club", "");
+    const path = url.replace(mockServer, "");
     sent.push({ path, method: init.method, body: init.body });
     const reply = routes[`${init.method} ${path}`]();
     return {
@@ -180,11 +182,26 @@ test("Your Phones marks this iPhone and a phone that's signed out", async () => 
   expect(screen.getByText(t("signedOutPhone"))).toBeTruthy();
 });
 
+test("two phones of the same model are told apart by when each was last used", async () => {
+  // The middle of the day, so it's the same date in every time zone the tests run in.
+  devices = [
+    phone("this", "iPhone 17", { current: true, lastSeenAt: "2026-12-20T12:00:00.000Z" }),
+    phone("old", "iPhone 17", { lastSeenAt: "2026-03-05T12:00:00.000Z" }),
+  ];
+  await open("/account/phones");
+  await screen.findAllByText("iPhone 17");
+  for (const one of devices) {
+    const date = new Date(one.lastSeenAt).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+    expect(screen.getByText(`Last Used ${date}`)).toBeTruthy();
+  }
+});
+
 test("removing another phone asks first, then refreshes the list", async () => {
   const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
   await open("/account/phones");
   await screen.findByText("iPhone 12");
   await press("Remove iPhone 12");
+  expect(alert.mock.calls.at(-1)![0]).toBe("Remove iPhone 12?");
   expect(made("DELETE")).toEqual([]);
   await confirm(alert);
   await waitFor(() => expect(screen.queryByText("iPhone 12")).toBeNull());
@@ -370,6 +387,15 @@ test("About shows the version, the tagline, who built it, and links to Privacy a
   await fireEvent.press(screen.getByRole("link", { name: t("privacyLink") }));
   await fireEvent.press(screen.getByRole("link", { name: t("termsLink") }));
   expect(openURL.mock.calls).toEqual([["https://bandwagon.club/privacy"], ["https://bandwagon.club/terms"]]);
+});
+
+test("About names the server only when it isn't the product's own", async () => {
+  await open("/account/about");
+  expect(screen.queryByText(/Server/)).toBeNull();
+  await screen.unmount();
+  mockServer = "https://staging.bandwagon.club";
+  await open("/account/about");
+  expect(screen.getByText("Server: staging.bandwagon.club")).toBeTruthy();
 });
 
 test("every Account screen scrolls and its controls have room", async () => {
