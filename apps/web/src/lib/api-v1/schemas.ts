@@ -2,6 +2,7 @@
 // into the published document and the sign-in routes check bodies with the
 // request ones. Keep imports relative so unit tests can load this file.
 import { z } from "zod";
+import { DELEGATE_SCOPES } from "../household-delegate-policy.ts";
 import { RIDE_STATUSES } from "../ride-policy.ts";
 import { WAITLIST_STATUSES } from "../ride-waitlist-policy.ts";
 
@@ -94,6 +95,26 @@ export const rideSeatsRequest = z.object({
 
 export const locationViewRequest = z.object({
   rideId: id.optional().describe("The ride the place is for. A driver has to send it."),
+}).strict();
+
+/** The same fields the website's invite form sends. */
+export const trustedAdultInviteRequest = z.object({
+  contactType: z.enum(["email", "phone"]),
+  contact: typed(320).min(1).describe("Their email address or mobile number. No answer repeats it in full."),
+  relationshipLabel: typed(80).optional().describe("Like Grandma or Nanny."),
+  scopes: z.object({
+    requestRides: z.boolean().optional(),
+    approveRides: z.boolean().optional(),
+    viewRideDetails: z.boolean().optional(),
+    receiveNotifications: z.boolean().optional(),
+  }).strict().describe("What they may do. At least one has to be true."),
+  childScope: z.enum(["all", "selected"]).describe("All of the household's children, or only the ones in childIds."),
+  childIds: z.array(id).max(50).optional().describe("The person's own children from the dashboard's people. Needed when childScope is selected."),
+  endsAt: moment.optional().describe("When their access ends by itself. It doesn't when left out."),
+}).strict();
+
+export const trustedAdultStatusRequest = z.object({
+  status: z.enum(["active", "paused", "revoked"]).describe("Revoked removes them for good. The status they already have changes nothing."),
 }).strict();
 
 // ---- Answers ----
@@ -191,11 +212,18 @@ export const waitlistEndReason = z.enum([
   "waitlists_disabled", "left_organization", "request_closed", "guardian_denied",
 ]);
 const seats = z.number().int();
+const mayDo = z.array(z.enum(DELEGATE_SCOPES));
 
 /** A family's rides in one community. ride-overview-map.ts fills it in. A field that isn't here is never sent. */
 export const rideOverviewSchema = z.object({
-  people: z.array(z.object({ id, displayName: z.string(), isSelf: z.boolean() }).strict())
-    .describe("The people in this community the person may ask for a ride for."),
+  people: z.array(z.object({
+    id,
+    displayName: z.string(),
+    isSelf: z.boolean(),
+    actingFor: z.boolean().describe("True for another family's child whom the person helps as a trusted adult."),
+    mayDo: mayDo.describe("What a trusted adult may do for this child here. Empty for the person's own family."),
+  }).strict())
+    .describe("The person and their children in this community, then the children they help as a trusted adult."),
   events: z.array(z.object({
     id,
     title: z.string(),
@@ -207,12 +235,12 @@ export const rideOverviewSchema = z.object({
   requests: z.array(z.object({
     id,
     publicRef: z.string(),
-    eventId: id.nullable(),
+    eventId: id.nullable().describe("Null for a ride that isn't for an event, and always null for a child the person helps."),
     eventTitle,
     passengerPersonId: id,
     passengerName: z.string(),
     direction,
-    seatsNeeded: seats,
+    seatsNeeded: seats.nullable().describe("Null for a child the person helps."),
     status: z.enum(["draft", "pending_approval", "open", "matched", "cancelled", "completed"]),
     requestedPickupAt: moment.nullable(),
     pickupArea: area,
@@ -225,7 +253,7 @@ export const rideOverviewSchema = z.object({
       seatsOffered: seats,
       proposedPickupAt: moment.nullable(),
     }).strict()).describe("Open offers and the accepted one. Offers that are over aren't sent."),
-  }).strict()).describe("The family's own ride requests."),
+  }).strict()).describe("The family's own ride requests, and what a trusted adult may see of the ones for children they help."),
   rides: z.array(z.object({
     id,
     eventTitle,
@@ -234,8 +262,8 @@ export const rideOverviewSchema = z.object({
     role: z.enum(["driver", "rider"]),
     driverName: z.string(),
     passengerNames: z.array(z.string()).describe("Only the riders the website names to this person. Another family's rider in a shared carpool isn't one."),
-    remainingSeats: seats,
-    pickupVerificationRequired: z.boolean(),
+    remainingSeats: seats.nullable().describe("Null on a ride that's only there for a child the person helps."),
+    pickupVerificationRequired: z.boolean().nullable().describe("Null on a ride that's only there for a child the person helps."),
     pickupLocationId: id.nullable(),
     dropoffLocationId: id.nullable(),
     nextStatuses: z.array(rideStatus).describe("The statuses this person may set next. Show a button for these and no others."),
@@ -287,6 +315,39 @@ export const rideOverviewSchema = z.object({
 }).strict();
 
 export const dashboardResponse = z.object({ dashboard: rideOverviewSchema }).strict();
+
+/** What the website's household page shows about trusted adults. trusted-adults-map.ts fills it in. */
+export const trustedAdultsResponse = z.object({
+  canManage: z.boolean().describe("Whether the person manages a household. When false, the first two lists are empty and an invitation is refused."),
+  trustedAdults: z.array(z.object({
+    id,
+    name: z.string(),
+    relationshipLabel: z.string().nullable(),
+    status: z.enum(["active", "paused", "not_started", "expired"]),
+    mayDo,
+    allChildren: z.boolean().describe("True when it covers every child in the household, new ones included."),
+    childNames: z.array(z.string()),
+    endsAt: moment.nullable(),
+  }).strict()).describe("The adults the household trusts. Removed ones aren't sent."),
+  invitations: z.array(z.object({
+    id,
+    contactHint: z.string().nullable().describe("The address or number with most of it hidden, as the website shows it."),
+    relationshipLabel: z.string().nullable(),
+    sentAt: moment,
+    expiresAt: moment,
+  }).strict()).describe("Invitations still waiting to be accepted. Their links are never sent."),
+  familiesHelped: z.array(z.object({
+    id: id.describe("What to send to leave this family."),
+    householdName: z.string(),
+    status: z.enum(["active", "paused", "not_started", "expired"]),
+    mayDo,
+    endsAt: moment.nullable(),
+  }).strict()).describe("The families the person helps as a trusted adult."),
+}).strict();
+
+export const trustedAdultInviteResponse = trustedAdultsResponse.extend({
+  emailSent: z.boolean().describe("False when nobody has been told, which is always so for a mobile number. The link to share is only on the website."),
+}).strict();
 
 /** The only ride answer that holds an exact address. Each view is recorded. */
 export const locationViewResponse = z.object({

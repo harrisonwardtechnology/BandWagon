@@ -1,6 +1,6 @@
 import { badInput } from "@/lib/api-v1/policy";
 import { isAlreadyWaiting } from "@/lib/api-v1/ride-errors";
-import { callersRow } from "@/lib/api-v1/ride-guards";
+import { callersRow, ownRider } from "@/lib/api-v1/ride-guards";
 import { rideRoute } from "@/lib/api-v1/ride-route";
 import { rideOverview } from "@/lib/api-v1/rides-overview";
 import { waitlistJoinRequest } from "@/lib/api-v1/schemas";
@@ -16,7 +16,7 @@ export const POST = rideRoute({ auth: "session", organization: true }, async ({ 
 
   const mine = await rideOverview(identity!, organizationId!);
   const { rideId } = callersRow(mine, "carpools", params.id);
-  const rider = callersRow(mine, "people", input.data.passengerPersonId);
+  const rider = ownRider(mine, input.data.passengerPersonId);
   const inLine = mine.waitlists.some((entry) => entry.rideId === rideId && entry.passengerPersonId === rider.id && (entry.status === "waiting" || entry.status === "offered"));
   if (!inLine) {
     try {

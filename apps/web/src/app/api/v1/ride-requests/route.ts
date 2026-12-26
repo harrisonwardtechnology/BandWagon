@@ -1,5 +1,5 @@
 import { badInput } from "@/lib/api-v1/policy";
-import { callersRow } from "@/lib/api-v1/ride-guards";
+import { callersRow, riderToAskFor } from "@/lib/api-v1/ride-guards";
 import { rideRoute } from "@/lib/api-v1/ride-route";
 import { rideOverview } from "@/lib/api-v1/rides-overview";
 import { rideRequestRequest } from "@/lib/api-v1/schemas";
@@ -14,7 +14,10 @@ export const POST = rideRoute({ auth: "session", organization: true }, async ({ 
   if (!input.success) throw badInput();
 
   const mine = await rideOverview(identity!, organizationId!);
-  const passenger = callersRow(mine, "people", input.data.passengerPersonId);
+  const passenger = riderToAskFor(mine, input.data.passengerPersonId);
+  const { seatsNeeded = 1, dropoffNote, dropoffAddress } = input.data;
+  // The website's form for a trusted adult asks for one seat and has no drop-off fields.
+  if (passenger.actingFor && (seatsNeeded !== 1 || dropoffNote || dropoffAddress)) throw badInput();
   const eventId = input.data.eventId ? callersRow(mine, "events", input.data.eventId).id : null;
 
   await createUserRideRequest(identity!, {

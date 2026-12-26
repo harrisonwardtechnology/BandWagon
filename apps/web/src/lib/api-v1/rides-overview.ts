@@ -1,8 +1,9 @@
 import type { SessionIdentity } from "@/lib/auth";
-import { mapRideOverview, nextStatusesFor, type RideFacts, type RideOverview } from "@/lib/api-v1/ride-overview-map";
+import { mapRideOverview, nextStatusesFor, type HelpedChild, type RideFacts, type RideOverview } from "@/lib/api-v1/ride-overview-map";
 import { canActForChild } from "@/lib/child-access";
 import { getDb } from "@/lib/db";
-import type { ChildAction } from "@/lib/household-delegate-policy";
+import { DELEGATE_SCOPES, type ChildAction } from "@/lib/household-delegate-policy";
+import { getDelegateOverview } from "@/lib/household-delegates";
 import { platformOrigin } from "@/lib/platform-hosts";
 import { getProductDashboard } from "@/lib/product";
 import { listMySafetyContext } from "@/lib/safety";
@@ -46,8 +47,48 @@ async function ridersAllowed(identity: SessionIdentity, organizationId: string, 
   return new Set(unique.filter((_, index) => decisions[index].allowed));
 }
 
+const byId = (rows: Row[]) => [...new Map(rows.map((row) => [row.id, row])).values()];
+
+/**
+ * The other families' children this person helps, with the rows the household page
+ * shows them. getDelegateOverview decides what those are, and canActForChild what the
+ * person may do. A child in the person's own family is left to the dashboard.
+ */
+async function childrenHelped(identity: SessionIdentity, organizationId: string, familyIds: string[]): Promise<HelpedChild[]> {
+  const { families } = await getDelegateOverview(identity);
+  // One child can come from two households.
+  const found = new Map<string, Row>();
+  for (const family of families) {
+    if (family.state !== "active") continue;
+    for (const child of family.children as Row[]) {
+      if (familyIds.includes(child.id)) continue;
+      const before = found.get(child.id);
+      const rows = (list: string) => byId([...(before?.[list] ?? []), ...child[list].filter((row: Row) => row.organization_id === organizationId)]);
+      found.set(child.id, { id: child.id, name: child.name, requests: rows("requests"), pendingApprovals: rows("pendingApprovals"), rides: rows("rides") });
+    }
+  }
+  if (!found.size) return [];
+  const memberIds = [...await membersAmong([...found.keys()], organizationId)];
+  const [starters, ...allowed] = await Promise.all([
+    dbRequired().query(
+      `select r.id,rr.passenger_person_id from rides r join ride_requests rr on rr.id=r.ride_request_id where r.organization_id=$1 and r.id=any($2::uuid[])`,
+      [organizationId, [...found.values()].flatMap((child) => child.rides.map((ride: Row) => ride.id))],
+    ),
+    ...DELEGATE_SCOPES.map((scope) => ridersAllowed(identity, organizationId, memberIds, scope)),
+  ]);
+  return [...found.values()].map((child) => ({
+    id: child.id,
+    name: child.name,
+    mayDo: DELEGATE_SCOPES.filter((_, index) => allowed[index].has(child.id)),
+    startedRideIds: new Set<string>(starters.rows.filter((row) => row.passenger_person_id === child.id).map((row) => row.id)),
+    requests: child.requests,
+    pendingApprovals: child.pendingApprovals,
+    rides: child.rides,
+  })).filter((child) => child.mayDo.length > 0);
+}
+
 /** What the person may do on each ride, and which riders they may be told about. */
-async function factsForRides(identity: SessionIdentity, organizationId: string, rides: Row[], familyIds: string[]) {
+async function factsForRides(identity: SessionIdentity, organizationId: string, rides: Row[], familyIds: string[], children: HelpedChild[]) {
   if (!rides.length) return new Map<string, RideFacts>();
   const [primaries, safety] = await Promise.all([
     dbRequired().query(
@@ -71,10 +112,11 @@ async function factsForRides(identity: SessionIdentity, organizationId: string, 
   return new Map<string, RideFacts>(primaries.rows.map((row) => {
     const primaryInFamily = familyIds.includes(row.passenger_person_id);
     const primaryName = primaryInFamily ? undefined : named.get(row.id);
+    const helped = children.filter((child) => child.rides.some((ride) => ride.id === row.id) && !(primaryName && child.id === row.passenger_person_id));
     return [row.id, {
       managesPrimary: row.requester_person_id === identity.personId || manageable.has(row.passenger_person_id),
       primaryInFamily,
-      passengerNames: [...(primaryName ? [primaryName] : []), ...row.family_names],
+      passengerNames: [...(primaryName ? [primaryName] : []), ...row.family_names, ...helped.map((child) => child.name)],
     }];
   }));
 }
@@ -85,10 +127,14 @@ async function driverReadiness(personId: string, organizationId: string): Promis
   return result.rows[0].ready === true ? { ready: true } : { ready: false, setupUrl: `${platformOrigin()}/app/driver` };
 }
 
-/** A family's rides in one community, with only the fields the app shows. The caller must be a member. */
+/**
+ * A family's rides in one community, and those of the children the person helps as a
+ * trusted adult, with only the fields the app shows. The caller must be a member.
+ */
 export async function rideOverview(identity: SessionIdentity, organizationId: string): Promise<RideOverview> {
   const dashboard = await getProductDashboard(identity, organizationId);
   const familyIds: string[] = dashboard.people.map((person) => person.id);
+  const children = await childrenHelped(identity, organizationId, familyIds);
   const eventIds: string[] = [
     ...dashboard.events.map((event: Row) => event.id),
     ...[...dashboard.carpools, ...dashboard.openRequests].map((row: Row) => row.event_id).filter(Boolean),
@@ -98,8 +144,8 @@ export async function rideOverview(identity: SessionIdentity, organizationId: st
     membersAmong(familyIds, organizationId),
     eventsForMembers(eventIds, organizationId),
     ridersAllowed(identity, organizationId, waiting, "approve_rides"),
-    factsForRides(identity, organizationId, dashboard.rides, familyIds),
+    factsForRides(identity, organizationId, dashboard.rides, familyIds, children),
     driverReadiness(identity.personId, organizationId),
   ]);
-  return mapRideOverview(dashboard, { personId: identity.personId, memberIds, visibleEvents, approvablePassengerIds, rides, driver });
+  return mapRideOverview(dashboard, { personId: identity.personId, memberIds, visibleEvents, approvablePassengerIds, rides, driver, children });
 }

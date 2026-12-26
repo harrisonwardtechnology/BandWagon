@@ -48,6 +48,15 @@ const DRIVER_CANNOT_DRIVE: Answer = ["bad_request", "That Driver Can't Drive Rig
 /** For the family accepting an offer. The library's "not eligible" words are for the driver. */
 export const offeringDriverCannotDrive = () => new V1Problem(...DRIVER_CANNOT_DRIVE);
 const OFFER_GONE: Answer = ["bad_request", "That Seat Isn't Available Anymore"];
+// The library's words for someone with no household to manage, which a route also acts on.
+const NOT_A_GUARDIAN = "Only a parent or guardian can manage trusted adults";
+const NO_HOUSEHOLD = "You do not manage an active household";
+/** Whether the library refused because this person doesn't manage a household. */
+export const isNotHouseholdManager = (error: unknown) => error instanceof Error && (error.message === NOT_A_GUARDIAN || error.message === NO_HOUSEHOLD);
+const TOO_MANY_INVITATIONS = "Too many invitations sent recently. Try again later.";
+export const INVITE_LIMIT_WORDS = "You've Sent a Lot of Invitations. Try Again Later.";
+/** Whether the library's own count of invitations refused one. */
+export const isInviteLimit = (error: unknown) => error instanceof Error && error.message === TOO_MANY_INVITATIONS;
 const WEBSITE_INVITE: Answer = ["not_allowed", "Open This Invitation on the Website"];
 const NEW_INVITE: Answer = ["bad_request", "Ask for a New Invitation"];
 
@@ -138,12 +147,21 @@ const ANSWERS = new Map<string, Answer>(Object.entries({
 
   // ---- Trusted adults ----
   "Support View cannot change trusted adults": ["not_allowed", "Support View Can't Change Trusted Adults"],
-  "Only a parent or guardian can manage trusted adults": ["not_allowed", "Only a Parent or Guardian Can Manage Trusted Adults"],
-  "You do not manage an active household": ["not_allowed", "Only a Household Manager Can Do That"],
+  [NOT_A_GUARDIAN]: ["not_allowed", "Only a Parent or Guardian Can Manage Trusted Adults"],
+  [NO_HOUSEHOLD]: ["not_allowed", "Only a Household Manager Can Do That"],
   "Enter a valid email address": ["bad_request", "Enter a Valid Email Address"],
   "Enter a valid mobile number": ["bad_request", "Enter a Valid Mobile Number"],
   "Choose email or phone": ["bad_request", "Choose Email or Phone"],
   "You cannot invite yourself": ["bad_request", "You Can't Invite Yourself"],
+  "Choose at least one thing this person can do": ["bad_request", "Choose at Least One Thing This Person Can Do"],
+  "Add a child to your household first": ["bad_request", "Add a Child to Your Household First"],
+  "Choose which children this covers": ["bad_request", "Choose Which Children This Covers"],
+  "Choose at least one child": ["bad_request", "Choose at Least One Child"],
+  // Someone else's child.
+  "You can only choose children in your household": NOT_FOUND,
+  "Enter a valid end date": ["bad_request", "Enter a Valid End Date"],
+  "The end date must be in the future": ["bad_request", "Choose an End Date in the Future"],
+  [TOO_MANY_INVITATIONS]: ["too_many_requests", INVITE_LIMIT_WORDS],
   "Unknown status": ["bad_request", "Check What You Entered and Try Again"],
   "This trusted adult was removed. Send a new invitation instead.": ["bad_request", "This Trusted Adult Was Removed. Send a New Invitation."],
   "This trusted adult was already removed": ["bad_request", "This Trusted Adult Was Already Removed"],
@@ -160,6 +178,8 @@ const FILLED_IN: readonly (readonly [RegExp, Answer])[] = [
   [/^Driver is not eligible for this organization: .+$/, DRIVER_SETUP],
   [WRONG_STEP_PATTERN, WRONG_STEP],
   [/^This carpool already has \d+ seats taken or offered$/, ["bad_request", "Those Seats Are Already Taken or Offered"]],
+  // Names children, one after another.
+  [/^You can only give permissions you have yourself: .+\. Choose only those children or turn off that permission\.$/s, ["not_allowed", "You Can Only Give Permissions You Have Yourself"]],
   [/^This invitation was sent to .+\. Sign in with that (email|verified phone number) to accept it\.$/, WEBSITE_INVITE],
 ];
 

@@ -33,6 +33,10 @@ export const v1Methods: Record<string, readonly V1Method[]> = {
   "/api/v1/rides/[id]/status": ["POST"],
   "/api/v1/rides/[id]/waitlist": ["POST"],
   "/api/v1/session": ["GET", "DELETE"],
+  "/api/v1/trusted-adults": ["GET", "POST"],
+  "/api/v1/trusted-adults/[id]/leave": ["POST"],
+  "/api/v1/trusted-adults/[id]/status": ["POST"],
+  "/api/v1/trusted-adults/invitations/[id]": ["DELETE"],
   "/api/v1/waitlist-entries/[id]": ["DELETE"],
   "/api/v1/waitlist-entries/[id]/standby": ["POST"],
 };

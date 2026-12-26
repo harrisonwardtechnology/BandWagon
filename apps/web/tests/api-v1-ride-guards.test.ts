@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assertMayGoTo, callersLocation, callersRow } from "../src/lib/api-v1/ride-guards.ts";
+import { assertMayGoTo, callersLocation, callersRow, ownRider, riderToAskFor } from "../src/lib/api-v1/ride-guards.ts";
 import { rideProblem } from "../src/lib/api-v1/ride-errors.ts";
 import { RIDE_STATUSES } from "../src/lib/ride-policy.ts";
 import type { RideOverview } from "../src/lib/api-v1/ride-overview-map.ts";
@@ -42,6 +42,16 @@ test("any other ID is not found, in the words used for one that doesn't exist", 
   }
   // A carpool goes by its ride, and a place in line by its own ID.
   refused("waitlists", uuid(8));
+});
+
+test("a trusted adult may ask for a child only with that permission, and never puts one in a waitlist", () => {
+  const people = [{ id: uuid(1), actingFor: false, mayDo: [] }, { id: uuid(2), actingFor: true, mayDo: ["request_rides"] }, { id: uuid(3), actingFor: true, mayDo: ["approve_rides", "view_ride_details"] }];
+  const mine = { people } as unknown as RideOverview;
+  const missing = { name: "V1Problem", code: "not_found", message: rideProblem(new Error("Ride not found"))!.message };
+  for (const n of [1, 2]) assert.equal(riderToAskFor(mine, uuid(n)), people[n - 1]);
+  for (const n of [3, 9]) assert.throws(() => riderToAskFor(mine, uuid(n)), missing);
+  assert.equal(ownRider(mine, uuid(1)), people[0]);
+  for (const n of [2, 3, 9]) assert.throws(() => ownRider(mine, uuid(n)), missing);
 });
 
 type Ride = RideOverview["rides"][number];

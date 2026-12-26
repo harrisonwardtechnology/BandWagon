@@ -22,6 +22,20 @@ export function callersRow<List extends ListName>(overview: RideOverview, list: 
   return row;
 }
 
+/** Someone the caller may ask for a ride for: their own family, or a child who they may ask for as a trusted adult. */
+export function riderToAskFor(overview: RideOverview, id: string): RideOverview["people"][number] {
+  const rider = callersRow(overview, "people", id);
+  if (rider.actingFor && !rider.mayDo.includes("request_rides")) throw rideNotFound();
+  return rider;
+}
+
+/** Someone in the caller's own family. The website has no waitlist buttons for a trusted adult. */
+export function ownRider(overview: RideOverview, id: string): RideOverview["people"][number] {
+  const rider = callersRow(overview, "people", id);
+  if (rider.actingFor) throw rideNotFound();
+  return rider;
+}
+
 /** The offer with this ID on one of the caller's own requests, or the not_found answer. */
 export function callersOffer(request: RideOverview["requests"][number], id: string): RideOverview["requests"][number]["offers"][number] {
   const wanted = id.toLowerCase();

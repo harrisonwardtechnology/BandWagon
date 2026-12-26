@@ -6,7 +6,7 @@ import type { V1Method } from "./route-methods.ts";
 import {
   accountResponse, attestChallengeResponse, attestRegisterRequest, clientErrorRequest, codeRequest, codeRequestResponse, codeVerifyRequest, codeVerifyResponse,
   dashboardResponse, deletionRequest, deletionResponse, devicesResponse, exportResponse, locationViewRequest, locationViewResponse, okResponse, openApiResponse, passkeyOptionsResponse, passkeyRegisterRequest,
-  passkeyRegisterResponse, passkeyVerifyRequest, pingResponse, problem, rideApprovalRequest, rideOfferRequest, rideRequestRequest, rideSeatsRequest, rideStatusRequest, standbyAnswerRequest, waitlistJoinRequest, sessionResponse,
+  passkeyRegisterResponse, passkeyVerifyRequest, pingResponse, problem, rideApprovalRequest, rideOfferRequest, rideRequestRequest, rideSeatsRequest, rideStatusRequest, standbyAnswerRequest, trustedAdultInviteRequest, trustedAdultInviteResponse, trustedAdultsResponse, trustedAdultStatusRequest, waitlistJoinRequest, sessionResponse,
 } from "./schemas.ts";
 
 type V1Route = {
@@ -53,6 +53,11 @@ export const v1Routes: V1Route[] = [
   { method: "DELETE", path: "/api/v1/waitlist-entries/{id}", operationId: "leaveWaitlist", summary: "Give up a place in line", auth: "session", organization: true, response: dashboardResponse },
   { method: "POST", path: "/api/v1/waitlist-entries/{id}/standby", operationId: "answerStandbyOffer", summary: "Take or pass on a seat that opened", auth: "session", organization: true, request: standbyAnswerRequest, response: dashboardResponse },
   { method: "POST", path: "/api/v1/locations/{id}/view", operationId: "viewLocation", summary: "See the exact address of a ride's pickup or drop-off place, which is recorded", auth: "session", organization: true, request: locationViewRequest, response: locationViewResponse },
+  { method: "GET", path: "/api/v1/trusted-adults", operationId: "listTrustedAdults", summary: "The household's trusted adults and invitations, and the families the person helps", auth: "session", organization: true, response: trustedAdultsResponse },
+  { method: "POST", path: "/api/v1/trusted-adults", operationId: "inviteTrustedAdult", summary: "Invite a trusted adult", auth: "session", organization: true, request: trustedAdultInviteRequest, response: trustedAdultInviteResponse },
+  { method: "POST", path: "/api/v1/trusted-adults/{id}/status", operationId: "setTrustedAdultStatus", summary: "Pause, resume or remove a trusted adult", auth: "session", organization: true, request: trustedAdultStatusRequest, response: trustedAdultsResponse },
+  { method: "POST", path: "/api/v1/trusted-adults/{id}/leave", operationId: "leaveTrustedAdultRole", summary: "Stop helping a family", auth: "session", organization: true, response: trustedAdultsResponse },
+  { method: "DELETE", path: "/api/v1/trusted-adults/invitations/{id}", operationId: "cancelTrustedAdultInvitation", summary: "Cancel an invitation", auth: "session", organization: true, response: trustedAdultsResponse },
   { method: "GET", path: "/api/v1/ping", operationId: "ping", summary: "Check a sign-in and a community", auth: "session", organization: true, response: pingResponse },
   { method: "POST", path: "/api/v1/client-errors", operationId: "reportProblem", summary: "Report a problem in the app", auth: "none", organization: false, optionalSignIn: true, request: clientErrorRequest, response: okResponse },
   { method: "GET", path: "/api/v1/openapi.json", operationId: "getOpenApiDocument", summary: "This document", auth: "none", organization: false, response: openApiResponse },

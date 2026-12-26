@@ -20,6 +20,21 @@ export type RideFacts = {
   passengerNames: string[];
 };
 
+/**
+ * A child of another family whom the person helps as an active trusted adult, with
+ * the rows getDelegateOverview gives the household page for this community.
+ */
+export type HelpedChild = {
+  id: string;
+  name: string;
+  mayDo: RideOverview["people"][number]["mayDo"];
+  /** The rides this child's own request started, which are the only ones the adult can cancel. */
+  startedRideIds: ReadonlySet<string>;
+  requests: Row[];
+  pendingApprovals: Row[];
+  rides: Row[];
+};
+
 /** What the dashboard doesn't say. Anything missing means no. */
 export type RideOverviewFacts = {
   personId: string;
@@ -31,6 +46,7 @@ export type RideOverviewFacts = {
   approvablePassengerIds: ReadonlySet<string>;
   rides: ReadonlyMap<string, RideFacts>;
   driver: RideOverview["driver"];
+  children: readonly HelpedChild[];
 };
 
 /** A time as the app reads it. PostgreSQL gives a Date for a column and text inside JSON. */
@@ -104,15 +120,84 @@ function mapRide(row: Row, facts: RideOverviewFacts): RideOverview["rides"][numb
   };
 }
 
+/** The offers as the household page lists them, which are all open ones. */
+const helpedOffers = (row: Row) => row.offers.map((offer: Row) => ({
+  id: offer.id,
+  driverName: offer.driverName,
+  status: "offered" as const,
+  seatsOffered: offer.seatsOffered,
+  proposedPickupAt: moment(offer.proposedPickupAt),
+}));
+
+/**
+ * A child's requests as the household page draws them: the ones the adult may see,
+ * and the ones waiting for their answer. A matched one is left to its ride, unless
+ * the short view of the adult's own request is all they have.
+ */
+function mapHelpedRequests(child: HelpedChild): RideOverview["requests"] {
+  const waiting = new Map(child.pendingApprovals.map((row) => [row.id, row]));
+  const shown = new Map(child.requests.filter((row) => row.status !== "matched" || row.limitedView).map((row) => [row.id, row]));
+  return [...new Map([...waiting, ...shown]).values()].map((row) => ({
+    id: row.id,
+    publicRef: row.public_ref,
+    // The page doesn't say these three.
+    eventId: null,
+    seatsNeeded: null,
+    dropoffArea: null,
+    eventTitle: row.event_title,
+    passengerPersonId: child.id,
+    passengerName: child.name,
+    direction: row.direction,
+    status: row.status,
+    requestedPickupAt: moment(row.requested_pickup_at),
+    pickupArea: row.pickup_area ?? waiting.get(row.id)?.pickup_area ?? null,
+    needsApproval: waiting.has(row.id),
+    offers: shown.has(row.id) ? helpedOffers(row) : [],
+  }));
+}
+
+/** The rides of the children a person helps, each once. A ride that's also in the dashboard is mapped from there. */
+function mapHelpedRides(children: readonly HelpedChild[], alreadyMapped: ReadonlySet<string>): RideOverview["rides"] {
+  const rides = new Map<string, RideOverview["rides"][number]>();
+  for (const child of children) for (const row of child.rides) {
+    if (alreadyMapped.has(row.id)) continue;
+    const ride: RideOverview["rides"][number] = rides.get(row.id) ?? {
+      id: row.id,
+      eventTitle: row.event_title,
+      eventStartsAt: moment(row.event_starts_at),
+      status: row.status,
+      role: "rider",
+      driverName: row.driver_name,
+      passengerNames: [],
+      // The page doesn't say these, or show a button for the exact places.
+      remainingSeats: null,
+      pickupVerificationRequired: null,
+      pickupLocationId: null,
+      dropoffLocationId: null,
+      nextStatuses: [],
+    };
+    ride.passengerNames.push(child.name);
+    // The page has its one button, Cancel Ride, only before the driver leaves.
+    if (row.canManage && row.status === "confirmed" && child.startedRideIds.has(row.id)) ride.nextStatuses = ["cancelled"];
+    rides.set(row.id, ride);
+  }
+  return [...rides.values()];
+}
+
 export function mapRideOverview(dashboard: DashboardRows, facts: RideOverviewFacts): RideOverview {
   // A carpool or open request names its event, so it goes when the event may not be seen.
   const mayShow = (row: Row) => row.event_id === null || facts.visibleEvents.has(row.event_id);
   return {
-    people: dashboard.people.filter((row) => facts.memberIds.has(row.id)).map((row) => ({
-      id: row.id,
-      displayName: row.preferred_name || row.display_name,
-      isSelf: row.id === facts.personId,
-    })),
+    people: [
+      ...dashboard.people.filter((row) => facts.memberIds.has(row.id)).map((row) => ({
+        id: row.id,
+        displayName: row.preferred_name || row.display_name,
+        isSelf: row.id === facts.personId,
+        actingFor: false,
+        mayDo: [],
+      })),
+      ...facts.children.map((child) => ({ id: child.id, displayName: child.name, isSelf: false, actingFor: true, mayDo: child.mayDo })),
+    ],
     events: dashboard.events.filter((row) => facts.visibleEvents.has(row.id)).map((row) => ({
       id: row.id,
       title: row.title,
@@ -121,8 +206,8 @@ export function mapRideOverview(dashboard: DashboardRows, facts: RideOverviewFac
       endsAt: moment(row.ends_at),
       allDay: row.all_day,
     })),
-    requests: dashboard.requests.map((row) => mapRequest(row, facts)),
-    rides: dashboard.rides.map((row) => mapRide(row, facts)),
+    requests: [...dashboard.requests.map((row) => mapRequest(row, facts)), ...facts.children.flatMap(mapHelpedRequests)],
+    rides: [...dashboard.rides.map((row) => mapRide(row, facts)), ...mapHelpedRides(facts.children, new Set(dashboard.rides.map((row) => row.id)))],
     waitlists: dashboard.waitlists.map((row) => ({
       id: row.id,
       rideId: row.ride_id,

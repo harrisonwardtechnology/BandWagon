@@ -123,7 +123,7 @@ test.afterAll(async () => {
 
 test("a family's overview has their people, events, requests and rides, and nothing private", async () => {
   const mine = await overview(parent);
-  expect(mine.people).toEqual([{ id: parent.id, displayName: name("Parent"), isSelf: true }, { id: child, displayName: name("Child"), isSelf: false }]);
+  expect(mine.people).toEqual([{ id: parent.id, displayName: name("Parent"), isSelf: true, actingFor: false, mayDo: [] }, { id: child, displayName: name("Child"), isSelf: false, actingFor: false, mayDo: [] }]);
   expect(ids(mine.events)).toEqual([event]);
   expect(mine.requests).toHaveLength(2);
   expect(mine.requests.find((r: { id: string }) => r.id === pendingRequest)).toMatchObject({ passengerPersonId: child, passengerName: name("Child"), status: "pending_approval", needsApproval: true, offers: [] });
@@ -923,7 +923,7 @@ test("a second cancel that overlaps the first answers with the ride gone, not as
   const family = await seedPerson("Overlapping Family");
   const day = await seedRideDay("Overlapping Cancel", family);
   let first: Awaited<ReturnType<typeof move>> | undefined;
-  const second = await withChangeBeforeCheck("select 1 from rides r join ride_status_events", async () => { first = await move(family, day.id, "cancelled"); }, async () => {
+  const second = await withChangeBeforeCheck("select r.driver_person_id,rr.passenger_person_id from rides r", async () => { first = await move(family, day.id, "cancelled"); }, async () => {
     const res = await setStatus(new Request(`${baseURL}/api/v1/rides/${day.id}/status`, { method: "POST", headers: inCommunity(family.token), body: JSON.stringify({ toStatus: "cancelled" }) }), { params: Promise.resolve({ id: day.id }) });
     return { status: res.status, body: await res.json() };
   });

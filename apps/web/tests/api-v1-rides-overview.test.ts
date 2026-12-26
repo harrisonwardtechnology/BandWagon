@@ -77,6 +77,7 @@ function facts(overrides: Partial<RideOverviewFacts> = {}): RideOverviewFacts {
       [DRIVEN, { managesPrimary: false, primaryInFamily: false, passengerNames: ["Riley Rider"] }],
     ]),
     driver: { ready: true },
+    children: [],
     ...overrides,
   };
 }
@@ -124,8 +125,8 @@ test("a place in line says why it waits or why it ended, as the website does", (
 
 test("people are the ones in this community, and only one is the person asking", () => {
   assert.deepEqual(mapRideOverview(rows(), facts()).people, [
-    { id: ME, displayName: "Pat Parent", isSelf: true },
-    { id: CHILD, displayName: "Case", isSelf: false },
+    { id: ME, displayName: "Pat Parent", isSelf: true, actingFor: false, mayDo: [] },
+    { id: CHILD, displayName: "Case", isSelf: false, actingFor: false, mayDo: [] },
   ]);
 });
 
@@ -196,4 +197,72 @@ test("a driver who isn't ready gets the address to finish setup", () => {
   const driver = { ready: false, setupUrl: "https://bandwagon.club/app/driver" };
   assert.deepEqual(mapRideOverview(rows(), facts({ driver })).driver, driver);
   assert.deepEqual(mapRideOverview(rows(), facts()).driver, { ready: true });
+});
+
+const HELPED = uuid(6), HELPED_SIBLING = uuid(7);
+const HELPED_REQUEST = uuid(21), HELPED_RIDE = uuid(32);
+
+/** A request as getDelegateOverview gives it to someone who may see ride details. */
+const helpedRequest = (row: Record<string, unknown> = {}) => ({
+  ...extras, id: HELPED_REQUEST, public_ref: "mno345", event_title: "Recital", event_starts_at: at, passenger_person_id: SECRET, direction: "to_event", status: "open",
+  requested_pickup_at: at, pickup_area: "Argyle, TX", canManage: true, seats_needed: SECRET, dropoff_area: SECRET, event_id: SECRET, passenger_name: SECRET,
+  offers: [{ ...extras, id: uuid(41), driverName: "Dee Driver", seatsOffered: 2, proposedPickupAt: "2027-01-05T12:00:00-06:00" }], ...row,
+});
+const helpedRide = (row: Record<string, unknown> = {}) => ({
+  ...extras, id: HELPED_RIDE, public_ref: SECRET, status: "confirmed", scheduled_pickup_at: at, driver_name: "Dee Driver", event_title: "Recital", event_starts_at: at, pickup_area: SECRET,
+  vehicle_color: SECRET, canManage: true, remaining_seats: SECRET, pickup_verification_required: SECRET, viewer_pickup_location_id: SECRET, ...row,
+});
+type Child = RideOverviewFacts["children"][number];
+const helped = (rows: Partial<Child> = {}): Child => ({ ...extras, id: HELPED, name: "Harper", mayDo: ["request_rides", "view_ride_details"], startedRideIds: new Set([HELPED_RIDE]), requests: [], pendingApprovals: [], rides: [], ...rows });
+const withChildren = (...children: Child[]) => {
+  const sent = JSON.parse(JSON.stringify({ dashboard: mapRideOverview(rows(), facts({ children })) }));
+  assert.deepEqual(dashboardResponse.parse(sent), sent);
+  assert.doesNotMatch(JSON.stringify(sent), new RegExp(SECRET));
+  return sent.dashboard;
+};
+
+test("a trusted adult's child, requests and rides hold only what the household page shows", () => {
+  const overview = withChildren(helped({ requests: [helpedRequest()], rides: [helpedRide()] }));
+  assert.deepEqual(overview.people.at(-1), { id: HELPED, displayName: "Harper", isSelf: false, actingFor: true, mayDo: ["request_rides", "view_ride_details"] });
+  assert.deepEqual(overview.requests.slice(1), [{
+    id: HELPED_REQUEST, publicRef: "mno345", eventId: null, eventTitle: "Recital", passengerPersonId: HELPED, passengerName: "Harper", direction: "to_event", seatsNeeded: null, status: "open",
+    requestedPickupAt: AT, pickupArea: "Argyle, TX", dropoffArea: null, needsApproval: false,
+    offers: [{ id: uuid(41), driverName: "Dee Driver", status: "offered", seatsOffered: 2, proposedPickupAt: AT }],
+  }]);
+  assert.deepEqual(overview.rides.slice(2), [{
+    id: HELPED_RIDE, eventTitle: "Recital", eventStartsAt: AT, status: "confirmed", role: "rider", driverName: "Dee Driver", passengerNames: ["Harper"], remainingSeats: null,
+    pickupVerificationRequired: null, pickupLocationId: null, dropoffLocationId: null, nextStatuses: ["cancelled"],
+  }]);
+});
+
+test("a request a trusted adult may approve is there once, without offers they may not see", () => {
+  const waiting = helpedRequest({ status: "pending_approval" });
+  // Without "See ride details", only the waiting list has it.
+  const [alone] = withChildren(helped({ pendingApprovals: [waiting] })).requests.slice(1);
+  assert.deepEqual([alone.needsApproval, alone.offers, alone.pickupArea], [true, [], "Argyle, TX"]);
+  const both = withChildren(helped({ pendingApprovals: [waiting], requests: [{ ...waiting, offers: [] }] })).requests.slice(1);
+  assert.deepEqual(both.map((request: { id: string; needsApproval: boolean }) => [request.id, request.needsApproval]), [[HELPED_REQUEST, true]]);
+  assert.equal(withChildren(helped({ requests: [waiting] })).requests[1].needsApproval, false);
+});
+
+test("a matched request is left to its ride, unless the short view is all the trusted adult has", () => {
+  assert.equal(withChildren(helped({ requests: [helpedRequest({ status: "matched" })] })).requests.length, 1);
+  const short = { id: HELPED_REQUEST, public_ref: "mno345", status: "matched", direction: "to_event", requested_pickup_at: null, event_title: "Recital", offers: [], offerCount: 1, limitedView: true };
+  assert.equal(withChildren(helped({ requests: [short] })).requests[1].pickupArea, null);
+});
+
+test("a trusted adult gets the cancel button only where the household page has one that works", () => {
+  const next = (ride: Record<string, unknown>, child: Partial<Child> = {}) => withChildren(helped({ rides: [helpedRide(ride)], ...child })).rides[2].nextStatuses;
+  assert.deepEqual(next({}), ["cancelled"]);
+  assert.deepEqual(next({ canManage: false }), []);
+  // Someone else's request started this carpool, so the library would refuse.
+  assert.deepEqual(next({}, { startedRideIds: new Set() }), []);
+  for (const status of ["driver_en_route", "arrived", "picked_up"]) assert.deepEqual(next({ status }), [], status);
+});
+
+test("a ride with two children the adult helps, or one that's already theirs, is there once", () => {
+  const sibling = helped({ id: HELPED_SIBLING, name: "Hollis", startedRideIds: new Set(), rides: [helpedRide()] });
+  const shared = withChildren(sibling, helped({ rides: [helpedRide()] })).rides.slice(2);
+  assert.deepEqual(shared.map((ride: { passengerNames: string[]; nextStatuses: string[] }) => [ride.passengerNames, ride.nextStatuses]), [[["Hollis", "Harper"], ["cancelled"]]]);
+  assert.equal(withChildren(helped({ rides: [helpedRide({ id: DRIVEN })] })).rides.length, 2);
 });

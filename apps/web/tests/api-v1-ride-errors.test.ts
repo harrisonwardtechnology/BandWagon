@@ -33,17 +33,19 @@ const PASSED_ON = [
   // The caller's message, which is read at the call. A call without one fails the test.
   "child-access assertCanActForChild(options.message)",
   "child-access assertCanActForChild(decision.reason)",
-  // Words from household-delegate-policy.ts. They have no rows yet, so they'd answer
-  // server_problem. Task 6 (the trusted adult routes) adds the rows and reads them here.
-  "household-delegates assertCanGrant(error)",
-  "household-delegates createDelegateInvitation(inputError)",
-  "household-delegates createDelegateInvitation(limitError)",
-  "household-delegates updateDelegate(inputError)",
-  // The same file's words for accepting an invitation, which only happens on the website.
+  // Words from household-delegate-policy.ts for accepting an invitation, which only happens on the website.
   "household-delegates acceptDelegateInvitation(acceptError)",
   "household-delegates acceptDelegateInvitation(eligibility.reason)",
   "household-delegates acceptDelegateInvitation(block)",
 ];
+
+/** Places that throw what a function in household-delegate-policy.ts returned, with that function. A test below reads its words there. */
+const RETURNED: Record<string, string> = {
+  "household-delegates assertCanGrant(error)": "delegateGrantRightsError",
+  "household-delegates createDelegateInvitation(inputError)": "delegateGrantInputError",
+  "household-delegates createDelegateInvitation(limitError)": "delegateInviteRateLimitError",
+  "household-delegates updateDelegate(inputError)": "delegateGrantInputError",
+};
 
 type Words = { texts: string[]; unreadable: string[] };
 
@@ -116,6 +118,21 @@ function refusalReasons(source: string): string[] {
   return found;
 }
 
+/** Every message a function can return. Null means it found nothing wrong. */
+function returnedWords(source: string, functionName: string): Words {
+  const found: Words = { texts: [], unreadable: [] };
+  const visit = (node: ts.Node) => {
+    if (ts.isReturnStatement(node) && functionAround(node) === functionName) {
+      const words = node.expression ? wordsOf(node.expression) : { texts: [], unreadable: ["return"] };
+      found.texts.push(...words.texts);
+      found.unreadable.push(...words.unreadable.filter((part) => part !== "null"));
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile("library.ts", source, ts.ScriptTarget.Latest, true));
+  return found;
+}
+
 const library = (name: string) => readFile(new URL(`../src/lib/${name}.ts`, import.meta.url), "utf8");
 
 test("the scan reads every way the library writes a message", () => {
@@ -148,7 +165,20 @@ test("every message the library throws can be read, apart from the listed ones",
   const unreadable: string[] = [];
   for (const name of LIBRARY) unreadable.push(...thrownWords(await library(name)).unreadable.map((site) => `${name} ${site}`));
   // Sorted lists, so a second throw in a listed function fails too, and so does a line that's no longer needed.
-  assert.deepEqual(unreadable.sort(), [...PASSED_ON].sort());
+  assert.deepEqual(unreadable.sort(), [...PASSED_ON, ...Object.keys(RETURNED)].sort());
+});
+
+test("every message about what a guardian chose has a row in the table", async () => {
+  assert.deepEqual(returnedWords(`function a() { if (x) return "one"; return null; } function b() { return "two"; } function c() { return words; }`, "a"), { texts: ["one"], unreadable: [] });
+  assert.deepEqual(returnedWords("function c() { return words; }", "c").unreadable, ["words"]);
+  const source = await library("household-delegate-policy");
+  for (const name of new Set(Object.values(RETURNED))) {
+    const { texts, unreadable } = returnedWords(source, name);
+    assert.ok(texts.length > 0, name);
+    assert.deepEqual([unreadable, texts.filter((text) => !answer(text))], [[], []], name);
+  }
+  assert.equal(answer("Too many invitations sent recently. Try again later.")?.code, "too_many_requests");
+  assert.equal(answer("You can only choose children in your household")?.code, "not_found");
 });
 
 test("every message the ride library throws has a row in the table", async () => {
@@ -208,6 +238,9 @@ test("nothing from the library's own text is passed on", () => {
   assert.equal(invite?.code, "not_allowed");
   assert.doesNotMatch(invite!.message, /example/);
   assert.doesNotMatch(answer("Driver is not eligible for this organization: Insurance is expired")!.message, /insurance/i);
+  const rights = answer("You can only give permissions you have yourself: you cannot approve rides for Riley; you are not a guardian of Sam. Choose only those children or turn off that permission.");
+  assert.equal(rights?.code, "not_allowed");
+  assert.doesNotMatch(rights!.message, /Riley|Sam/);
   assert.doesNotMatch(answer("Invalid ride transition: arrived -> completed")!.message, /arrived/);
 });
 
@@ -235,6 +268,8 @@ test("an error that already names its v1 code passes through as it is", () => {
 test("the words are Title Case, short and free of dashes", async () => {
   const seen = new Set<string>();
   for (const name of LIBRARY) for (const message of thrownMessages(await library(name))) if (answer(message)) seen.add(answer(message)!.message);
+  const policy = await library("household-delegate-policy");
+  for (const name of Object.values(RETURNED)) for (const message of returnedWords(policy, name).texts) seen.add(answer(message)!.message);
   for (const words of seen) {
     assert.doesNotMatch(words, /[\u2013\u2014]/, words);
     assert.ok(words.length <= 100, words);

@@ -159,6 +159,7 @@ None of the API's answers may be cached. Each one carries `cache-control: no-sto
 - **Adding a passkey:** 10 tries an hour for each account, shared with the website.
 - **Data exports:** 5 an hour for each account through the app.
 - **Exact addresses:** 30 views an hour for each account. If Redis is down, views are let through, because a driver needs the address on ride day, and each one is still recorded.
+- **Trusted adult invitations:** 10 tries an hour for each account. The library's own count, 10 in any hour for a person and 20 in a day for a household, takes in the website's too and holds when Redis is down.
 - **Problem reports:** 20 an hour for each account, or for each registered key when nobody is signed in. With the gate off, reports with neither share 60 an hour. If Redis is down, reports are let through.
 - **Everyone together:** `APP_SIGNIN_DAILY_CAP` codes a day through the app, 2000 when it's blank. The first code past half of that each day sends one error report, "App sign-in codes passed half of the daily cap", with nothing personal in it.
 
@@ -197,6 +198,11 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 | DELETE | `/api/v1/waitlist-entries/{id}` | Yes | Yes | Gives up a place in line |
 | POST | `/api/v1/waitlist-entries/{id}/standby` | Yes | Yes | Takes or passes on a seat that opened |
 | POST | `/api/v1/locations/{id}/view` | Yes | Yes | Shows one exact address, and records it |
+| GET | `/api/v1/trusted-adults` | Yes | Yes | Lists the household's trusted adults and invitations, and the families the person helps |
+| POST | `/api/v1/trusted-adults` | Yes | Yes | Invites a trusted adult |
+| POST | `/api/v1/trusted-adults/{id}/status` | Yes | Yes | Pauses, resumes or removes a trusted adult |
+| POST | `/api/v1/trusted-adults/{id}/leave` | Yes | Yes | Stops helping a family |
+| DELETE | `/api/v1/trusted-adults/invitations/{id}` | Yes | Yes | Cancels an invitation |
 | GET | `/api/v1/ping` | Yes | Yes | Checks a sign-in and a community |
 | POST | `/api/v1/client-errors` | No | No | Reports a problem in the app |
 | GET | `/api/v1/openapi.json` | No | No | The OpenAPI document |
@@ -207,7 +213,7 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 
 | List | What It Holds |
 | --- | --- |
-| `people` | The person and the children they manage, limited to active members of this community. `isSelf` marks the person asking. |
+| `people` | The person and the children they manage, limited to active members of this community. `isSelf` marks the person asking. After them come the children they [help as a trusted adult](#acting-for-a-child-as-a-trusted-adult), with `actingFor` true and `mayDo`. |
 | `events` | Upcoming events for the whole community |
 | `requests` | The family's own ride requests, with the open offers on each and the accepted one. Offers that were declined, withdrawn or ran out aren't sent. `needsApproval` is true when a request waits for approval and this person may give it. |
 | `rides` | Rides the family is in or the person drives |
@@ -291,6 +297,54 @@ All three routes use what the website's waitlist buttons use, and answer with th
 - **Two Taps.** Joining while the rider is already in that line, giving the same answer to an offer again, or leaving a place this person already left answers 200 and changes nothing.
 - **Too Late.** Answering an offer that ran out or was answered the other way is `bad_request` with "That Seat Isn't Available Anymore". Leaving a place that ended any other way is `not_found`.
 - **Who Gets Offered.** A background job offers open seats, so the overview can show the offer a little after the seat opens.
+
+## Trusted Adults
+
+A trusted adult is someone outside the household whom a guardian lets help with their children's rides. These routes call what the website's household page calls. Accepting an invitation happens on the website only.
+
+`GET /api/v1/trusted-adults` answers with what that page shows, and every other route here answers with the same lists.
+
+| Field | What It Holds |
+| --- | --- |
+| `canManage` | Whether the person manages a household. When false, the next two lists are empty |
+| `trustedAdults` | The household's trusted adults: name, relationship, `status`, `mayDo`, which children and when it ends. Removed ones aren't sent |
+| `invitations` | Invitations still waiting: the address or number with most of it hidden, when each was sent and when it ends |
+| `familiesHelped` | The families this person helps. Its `id` is what to send to leave one |
+
+`status` is `active`, `paused`, `not_started` or `expired`. `mayDo` lists `request_rides`, `approve_rides`, `view_ride_details` and `receive_notifications`. The lists are about the whole household, not only the header's community.
+
+`POST /api/v1/trusted-adults` invites someone.
+
+| Field | Needed | What It Takes |
+| --- | --- | --- |
+| `contactType` | Yes | `email` or `phone` |
+| `contact` | Yes | The email address or mobile number |
+| `scopes` | Yes | `requestRides`, `approveRides`, `viewRideDetails` and `receiveNotifications`, with at least one true |
+| `childScope` | Yes | `all` or `selected` |
+| `childIds` | With `selected` | The person's own children from the overview's `people` |
+| `relationshipLabel` | No | One line of at most 80 characters |
+| `endsAt` | No | An ISO date and time in UTC when their access ends |
+
+- **The Link Is Never Sent.** An invitation's link holds its token, so no answer has it. `emailSent` says whether an email went out. BandWagon never texts an invitation, so for a mobile number it's always false and nobody has been told. The website shows a link to share when the invitation is made there.
+- **Whose Child.** Every child named has to be one this person is a guardian of, in the header's community. Any other is `not_found`.
+- **Too Many.** The 11th try in a clock hour is `too_many_requests` with `retry-after`. Every try with a well formed body counts.
+
+`POST /api/v1/trusted-adults/{id}/status` takes `{ "status": "active" }`, `paused` or `revoked`. `revoked` removes them for good. `DELETE /api/v1/trusted-adults/invitations/{id}` cancels an invitation. `POST /api/v1/trusted-adults/{id}/leave` takes no body and is for the trusted adult: `{id}` is from their `familiesHelped`.
+
+- **Two Taps.** The status they already have, an invitation that's already cancelled, and a family this person already left all answer 200 and change nothing.
+- **Anyone Else's.** Another household's trusted adult or invitation is `not_found`. So is the trusted adult's own access on the status route, and leaving a family that already removed them.
+
+### Acting for a Child as a Trusted Adult
+
+The overview also holds the children the person helps as an active trusted adult, when the child is in the header's community and it allows trusted adults. It shows what the website's household page shows that adult, and nothing about the rest of the child's family.
+
+- **What They Can Do.** The usual ride routes work for that child, as far as `mayDo` goes: [ask for a ride](#asking-for-a-ride), approve or decline, accept an offer, and cancel. The library checks each one again. Anything else is `not_found`, as for a made-up ID, except a driver's step, which is "Only the Driver Can Do That" as for any rider.
+- **Asking.** For one seat, with no drop-off note or address, as on the website. Anything more is `bad_request`.
+- **Cancelling.** Only before the driver leaves, and only a ride the child's own request started.
+- **Waitlists and Exact Addresses.** The household page has neither for a trusted adult, so both are `not_found`.
+- **What's Missing.** With `view_ride_details`, the child's requests and rides are there. Without it, only the requests waiting for their answer and a short view of the ones they made. `eventId`, `seatsNeeded`, `dropoffArea`, `remainingSeats`, `pickupVerificationRequired` and the location IDs are null, because the page doesn't show them. A matched request is left out once its ride is there.
+- **Paused or Removed.** The child, their requests and their rides are gone from the next answer on, and their IDs are `not_found`, even for repeating something done before.
+- **Members Only.** The community header still has to name a community the adult belongs to. A trusted adult who isn't a member of the child's community uses the website.
 
 ## Seeing an Exact Address
 
@@ -420,7 +474,7 @@ Older code doesn't check what kind of session it's looking at, so it would accep
 
 ## Running the Route Tests
 
-The route tests are in `apps/web/e2e/api-v1.spec.ts`, and the ride routes have their own in `apps/web/e2e/api-v1-rides.spec.ts` (run it with `npm run test:e2e -- api-v1-rides`). They run with the gate closed or open, and [App Sign-In Gate: Two Ways to Run](TEST_AUTOMATION.md#app-sign-in-gate-two-ways-to-run) shows both.
+The route tests are in `apps/web/e2e/api-v1.spec.ts`, and the ride routes have their own in `apps/web/e2e/api-v1-rides.spec.ts`, `api-v1-rides-waitlists.spec.ts` and `api-v1-trusted-adults.spec.ts` (run one with `npm run test:e2e -- api-v1-trusted-adults`). They run with the gate closed or open, and [App Sign-In Gate: Two Ways to Run](TEST_AUTOMATION.md#app-sign-in-gate-two-ways-to-run) shows both.
 
 With the gate open (your own computer only). The team ID is made up, and the App Attest tests need it on both sides:
 
