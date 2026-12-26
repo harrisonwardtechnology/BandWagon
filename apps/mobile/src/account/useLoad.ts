@@ -8,22 +8,23 @@ import { authedRequest } from "../session/store";
 type Loaded<T> = { data: T | null; problem: "offline" | "unavailable" | null };
 
 /**
- * With `onFocus` it asks each time the screen comes to the front, for a screen that
- * another one changes. A null `path` asks for nothing.
+ * `source` is a path, or a function that asks, which has to be the same one on every
+ * draw. Null asks for nothing. With `onFocus` it asks each time the screen comes to
+ * the front, for a screen that another one changes.
  */
-export function useLoad<T>(path: string | null, { onFocus = false } = {}) {
+export function useLoad<T>(source: string | (() => Promise<T>) | null, { onFocus = false } = {}) {
   const [loaded, setLoaded] = useState<Loaded<T>>({ data: null, problem: null });
-  const [loading, setLoading] = useState(path !== null);
+  const [loading, setLoading] = useState(source !== null);
   /** Goes up whenever a read that's still out has become too old to show. */
   const latest = useRef(0);
 
   const load = useCallback(async () => {
-    if (path === null) return;
+    if (source === null) return;
     const mine = ++latest.current;
     setLoading(true);
     let next: Loaded<T>;
     try {
-      next = { data: await authedRequest<T>(path), problem: null };
+      next = { data: await (typeof source === "string" ? authedRequest<T>(source) : source()), problem: null };
     } catch (error) {
       const offline = error instanceof ApiError && error.problem.code === "offline";
       next = { data: null, problem: offline ? "offline" : "unavailable" };
@@ -31,7 +32,7 @@ export function useLoad<T>(path: string | null, { onFocus = false } = {}) {
     if (mine !== latest.current) return;
     setLoaded(next);
     setLoading(false);
-  }, [path]);
+  }, [source]);
 
   /** Shows what a write answered with. */
   const put = useCallback((data: T) => {

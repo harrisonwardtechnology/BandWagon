@@ -2,6 +2,7 @@
 // families this person helps. Nothing is kept once the screen closes, and a lock or
 // another community takes it away.
 import { useRouter } from "expo-router";
+import { useEffect, useRef } from "react";
 
 import { useLoad } from "../../../account/useLoad";
 import type { TrustedAdultsResponse } from "../../../api/types";
@@ -10,7 +11,7 @@ import { confirmFirst } from "../../../components/rides/confirm";
 import { StateMessage } from "../../../components/StateScreen";
 import { InvitationCard } from "../../../components/trusted/InvitationCard";
 import { Body, Busy, Button, ErrorText, Screen } from "../../../components/ui";
-import { cancelInvitation, leaveFamily, setTrustedAdultStatus } from "../../../rides/api";
+import { cancelInvitation, leaveFamily, listTrustedAdults, setTrustedAdultStatus } from "../../../rides/api";
 import { accessEndLine, mayDoLine, trustedStatusLabel } from "../../../rides/format";
 import { useTrustedAction } from "../../../rides/useTrustedAction";
 import { useSession } from "../../../session/SessionProvider";
@@ -31,20 +32,33 @@ function TrustedList() {
   const router = useRouter();
   const { communityId } = useSession();
   // The route is about the community in the header, so with none there's nothing to ask.
-  const { data, problem, loading, load, put } = useLoad<TrustedAdultsResponse>(
-    communityId ? "/api/v1/trusted-adults" : null,
-    { onFocus: true },
-  );
+  const { data, problem, loading, load, put } = useLoad(communityId ? listTrustedAdults : null, { onFocus: true });
   const { run, busy, words } = useTrustedAction();
   const waiting = busy || loading;
+
+  // A write that another screen sent, or this one before it was closed and opened
+  // again, may land after the list was read. So it's read again when that one ends.
+  const sentHere = useRef(false);
+  const wasBusy = useRef(busy);
+  useEffect(() => {
+    if (wasBusy.current && !busy) {
+      if (!sentHere.current) void load();
+      sentHere.current = false;
+    }
+    wasBusy.current = busy;
+  }, [busy, load]);
 
   const send = async (
     action: string,
     body: unknown,
     call: (key: string, communityId: string | null) => Promise<TrustedAdultsResponse>,
   ) => {
+    sentHere.current = true;
+    const outcome = await run(action, body, call, put);
+    // Nothing was sent, so what ends next is somebody else's.
+    if (outcome === "busy") sentHere.current = false;
     // After a failure the list may not be true any more, such as when an answer was lost.
-    if ((await run(action, body, call, put)) === "failed") await load();
+    if (outcome === "failed") await load();
   };
 
   const setStatus = (id: string, status: "active" | "paused" | "revoked") =>

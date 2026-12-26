@@ -14,9 +14,10 @@ type Props<T> = {
   /** Undefined when nothing is picked. */
   value: T | undefined;
   onChange: (value: T) => void;
+  disabled?: boolean;
 };
 
-export function Choices<T extends string | number | null>({ name, label, options, value, onChange }: Props<T>) {
+export function Choices<T extends string | number | null>({ name, label, options, value, onChange, disabled = false }: Props<T>) {
   const colors = useColors();
   return (
     <View testID={`choices-${name}`} style={styles.group}>
@@ -29,9 +30,15 @@ export function Choices<T extends string | number | null>({ name, label, options
               key={String(option.value)}
               accessibilityRole="button"
               accessibilityLabel={option.spoken ?? option.label}
-              accessibilityState={{ selected: picked }}
+              accessibilityState={{ selected: picked, disabled }}
+              disabled={disabled}
               onPress={() => onChange(option.value)}
-              style={[styles.choice, { borderColor: colors.accent }, picked && { backgroundColor: colors.accent }]}
+              style={[
+                styles.choice,
+                { borderColor: colors.accent },
+                picked && { backgroundColor: colors.accent },
+                disabled && styles.disabled,
+              ]}
             >
               <Text style={[styles.text, { color: picked ? colors.onAccent : colors.title }]}>{option.label}</Text>
             </Pressable>
@@ -48,4 +55,5 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   choice: { minHeight: 44, minWidth: 44, borderWidth: 1, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 10, justifyContent: "center" },
   text: { fontSize: 17, fontWeight: "600", textAlign: "center" },
+  disabled: { opacity: 0.5 },
 });

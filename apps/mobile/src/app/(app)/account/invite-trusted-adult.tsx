@@ -1,6 +1,6 @@
 // Inviting a trusted adult by email. What's typed lives in this screen only, so it's
 // gone when the screen closes, the app locks or another community is picked.
-import { useRouter } from "expo-router";
+import { Stack, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { AccessibilityInfo } from "react-native";
 
@@ -27,7 +27,7 @@ const MAY_DO = [
 const END_WORDS = { add: "addEndDate", label: "accessEndsLabel", remove: "removeEndDate" } as const;
 
 /** Where the end picker starts: far enough off that a stray tap doesn't end access within the hour. */
-const inAMonth = () => new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+const inAMonth = (now: Date) => new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
 
 /** What the server answered. When the email failed, nobody has been told about `invitation`. */
 type Result = { emailSent: boolean; invitation: Invitation | undefined };
@@ -44,6 +44,8 @@ function InviteForm() {
   const [picked, setPicked] = useState<string[]>([]);
   const [result, setResult] = useState<Result | null>(null);
   const [cancelled, setCancelled] = useState(false);
+  /** The invitation itself is out. Leaving now would lose what came of it. */
+  const [sending, setSending] = useState(false);
   const end = usePickupTime(inAMonth, { mustBeLater: true });
 
   // Their own children, never one they only help with.
@@ -78,12 +80,14 @@ function InviteForm() {
       endsAt: ends.at,
     };
     setCancelled(false);
+    setSending(true);
     await run("invite", input, (key, communityId) => inviteTrustedAdult(input, key, communityId), (answer) => {
       // The one just made is the newest.
       const [newest] = [...answer.invitations].sort((a, b) => b.sentAt.localeCompare(a.sentAt));
       setEmail("");
       setResult({ emailSent: answer.emailSent, invitation: newest });
     });
+    setSending(false);
   };
 
   const cancel = (id: string) =>
@@ -92,10 +96,14 @@ function InviteForm() {
       setCancelled(true);
     });
 
+  // Both ways back are held while it's sent, which is 30 seconds at most.
+  const header = <Stack.Screen options={{ headerBackVisible: !sending, gestureEnabled: !sending }} />;
+
   if (result) {
     const { emailSent, invitation } = result;
     return (
       <Screen testID="invite-scroll" top>
+        {header}
         {!emailSent ? (
           <>
             <ErrorText message={t("emailNotSent")} />
@@ -120,12 +128,14 @@ function InviteForm() {
 
   return (
     <Screen testID="invite-scroll" top>
+      {header}
       {cancelled ? <Body>{t("invitationCancelled")}</Body> : null}
       <Body>{t("inviteHow")}</Body>
       <Field
         label={t("theirEmail")}
         value={email}
         onChangeText={setEmail}
+        editable={!busy}
         maxLength={320}
         keyboardType="email-address"
         autoCapitalize="none"
@@ -135,7 +145,13 @@ function InviteForm() {
         autoComplete="off"
         textContentType="none"
       />
-      <Field label={t("relationshipOptional")} value={relationship} onChangeText={setRelationship} maxLength={80} />
+      <Field
+        label={t("relationshipOptional")}
+        value={relationship}
+        onChangeText={setRelationship}
+        editable={!busy}
+        maxLength={80}
+      />
       <Title>{t("mayLabel")}</Title>
       {MAY_DO.map(([field, key]) => (
         <SwitchRow
@@ -143,6 +159,7 @@ function InviteForm() {
           label={t(key)}
           on={Boolean(scopes[field])}
           onPress={() => setScopes((now) => ({ ...now, [field]: !now[field] }))}
+          disabled={busy}
         />
       ))}
       <Choices
@@ -154,6 +171,7 @@ function InviteForm() {
         ]}
         value={childScope}
         onChange={setChildScope}
+        disabled={busy}
       />
       {childScope !== "selected" ? null : !overview ? (
         <RidesProblem state={state} onRetry={() => void refresh()} />
@@ -168,10 +186,11 @@ function InviteForm() {
             onPress={() =>
               setPicked((now) => (now.includes(child.id) ? now.filter((id) => id !== child.id) : [...now, child.id]))
             }
+            disabled={busy}
           />
         ))
       )}
-      <PickupTime {...end.field} words={END_WORDS} format={dateAndTime} />
+      <PickupTime {...end.field} disabled={busy} words={END_WORDS} format={dateAndTime} />
       <ErrorText message={end.passed ? t("endDatePassed") : words} />
       {missing ? <Body>{t(missing)}</Body> : null}
       <Busy busy={busy} />

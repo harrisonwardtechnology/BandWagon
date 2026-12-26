@@ -21,10 +21,10 @@ import { useSession } from "../../../../session/SessionProvider";
 import { t } from "../../../../strings";
 
 /** Where the picker starts: the time the family asked for, or else the event's, at noon on an all-day one's day. */
-function startFor(request: RideOverview["openRequests"][number] | undefined) {
+function startFor(request: RideOverview["openRequests"][number] | undefined, now: Date) {
   const asked = request?.requestedPickupAt;
   const startsAt = asked ?? request?.eventStartsAt;
-  return startingPickup(startsAt ? { startsAt, allDay: !asked && Boolean(request?.eventAllDay) } : undefined);
+  return startingPickup(startsAt ? { startsAt, allDay: !asked && Boolean(request?.eventAllDay) } : undefined, now);
 }
 
 function OfferForm({ id }: { id: string }) {
@@ -35,7 +35,7 @@ function OfferForm({ id }: { id: string }) {
   /** Null until one is picked, and until then it's what the driver's profile says. */
   const [picked, setPicked] = useState<number | null>(null);
   const [note, setNote] = useState("");
-  const time = usePickupTime(() => startFor(request));
+  const time = usePickupTime((now) => startFor(request, now));
   const seats = picked ?? overview?.driver.seatCapacity ?? 1;
 
   const offer = async () => {

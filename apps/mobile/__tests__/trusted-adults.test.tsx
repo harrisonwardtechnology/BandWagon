@@ -7,6 +7,7 @@ import type { TrustedAdultsResponse } from "../src/api/types";
 import { dateAndTime, mayDoLabel, trustedStatusLabel } from "../src/rides/format";
 import { t } from "../src/strings";
 import { overview } from "../test-support/rides";
+import { nodes, type Node } from "../test-support/tree";
 import openapi from "./fixtures/openapi.json";
 
 const mockStore = new Map<string, string>();
@@ -604,4 +605,92 @@ test("a failed email is never called sent, even with no invitation to show", asy
   await pressForm(t("sendInvitation"));
   expect(await form().findByText(t("emailNotSent"))).toBeTruthy();
   expect(screen.queryByText(/Invitation Sent|We Emailed/, { includeHiddenElements: true })).toBeNull();
+});
+
+// ---- Lost Answers and Screens Left Early ----
+
+test("trying again after a lost answer sends the same end and the same key", async () => {
+  await openForm();
+  await fill();
+  await pressForm(t("addEndDate"));
+  let giveUp!: (error: Error) => void;
+  write = () => new Promise<Reply>((_, reject) => (giveUp = reject));
+  await pressForm(t("sendInvitation"));
+  const { endsAt } = sent[0].body as { endsAt: string };
+  // The answer is given up on minutes later, and the form draws again.
+  jest.setSystemTime(Date.now() + 5 * 60_000);
+  await act(async () => giveUp(new TypeError("Network request failed")));
+  await form().findByText(t("youAreOffline"));
+  write = invited(true);
+  // The date on screen hasn't moved either.
+  expect(form().getByText(dateAndTime(endsAt))).toBeTruthy();
+  await pressForm(t("sendInvitation"));
+  await form().findByRole("header", { name: t("invitationSent") });
+  expect(sent[1].body).toEqual(sent[0].body);
+  expect(sent[1].key).toBe(sent[0].key);
+});
+
+test.each(["closed and opened again", "left open"])("a change still out when the list is %s is read once it lands", async (how) => {
+  await openList();
+  await list().findByRole("header", { name: "Gran Sample" });
+  const finish = held();
+  await pressList(named("pauseNamed", "Gran Sample"));
+  if (how !== "left open") {
+    await act(async () => router.back());
+    await fireEvent.press(screen.getByRole("button", { name: t("trustedAdults") }));
+    await list().findByRole("button", { name: named("pauseNamed", "Gran Sample") });
+  }
+  const reads = listReads;
+  lists = { ...lists, trustedAdults: [{ ...GRAN, status: "paused" }, NANNY] };
+  await finish(ok(lists));
+  await waitFor(() => expect(list().getByRole("button", { name: named("resumeNamed", "Gran Sample") })).toBeTruthy());
+  // The screen that sent it already has the answer.
+  expect(listReads).toBe(how === "left open" ? reads : reads + 1);
+});
+
+/** What the iPhone is told about going back from the invite screen. */
+function back() {
+  const all = nodes(screen.container as unknown as Node);
+  const holds = (node: Node) =>
+    node.children.some(
+      (child) => typeof child !== "string" && child.type === "RNSScreenStackHeaderConfig" && child.props.title === t("inviteTrustedAdult"),
+    );
+  const stackScreen = all.find((node) => node.type === "RNSScreen" && nodes(node).some(holds))!;
+  const header = all.filter((node) => node.type === "RNSScreenStackHeaderConfig" && node.props.title === t("inviteTrustedAdult"))[0];
+  const inner = nodes(stackScreen).filter((node) => node.type === "RNSScreen");
+  return { button: !header.props.hideBackButton, swipe: inner.at(-1)!.props.gestureEnabled !== false };
+}
+
+test.each([
+  ["works", () => invited(true)()],
+  ["fails", () => problem(400, "bad_request", "No.")],
+])("there is no going back while an invitation is being sent, until it %s", async (_how, reply) => {
+  await openForm();
+  await fill();
+  expect(back()).toEqual({ button: true, swipe: true });
+  const finish = held();
+  await pressForm(t("sendInvitation"));
+  expect(back()).toEqual({ button: false, swipe: false });
+  await finish(reply());
+  await waitFor(() => expect(back()).toEqual({ button: true, swipe: true }));
+});
+
+test("nothing on the form changes while it is being sent", async () => {
+  await openForm();
+  await fill();
+  await pressForm(t("addEndDate"));
+  const finish = held();
+  await pressForm(t("sendInvitation"));
+  const approve = () => form().getByRole("switch", { name: t("mayApproveRides") });
+  expect(approve().props.accessibilityState).toEqual({ checked: false, disabled: true });
+  await toggle(t("mayApproveRides"));
+  expect(approve().props.accessibilityState.checked).toBe(false);
+  await pressForm(t("chosenChildrenChoice"));
+  expect(form().queryByRole("switch", { name: "Test Child" })).toBeNull();
+  expect(emailField().props.editable).toBe(false);
+  expect(form().getByLabelText(t("relationshipOptional")).props.editable).toBe(false);
+  expect(form().getByTestId("ends-picker").props.disabled).toBe(true);
+  await pressForm(t("removeEndDate"));
+  expect(form().getByTestId("ends-picker")).toBeTruthy();
+  await finish(invited(true)());
 });

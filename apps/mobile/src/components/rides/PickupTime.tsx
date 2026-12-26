@@ -9,15 +9,17 @@ import { t, type StringKey } from "../../strings";
 import { Body, Button, useColors } from "../ui";
 
 /**
- * `start` is where the picker sits until a time is picked. With `mustBeLater`, the
- * minute that is now counts as passed.
+ * `start` is where the picker sits until a time is picked, worked out from `now`:
+ * the moment the time was added, so it stays put while the form is open and a second
+ * try sends the same one. With `mustBeLater`, the minute that is now counts as passed.
  */
-export function usePickupTime(start: () => Date | null, { mustBeLater = false } = {}) {
+export function usePickupTime(start: (now: Date) => Date | null, { mustBeLater = false } = {}) {
   const [timed, setTimed] = useState(false);
   /** Null until one is picked. */
   const [picked, setPicked] = useState<Date | null>(null);
   const [passed, setPassed] = useState(false);
-  const value = timed ? (picked ?? start()) : null;
+  const [since, setSince] = useState(() => new Date());
+  const value = timed ? (picked ?? start(since)) : null;
   const clearPassed = () => setPassed(false);
 
   return {
@@ -25,7 +27,10 @@ export function usePickupTime(start: () => Date | null, { mustBeLater = false } 
     field: {
       timed,
       value,
-      onAdd: () => setTimed(true),
+      onAdd: () => {
+        setSince(new Date());
+        setTimed(true);
+      },
       onPick: (at: Date) => {
         clearPassed();
         setPicked(at);
@@ -37,7 +42,11 @@ export function usePickupTime(start: () => Date | null, { mustBeLater = false } 
       },
     },
     passed,
-    clearPassed,
+    /** For when what the start follows is chosen anew, such as another event. */
+    restart: () => {
+      clearPassed();
+      setSince(new Date());
+    },
     /** What to send, with no `at` when no time was added. Null when the time has passed, which also sets `passed`. */
     check(): { at: string | undefined } | null {
       const at = value ? pickupIso(value) : undefined;
@@ -56,14 +65,24 @@ const PICKUP: { add: StringKey; label: StringKey; remove: StringKey } = {
 };
 
 type Props = ReturnType<typeof usePickupTime>["field"] & {
+  disabled?: boolean;
   words?: typeof PICKUP;
   /** How the picked time reads above the picker. */
   format?: (iso: string) => string;
 };
 
-export function PickupTime({ timed, value, onAdd, onPick, onRemove, words = PICKUP, format = rideDayAndTime }: Props) {
+export function PickupTime({
+  timed,
+  value,
+  onAdd,
+  onPick,
+  onRemove,
+  disabled,
+  words = PICKUP,
+  format = rideDayAndTime,
+}: Props) {
   const colors = useColors();
-  if (!timed) return <Button label={t(words.add)} onPress={onAdd} plain />;
+  if (!timed) return <Button label={t(words.add)} onPress={onAdd} disabled={disabled} plain />;
   if (!value) return null;
   return (
     <>
@@ -73,11 +92,12 @@ export function PickupTime({ timed, value, onAdd, onPick, onRemove, words = PICK
         mode="datetime"
         display="inline"
         value={value}
+        disabled={disabled}
         minimumDate={new Date()}
         accentColor={colors.accent}
         onValueChange={(_change, at) => onPick(at)}
       />
-      <Button label={t(words.remove)} onPress={onRemove} plain />
+      <Button label={t(words.remove)} onPress={onRemove} disabled={disabled} plain />
     </>
   );
 }

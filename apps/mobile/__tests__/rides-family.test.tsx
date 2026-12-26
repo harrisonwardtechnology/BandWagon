@@ -453,6 +453,32 @@ describe("asking for a ride", () => {
     expect(picker().props.minimumDate.getTime()).toBeLessThan(value.getTime());
   });
 
+  test("trying again after a lost answer keeps the default time, the body and the key", async () => {
+    // Today's event has no time left, so the default is the next five minutes.
+    const day = noon(0);
+    const stored = new Date(Date.UTC(day.getFullYear(), day.getMonth(), day.getDate())).toISOString();
+    now = overview({ people: [PARENT], events: [event("Today's Contest", stored, { allDay: true })] });
+    await askForm();
+    const at = (minute: number, second: number) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), 13, minute, second);
+    jest.setSystemTime(at(4, 50));
+    await choose("event", "Today's Contest");
+    await press(t("addPickupTime"));
+    write = () => {
+      throw new TypeError("Network request failed");
+    };
+    await press(t("askForRide"));
+    await screen.findByText(t("youAreOffline"));
+    jest.setSystemTime(at(5, 20));
+    // The overview is read again, as after coming back to the app.
+    await act(() => refreshRides("north"));
+    write = answer({});
+    await press(t("askForRide"));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[0].body).toMatchObject({ requestedPickupAt: at(5, 0).toISOString() });
+    expect(sent[1].body).toEqual(sent[0].body);
+    expect(sent[1].key).toBe(sent[0].key);
+  });
+
   test("never sends a pickup time that has passed", async () => {
     await askForm(/Band Practice/);
     await choose("rider", "Test Parent");

@@ -73,7 +73,7 @@ function AskForm({ startEventId, startDirection }: Start) {
   // Still an event's direction while the event is being chosen again.
   const going = direction === null ? (eventId === null ? "other" : "to_event") : direction;
   // It follows the event until a time is picked.
-  const time = usePickupTime(() => (eventId === undefined ? null : startingPickup(event)));
+  const time = usePickupTime((now) => (eventId === undefined ? null : startingPickup(event, now)));
 
   const ask = async () => {
     if (!rider || eventId === undefined || !going) return;
@@ -115,7 +115,7 @@ function AskForm({ startEventId, startDirection }: Start) {
             ]}
             value={eventId}
             onChange={(id) => {
-              time.clearPassed();
+              if (id !== eventId) time.restart();
               setEventId(id);
             }}
           />
