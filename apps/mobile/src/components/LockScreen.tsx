@@ -1,5 +1,5 @@
-// What hides the account: the Face ID lock, and a blank cover while the app
-// isn't active so the app switcher shows nothing. Both go in a full window
+// What hides the account: the Face ID lock, and a cover with only the app's name
+// while the app isn't active, for the app switcher to show. Both go in a full window
 // overlay, which sits above sheets and modals as well as screens.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, AppState, StyleSheet, View } from "react-native";

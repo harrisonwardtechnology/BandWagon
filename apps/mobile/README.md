@@ -4,7 +4,7 @@
 
 The native iPhone app for BandWagon, for parents, kids and drivers. Community admin stays on the website.
 
-**Status:** Phase 2. You can sign in with a passkey or with a code sent by email or text. Signed in, there are five tabs. Home shows the next event, your next ride and your open requests, and you can switch communities. Account has your phones, passkeys, the Face ID lock, your data and account deletion, About and Sign Out. Rides, Ride Pass and Alerts say they're coming in later phases. Screenshots get added here in Phase 2, when there are real screens to show.
+**Status:** Phase 2. You can sign in with a passkey or with a code sent by email or text. Signed in, there are five tabs. Home shows the next event, your next ride and your open requests, and you can switch communities. Account has your phones, passkeys, the Face ID lock, your data and account deletion, About and Sign Out. Rides, Ride Pass and Alerts say they're coming in later phases. There are no screenshots yet, because the app has not run on a real iPhone.
 
 ## Where Things Are
 
@@ -38,6 +38,8 @@ npm run typecheck
 npm test
 ```
 
+The type check runs twice: the app without Node's types, because the iPhone has no Node, then the tests with them (`__tests__/tsconfig.json`). Expo's own types let any member of `process` through, so `__tests__/node-globals.test.ts` allows only `process.env`.
+
 ## App Attest
 
 The server only takes sign-in requests from a real copy of the app. Wrap each one in `withAttestRetry` from `src/integrity/attest.ts`, and send the same body text that was signed:
@@ -64,7 +66,7 @@ The Keychain outlives deleting the app. `clearIfFreshInstall()` in `src/session/
 
 `src/app/_layout.tsx` decides which screens exist: signed in gets the tabs in `src/app/(app)/`, anyone else gets `src/app/(auth)/`.
 
-- **Passkey.** `signInWithPasskey()` in `src/auth/passkey.ts` hands the server's options to the iPhone's passkey sheet. Closing the sheet shows nothing.
+- **Passkey.** `signInWithPasskey()` in `src/auth/passkey.ts` hands the server's options to the iPhone's passkey sheet. Closing the sheet shows nothing. When Face ID isn't set up, or is off for BandWagon, `react-native-passkeys` fails before any sheet, and the message says to turn it on or use a code.
 - **Code.** `src/auth/code.ts` asks for a code and trades it for a token. For 10 minutes the Keychain also holds the pending challenge's ID and when it was issued, so reopening the app returns to the code screen. The address and the code are never stored.
 - **Messages.** `src/auth/message.ts` gives every refused code or passkey the same words, so a screen never shows whether an address has an account. A refused app check, after its one retry, says to update the app instead.
 - **Adding a Passkey.** After a code sign-in the app offers it once. The server allows it for 10 minutes after sign-in.
@@ -75,7 +77,7 @@ The server only takes `label` and `appVersion` about the phone, and the label is
 
 `src/app/(app)/_layout.tsx` sets up the iPhone's own tab bar (Expo Router's `NativeTabs`) with SF Symbols: Home, Rides, Pass, Alerts and Account. `src/app/index.tsx` sends a signed-in person from `/` to `/home`.
 
-- **Home.** `useDashboard()` in `src/home/dashboard.ts` asks `GET /api/v1/dashboard` for the community on screen and drops an answer for any other. Pull down to ask again, which also reloads your communities with `reload()` from the session. With no community, **Check Again** does the same. Nothing from it is saved on the phone. The answer's fields aren't in the OpenAPI document, so the `Dashboard` type follows `apps/web/src/lib/product.ts` and no test compares them.
+- **Home.** `useDashboard()` in `src/home/dashboard.ts` asks `GET /api/v1/dashboard` for the community on screen and drops an answer for any other. It asks again when the app comes back from the background, after any unlock. Pull down to ask again, which also reloads your communities with `reload()` from the session. With no community, **Check Again** does the same. Nothing from it is saved on the phone. The answer's fields aren't in the OpenAPI document, so the `Dashboard` type follows `apps/web/src/lib/product.ts` and no test compares them.
 - **Open Requests.** The count uses the same statuses as the website's home: `open`, `pending_approval` and `matched`.
 - **Communities.** The header button opens a sheet of your other communities. With one community there's no button.
 - **Colors.** `communityColors()` in `src/theme.ts` puts white or navy on the community's color, whichever reads better. Under 4.5 to 1 it uses navy and gold. Only the Home header uses it.
@@ -85,17 +87,18 @@ The server only takes `label` and `appVersion` about the phone, and the label is
 
 The screens are in `src/app/(app)/account/`, under the iPhone's own header with its Back button.
 
-- **Your Phones.** `GET /api/v1/devices`. The one you're using says "This iPhone". **Remove** asks first, and removing this iPhone signs it out. An alert left open across a lock does nothing.
+- **Your Phones.** `GET /api/v1/devices`. Each shows when it was last used. The one you're using says "This iPhone". **Remove** asks first, and removing this iPhone signs it out. An alert left open across a lock does nothing.
 - **Passkeys.** Adds a passkey to this iPhone. The server allows it for 10 minutes after sign-in.
 - **Download My Data.** `src/account/export.ts` writes the export to a JSON file in the cache folder, opens the share sheet and deletes the file, even if sharing fails. A file left behind by a closed app is deleted at the next start. It's never logged. If the app locks or signs out before the share sheet opens, nothing is shared.
 - **Delete My Account.** Shows what blocks deletion, or takes the phrase `DELETE MY ACCOUNT`. A scheduled deletion shows its date and **Cancel Deletion**. A blocked one lists why and gives the date as the next try. One being processed can't be cancelled.
-- **About.** Version and build, who built it, and Privacy and Terms on the build's server, opened in the browser.
+- **About.** Version and build, the server when it isn't `bandwagon.club`, who built it, and Privacy and Terms on the build's server, opened in the browser.
 
 ## Face ID Lock and the Privacy Cover
 
-- **The setting.** Turning it on takes a successful Face ID. `src/session/lock.ts` keeps it in the Keychain.
-- **When It Locks.** At start, and on coming back after 60 seconds or more in the background. `LockScreen` has **Try Again** and **Sign Out**, and signing out needs no unlock. iOS offers the passcode if Face ID keeps failing.
-- **The Cover.** Whether the lock is on or not, a blank cover is drawn while the app isn't active, so the app switcher shows nothing.
+- **The setting.** Turning it on or off takes a successful Face ID. `src/session/lock.ts` keeps it in the Keychain.
+- **When It Locks.** At start, and on coming back after 60 seconds or more away, counted from when the app stopped being in front, in case iOS stops it before it hears about the background. `LockScreen` has **Try Again** and **Sign Out**, and signing out needs no unlock. iOS offers the passcode if Face ID keeps failing.
+- **While Locked.** `authedRequest()` and Download My Data refuse to start. Only the session's own load and sign-out, which use `sessionRequest()`, go through.
+- **The Cover.** Whether the lock is on or not, a cover with only the app's name is drawn while the app isn't active, for the app switcher to show. It's skipped while one of the app's own system sheets is open. How the app switcher really looks is unproven until the [Test Run](../../docs/mobile/PHASE-2-TEST-RUN.md).
 - **System Sheets.** The passkey and Face ID prompts make the app "inactive". Wrap any call that opens a system sheet in `withSystemSheet()` from `src/session/sheets.ts`, so the cover doesn't draw over it. The cover still draws if the app goes to the background.
 - **Above Everything.** Both use `FullWindowOverlay` from `react-native-screens`, so they sit over sheets and modals too. Jest can't show how that looks. It needs a check on a real iPhone.
 
@@ -105,8 +108,8 @@ The screens are in `src/app/(app)/account/`, under the iPhone's own header with 
 
 - **Cleaning.** `scrub()` removes email addresses, phone numbers, street addresses, runs of 20 or more token characters, six digit codes and quoted words with a space in them. A name that isn't quoted can't be recognized, so never put anything from the server or a person into an error's message.
 - **Limits.** At most 5 a minute. Offline, signed out, too many tries and unavailable are normal and aren't reported. A report that can't be sent is dropped.
-- **Who It Counts Against.** The sign-in token, or else the App Attest key's ID. With neither, nothing is sent.
-- **When.** `ErrorBoundary` in `src/components/ErrorBoundary.tsx` reports a screen that breaks while drawing, and shows **Something Went Wrong** with **Try Again**. It sits under the lock.
+- **Who It Counts Against.** The sign-in token, and the App Attest key's ID for when the server no longer takes the token. With neither, nothing is sent.
+- **When.** A failure a screen shows only as "Something went wrong" is reported by `useFailureWords()` in `src/reporting/useFailureWords.ts`, which gives the words to show. Use it wherever a screen catches a failure. `ErrorBoundary` in `src/components/ErrorBoundary.tsx` reports a screen that breaks while drawing, and shows **Something Went Wrong** with **Try Again**. It sits under the lock.
 
 ## Accessibility
 
