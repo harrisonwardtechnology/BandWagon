@@ -296,6 +296,15 @@ test("Sign In, the code screen and the passkey offer", async () => {
   sweep();
 });
 
+test("Sign In after a sign-out the server didn't hear", async () => {
+  await home();
+  await go("/account");
+  routes["/api/v1/session"] = routes["/api/v1/devices/current/push-token"] = offline;
+  await press(t("signOut"));
+  await screen.findByText(t("signOutUnheardTitle"));
+  sweep();
+});
+
 test("an iPhone that can't pass the app check", async () => {
   mockStore.delete("bandwagon.sessionToken");
   mockSupported = false;
@@ -378,8 +387,18 @@ async function alertsTab(shows: string) {
   await header(shows);
 }
 
-test("Alerts before the person was asked", async () => {
+/** Like the real server: once told to forget the token, it says alerts are off. */
+const forgetsToken = () => {
+  routes["/api/v1/devices/current/push-token"] = () => {
+    routes["/api/v1/alert-settings"] = () => ok({ ...ALERTS, thisPhone: { alertsOn: false } });
+    return ok({ device: {} });
+  };
+};
+
+test("Alerts before the person was asked, with its switches and recent alerts", async () => {
   await alertsTab(t("alertsIntroTitle"));
+  await screen.findByRole("switch", { name: t("switchEmail") });
+  await header("Driver Update");
   sweep();
 });
 
@@ -395,9 +414,20 @@ test.each(["granted", "undetermined"] as const)("Alerts with no community, permi
   sweep();
 });
 
-test("Alerts turned off in Settings", async () => {
+test("Alerts turned off in Settings, with its switches and recent alerts", async () => {
+  iphone.permission = "denied";
+  forgetsToken();
+  await alertsTab(t("alertsDeniedTitle"));
+  await screen.findByRole("switch", { name: t("switchEmail") });
+  await header("Driver Update");
+  expect(screen.queryByText(t("alertsMayStillCome"))).toBeNull();
+  sweep();
+});
+
+test("Alerts turned off with the server not told", async () => {
   iphone.permission = "denied";
   await alertsTab(t("alertsDeniedTitle"));
+  await screen.findByText(t("alertsMayStillCome"));
   sweep();
 });
 
@@ -408,6 +438,7 @@ test("Alerts on, with its switches, a test sent and recent alerts, then switched
   await press(t("sendTestAlert"));
   await screen.findByText(t("testAlertSent"));
   sweep();
+  forgetsToken();
   await fireEvent.press(screen.getByRole("switch", { name: t("alertsThisPhone") }));
   await header(t("alertsOffTitle"));
   sweep();

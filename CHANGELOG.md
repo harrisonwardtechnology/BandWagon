@@ -4,7 +4,8 @@
 
 ### BandWagon for iPhone: Alerts in the App
 
-- **Turn Alerts On in the App.** The Alerts tab says what alerts are for, and iOS is only asked when you tap Turn On Alerts. You can send a test, switch alerts off for this iPhone, choose what you get and see recent alerts. If alerts are off in iOS Settings, the tab says so and opens Settings.
+- **Turn Alerts On in the App.** The Alerts tab says what alerts are for, and iOS is only asked when you tap Turn On Alerts. You can send a test, switch alerts off for this iPhone, choose what you get and see recent alerts. If alerts are off in iOS Settings, the tab says so and opens Settings. Email, texts and recent alerts are there either way.
+- **Off Means Off.** If the server hasn't heard that alerts are off for this iPhone, the tab tells it again, or says so with Try Again. If a sign-out can't reach the server, Sign In says what's left to do.
 - **A Tap Opens the Right Place.** A tapped alert switches to its community if needed and opens the screen it's about, after Face ID when the lock is on. An alert that arrives while the app is open refreshes your rides and doesn't move you.
 - **A Test Alert Guide.** The [Phase 4 Test Run](docs/mobile/PHASE-4-TEST-RUN.md) creates the Apple push key, sets it on staging and tries alerts on a real iPhone. It needs a new build. With no community, the Alerts tab, Rides and Trusted Adults now have the Check Again button their message asks for. Not yet tried on a real iPhone.
 

@@ -37,21 +37,33 @@ test.each(TYPES)("%s for a community the person isn't in opens Home", (t) => {
 });
 
 test.each(TYPES)("%s with no community, or something that isn't one, opens Home", (t) => {
-  for (const o of [undefined, 7, {}, [NORTH], true, "", "toString"]) expect(destinationFor({ t, o }, communities)).toEqual(HOME);
-  expect(destinationFor({ t }, communities)).toEqual(HOME);
+  for (const o of [7, {}, [NORTH], true, "", "toString"]) expect(destinationFor({ t, o }, communities)).toEqual(HOME);
 });
 
 test.each(TYPES.filter(([t]) => t !== "platform_test"))("%s that names no community opens Home", (t) => {
-  expect(destinationFor({ t, o: null }, communities)).toEqual(HOME);
+  for (const alert of [{ t, o: null }, { t, o: undefined }, { t }]) expect(destinationFor(alert, communities)).toEqual(HOME);
+});
+
+test("the server's word for the rest opens Home in its community", () => {
+  expect(destinationFor({ t: "other", o: SOUTH }, communities)).toEqual({ communityId: SOUTH, route: "/home" });
+});
+
+test("the server's word for the rest leaves the community alone when it names none the person is in", () => {
+  for (const o of [STRANGER, null, undefined, 7, {}, [NORTH], ""]) expect(destinationFor({ t: "other", o }, communities)).toEqual(HOME);
+  expect(destinationFor({ t: "other" }, communities)).toEqual(HOME);
+  expect(destinationFor({ t: "other", o: NORTH }, [])).toEqual(HOME);
 });
 
 test("the test alert is about the phone and never names a community, and it still opens Alerts", () => {
   // Exactly what the server's test-alert.ts sends.
   expect(destinationFor({ t: "platform_test", o: null }, communities)).toEqual({ communityId: null, route: "/alerts" });
   expect(destinationFor({ t: "platform_test", o: null }, [])).toEqual({ communityId: null, route: "/alerts" });
+  // The same, should the empty community be left out on the way.
+  expect(destinationFor({ t: "platform_test" }, communities)).toEqual({ communityId: null, route: "/alerts" });
+  expect(destinationFor({ t: "platform_test", o: undefined }, [])).toEqual({ communityId: null, route: "/alerts" });
 });
 
-test.each(["other", "", "credential_expiring", "RIDE_MATCHED", " ride_matched", "toString", "__proto__", "constructor", "hasOwnProperty"])(
+test.each(["", "Other", "credential_expiring", "RIDE_MATCHED", " ride_matched", "toString", "__proto__", "constructor", "hasOwnProperty"])(
   "the type %p opens Home and names no community",
   (t) => {
     expect(destinationFor({ t, o: NORTH }, communities)).toEqual(HOME);

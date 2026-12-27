@@ -322,10 +322,18 @@ describe("a tap while signed in and unlocked", () => {
     expect(path()).toBe("/pass");
   });
 
+  test("the server's word for the rest opens Home in its community", async () => {
+    await startOnHome();
+    await go("/pass");
+    await tap({ t: "other", o: SOUTH });
+    expect(path()).toBe("/home");
+    expect(inCommunity("South Team")).toBe(true);
+  });
+
   test.each([
     ["a community the person isn't in", { t: "ride_matched", o: STRANGER }],
     ["a type the app doesn't know", { t: "something_new", o: SOUTH }],
-    ["the server's word for the rest", { t: "other", o: SOUTH }],
+    ["the server's word for the rest, from a community the person isn't in", { t: "other", o: STRANGER }],
     ["nothing at all", {}],
     ["the wrong kinds of thing", { t: { a: 1 }, o: 7 }],
   ])("%s opens Home and switches nothing", async (_what, fields) => {

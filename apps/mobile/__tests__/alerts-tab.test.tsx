@@ -192,7 +192,7 @@ test("before the person was asked, it says what alerts are for and asks nothing 
   expect(words(t("alertsIntroText"))).toBeTruthy();
   expect(t("alertsIntroText")).toMatch(/never shows a name or an address/);
   expect(button("Turn On Alerts")).toBeTruthy();
-  expect(within(screen.getByTestId("alerts-scroll")).queryAllByRole("switch")).toHaveLength(0);
+  expect(screen.queryByRole("switch", { name: "Alerts on This iPhone" })).toBeNull();
   expect(button("Send a Test Alert")).toBeNull();
   expect(notifications.requestPermissionsAsync).not.toHaveBeenCalled();
 });
@@ -272,6 +272,52 @@ test("a change made in Settings shows on coming back", async () => {
   await change("active");
   await settle();
   expect(header("Alerts Are Turned Off in Settings")).toBeTruthy();
+});
+
+// ---- Settings Without the Permission ----
+
+describe.each(["undetermined", "denied"] as const)("with the permission %s", (permission) => {
+  beforeEach(() => {
+    iphone.permission = permission;
+  });
+
+  test("the switches and recent alerts are there, and a change is sent without asking for permission", async () => {
+    server.recent = [{ type: "driver_offer", channel: "email", status: "sent", at: AT }];
+    await open();
+    for (const [name, key] of SWITCHES) expect(checked(t(key))).toBe(server.settings[name]);
+    expect(header("Recent Alerts")).toBeTruthy();
+    expect(header("Ride Offer")).toBeTruthy();
+    await flip("Email");
+    expect(made("PUT", SETTINGS).map((call) => [call.body, call.community])).toEqual([[{ email: false }, "north"]]);
+    expect(checked("Email")).toBe(false);
+    expect(button("Send a Test Alert")).toBeNull();
+    expect(notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+    expect(notifications.getDevicePushTokenAsync).not.toHaveBeenCalled();
+  });
+
+  test("a refused change says the server's words", async () => {
+    routes[`PUT ${SETTINGS}`] = () => problem(429, "too_many_requests", "Too Many Changes. Wait a Minute.");
+    await open();
+    await flip("Email");
+    expect(words("Too Many Changes. Wait a Minute.")).toBeTruthy();
+  });
+
+  test("settings that can't load offer Try Again", async () => {
+    routes[`GET ${SETTINGS}`] = () => problem(503, "unavailable", "Not open.");
+    await open();
+    expect(header(t("notAvailable"))).toBeTruthy();
+    delete routes[`GET ${SETTINGS}`];
+    await press("Try Again");
+    expect(screen.getByRole("switch", { name: "Email" })).toBeTruthy();
+  });
+});
+
+test("a tab nobody has opened has no spinner in it", async () => {
+  await renderRouter("./src/app");
+  await screen.findByTestId("home-scroll");
+  await settle();
+  const tab = screen.getByTestId("alerts-scroll", { includeHiddenElements: true });
+  expect(within(tab).queryByLabelText(t("loading"), { includeHiddenElements: true })).toBeNull();
 });
 
 // ---- On ----
@@ -509,6 +555,115 @@ test("telling it again gives up after 10 seconds when Apple never answers", asyn
   await after(10_100);
   expect(words("Alerts Could Not Be Turned On. Try Again.")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Try Again" }).props.accessibilityState.disabled).toBe(false);
+});
+
+// ---- An "Off" the Server Hasn't Heard ----
+
+const OFF = "Alerts Are Off for This iPhone";
+const DENIED = "Alerts Are Turned Off in Settings";
+const MAY_STILL = "This iPhone May Still Get Alerts. Try Again.";
+const refuseDelete = () => {
+  routes[`DELETE ${PUSH_TOKEN}`] = () => problem(503, "unavailable", "Not open.");
+};
+
+test("switched off with the server not told, the tab says so, and Try Again tells it", async () => {
+  await open();
+  refuseDelete();
+  await flip("Alerts on This iPhone");
+  expect(words(MAY_STILL)).toBeTruthy();
+  expect(header(OFF)).toBeNull();
+  expect(checked("Alerts on This iPhone")).toBe(false);
+  // The switch's own, then one for the load after it.
+  expect(made("DELETE", PUSH_TOKEN)).toHaveLength(2);
+  await after(60_000);
+  expect(made("DELETE", PUSH_TOKEN)).toHaveLength(2);
+  await press("Try Again");
+  expect(made("DELETE", PUSH_TOKEN)).toHaveLength(3);
+  expect(words(MAY_STILL)).toBeTruthy();
+  delete routes[`DELETE ${PUSH_TOKEN}`];
+  await press("Try Again");
+  expect(made("DELETE", PUSH_TOKEN)).toHaveLength(4);
+  expect(header(OFF)).toBeTruthy();
+  expect(words(MAY_STILL)).toBeNull();
+  expect(button("Try Again")).toBeNull();
+});
+
+test("turned off in Settings with the server not told, the tab says so, and Try Again tells it", async () => {
+  await open();
+  refuseDelete();
+  iphone.permission = "denied";
+  await leaveAndReturn();
+  expect(header(DENIED)).toBeTruthy();
+  expect(words(MAY_STILL)).toBeTruthy();
+  expect(header(OFF)).toBeNull();
+  expect(made("DELETE", PUSH_TOKEN)).toHaveLength(1);
+  await after(60_000);
+  expect(made("DELETE", PUSH_TOKEN)).toHaveLength(1);
+  delete routes[`DELETE ${PUSH_TOKEN}`];
+  await press("Try Again");
+  expect(made("DELETE", PUSH_TOKEN)).toHaveLength(2);
+  expect(header(DENIED)).toBeTruthy();
+  expect(words(MAY_STILL)).toBeNull();
+  expect(button("Try Again")).toBeNull();
+  expect(notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+});
+
+test("a load repairs an off the server missed, with nothing to press", async () => {
+  await open();
+  let refusals = 1;
+  routes[`DELETE ${PUSH_TOKEN}`] = () => {
+    if (refusals-- > 0) return problem(503, "unavailable", "Not open.");
+    server.alertsOn = false;
+    return ok({ device: {} });
+  };
+  await flip("Alerts on This iPhone");
+  expect(header(OFF)).toBeTruthy();
+  expect(words(MAY_STILL)).toBeNull();
+});
+
+test("a server that says on after it took the off is told again", async () => {
+  await open();
+  await flip("Alerts on This iPhone");
+  expect(header(OFF)).toBeTruthy();
+  // Such as a slow PUT that landed after the DELETE.
+  server.alertsOn = true;
+  await leaveAndReturn();
+  expect(made("DELETE", PUSH_TOKEN)).toHaveLength(2);
+  expect(header(OFF)).toBeTruthy();
+});
+
+test("switched off with no network, nothing is claimed until the server answers", async () => {
+  await open();
+  const noNetwork = () => {
+    throw new TypeError("Network request failed");
+  };
+  routes[`DELETE ${PUSH_TOKEN}`] = noNetwork;
+  routes[`GET ${SETTINGS}`] = noNetwork;
+  await flip("Alerts on This iPhone");
+  expect(header(OFF)).toBeNull();
+  expect(header(t("youAreOffline"))).toBeTruthy();
+  routes = {};
+  await press("Try Again");
+  expect(header(OFF)).toBeTruthy();
+});
+
+test("while the server is being told of an off, the title is neutral", async () => {
+  await open();
+  let answer = () => {};
+  routes[`DELETE ${PUSH_TOKEN}`] = () =>
+    new Promise<Reply>((resolve) => {
+      answer = () => {
+        server.alertsOn = false;
+        resolve(ok({ device: {} }));
+      };
+    });
+  await flip("Alerts on This iPhone");
+  expect(header(CHECKING)).toBeTruthy();
+  expect(header(OFF)).toBeNull();
+  expect(words(MAY_STILL)).toBeNull();
+  await act(async () => answer());
+  await settle();
+  expect(header(OFF)).toBeTruthy();
 });
 
 // ---- What the Title May Claim ----

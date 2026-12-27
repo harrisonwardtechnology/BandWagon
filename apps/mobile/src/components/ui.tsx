@@ -80,6 +80,21 @@ export function ErrorText({ message }: { message: string | null }) {
   );
 }
 
+/** Something to know that isn't a failure, read out by VoiceOver when it appears. */
+export function Notice({ title, text }: { title: string; text: string }) {
+  const colors = useColors();
+  const words = `${title}. ${text}`;
+  useEffect(() => {
+    AccessibilityInfo.announceForAccessibility(words);
+  }, [words]);
+  return (
+    <View accessible accessibilityRole="alert" accessibilityLabel={words} style={[styles.notice, { borderColor: colors.body }]}>
+      <Text style={[styles.label, styles.centered, { color: colors.title }]}>{title}</Text>
+      <Text style={[styles.body, { color: colors.body }]}>{text}</Text>
+    </View>
+  );
+}
+
 export function Field({ label, ...props }: TextInputProps & { label: string }) {
   const colors = useColors();
   return (
@@ -152,6 +167,8 @@ const styles = StyleSheet.create({
   title: { fontSize: 28, fontWeight: "700", textAlign: "center" },
   body: { fontSize: 17, textAlign: "center" },
   field: { gap: 8 },
+  notice: { gap: 8, borderWidth: 1, borderRadius: 12, padding: 16 },
+  centered: { textAlign: "center" },
   label: { fontSize: 17, fontWeight: "600" },
   input: { minHeight: 44, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, fontSize: 17 },
   button: { minHeight: 44, minWidth: 44, borderRadius: 12, paddingHorizontal: 24, paddingVertical: 12, justifyContent: "center" },

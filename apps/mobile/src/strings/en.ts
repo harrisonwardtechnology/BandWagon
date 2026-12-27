@@ -15,6 +15,9 @@ export const strings = {
   notAvailable: "BandWagon Isn't Answering Right Now",
   signInToContinue: "Sign in to keep going.",
   signInTitle: "Sign In",
+  signOutUnheardTitle: "Signed Out on This iPhone",
+  signOutUnheardText:
+    "BandWagon Could Not Be Reached, So It Still Lists This iPhone as Signed In. To Finish, Sign In and Sign Out Again With a Connection, or Remove This iPhone Under Your Phones on the Website.",
   passkeyButton: "Sign In With a Passkey",
   addressLabel: "Email or Mobile Number",
   sendCode: "Send Me a Code",
@@ -245,6 +248,7 @@ export const strings = {
   alertsNoDevice: "Alerts Are Not Available on This Device",
   alertsThisPhone: "Alerts on This iPhone",
   alertsNotTurnedOn: "Alerts Could Not Be Turned On. Try Again.",
+  alertsMayStillCome: "This iPhone May Still Get Alerts. Try Again.",
   alertsNotReady: "Push alerts are not turned on for this community's server yet.",
   sendTestAlert: "Send a Test Alert",
   testAlertSent: "Sent. It Should Arrive in a Moment.",

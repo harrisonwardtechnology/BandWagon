@@ -5,14 +5,14 @@ import { readPending, requestCode } from "../../auth/code";
 import { endOffer } from "../../auth/offer";
 import { signInWithPasskey } from "../../auth/passkey";
 import { useAttempt } from "../../auth/useAttempt";
-import { Body, Busy, Button, ErrorText, Field, Screen, Title } from "../../components/ui";
+import { Body, Busy, Button, ErrorText, Field, Notice, Screen, Title } from "../../components/ui";
 import { integritySupported } from "../../integrity/attest";
 import { useSession } from "../../session/SessionProvider";
 import { t } from "../../strings";
 
 export default function SignIn() {
   const router = useRouter();
-  const { status, signIn } = useSession();
+  const { status, signIn, signOutUnheard } = useSession();
   const [address, setAddress] = useState("");
   const { busy, error, run } = useAttempt();
   const supported = integritySupported();
@@ -56,6 +56,7 @@ export default function SignIn() {
 
   return (
     <Screen testID="sign-in-scroll">
+      {signOutUnheard ? <Notice title={t("signOutUnheardTitle")} text={t("signOutUnheardText")} /> : null}
       <Title>{t("signInTitle")}</Title>
       <Button label={t("passkeyButton")} onPress={() => void withPasskey()} disabled={busy} />
       <Field

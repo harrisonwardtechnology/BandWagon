@@ -14,7 +14,7 @@ This guide follows the server's own checklist, [Before Apple Push Is Turned On](
 - Your iPhone, with Face ID and a passcode set up. A second iPhone is helpful. Only Bag 18 cannot be done without it.
 - Your Apple Developer sign-in, with the **Account Holder** or **Admin** role
 - Bitwarden, for the new key file
-- Your own mobile number, if it is already on the Family account, for the text in Bag 12
+- For the text in Bag 12 only: a verified mobile number that is already on the Family account. The website cannot add a mobile number to an account that already exists. If the account has none, mark Bag 12 **Not Tested**.
 - All five bags of the [Setup Guide](SETUP-GUIDE.md)
 - Your [Phase 3 Test Run](PHASE-3-TEST-RUN.md) setup: the two test addresses, the two test communities, **Sam Sample** and a driver who is set up
 - Access to Coolify, and a platform administrator sign-in on staging
@@ -151,13 +151,13 @@ Alerts in a web browser also hold back emails, so turn them off for both test ac
 ## Bag 5: Turn Alerts On
 
 1. On the Family iPhone, open the app. iOS should not have asked about notifications yet.
-2. Tap **Alerts**. Read the screen. It says **Know When Your Driver Is on the Way**.
-3. Turn on VoiceOver (**Settings**, **Accessibility**, **VoiceOver**), swipe through this screen, then turn VoiceOver off. You see this screen only once, so do it now.
+2. Tap **Alerts**. Read the screen. It says **Know When Your Driver Is on the Way**. Below **Turn On Alerts** are the switches for alerts, email and texts, then **Recent Alerts**.
+3. Turn on VoiceOver (**Settings**, **Accessibility**, **VoiceOver**), swipe through this screen, then turn VoiceOver off. **Turn On Alerts** is there only until you use it, so do it now.
 4. Tap **Turn On Alerts**, then **Allow** when iOS asks.
 5. Watch the title. It may say **Checking Alerts on This iPhone** for a moment.
 6. If you use a second iPhone, do steps 1, 2, 4 and 5 on it too.
 
-**Check:** iOS asked only after **Turn On Alerts**. The title ends at **Alerts Are On for This iPhone**, the switch **Alerts on This iPhone** is on, and there is a **Send a Test Alert** button. In step 3 VoiceOver spoke the heading, the words under it and **Turn On Alerts** as a button.
+**Check:** iOS asked only after **Turn On Alerts**. The title ends at **Alerts Are On for This iPhone**, the switch **Alerts on This iPhone** is on, and there is a **Send a Test Alert** button. In step 3 VoiceOver spoke the heading, the words under it, **Turn On Alerts** as a button, and each switch with its name and whether it is on.
 
 **What This Proves:** A TestFlight build gets a token from Apple's Production service, and the server takes it.
 
@@ -245,7 +245,7 @@ The server's checklist asks for this. A text needs a verified mobile number on t
 1. In the Family window, open `https://staging.bandwagon.club/notifications` and find **Text Messages**.
 2. If it says "Add and verify a mobile number on your account to get ride texts.", stop here and mark this bag **Not Tested**. The website has no screen that adds a number to an account you already have. Tell Claude.
 3. Tick the box beside the words about texts, then choose **Save Text Message Setting**. It should say "Text messages are on." If the box is already ticked, leave it.
-4. In Coolify, check your mobile number is in `SANDBOX_ALLOWED_PHONES`. If you add it, deploy staging again.
+4. In Coolify, check your mobile number is in `SANDBOX_ALLOWED_PHONES`. It must start with `+` and the country code, written like `+12145550100`. If you add or change it, deploy staging again.
 5. Back in the Family window, open **Settings**, then **Notifications**. Set **Organization** to the first community. Check **SMS / RCS** is ticked, and untick **SMS Only For Critical Events**. It saves by itself.
 6. On the Family iPhone, turn off **Alerts on This iPhone**.
 7. On your PC, **send an offer**, then **accept it**. Watch your phone's messages for two minutes.
@@ -262,9 +262,9 @@ The server's checklist asks for this. A text needs a verified mobile number on t
 3. Read the screen.
 4. On your PC, **send an offer**.
 5. On the iPhone, tap **Open Settings**. Turn **Allow Notifications** back on.
-6. Go back to BandWagon.
+6. Go back to BandWagon. It may ask for Face ID when you come back from Settings.
 
-**Check:** The tab said **Alerts Are Turned Off in Settings** with an **Open Settings** button. No alert arrived, and the offer email did. After step 6 it said **Alerts Are On for This iPhone** without asking you again.
+**Check:** The tab said **Alerts Are Turned Off in Settings** with an **Open Settings** button, and the email and text switches were still below it. No alert arrived, and the offer email did. After step 6 it said **Alerts Are On for This iPhone** without asking you again.
 
 **What This Proves:** The app notices what you did in Settings and tells the server.
 
@@ -283,7 +283,7 @@ The server's checklist asks for this. A text needs a verified mobile number on t
 
 1. On the Family iPhone, sign in as the Family. Open **Alerts** and check it says **Alerts Are On for This iPhone**.
 2. Turn on Airplane Mode from Control Center, and make sure Wi-Fi goes off too.
-3. Open **Account** and tap **Sign Out**. It can take a few seconds.
+3. Open **Account** and tap **Sign Out**. It can take a few seconds. Above **Sign In**, expect a notice titled **Signed Out on This iPhone**. Read it.
 4. Turn Airplane Mode off. Wait a minute.
 5. On your PC, **send an offer**. Wait two minutes.
 6. In the Family window, open **Settings**, **Security**, and look at **Your Phones**. Write down what this iPhone says. Then choose **Remove** beside it and confirm.
@@ -292,9 +292,9 @@ The server never heard this sign-out, so it may not send the email either. It ca
 
 The clean way out when it matters: sign in again on that iPhone with a connection, then sign out again.
 
-**Check:** The app showed **Sign In**, and no alert arrived on the iPhone.
+**Check:** The app showed **Sign In** with the notice **Signed Out on This iPhone**, and no alert arrived on the iPhone.
 
-**What This Proves:** The iPhone itself stops taking alerts, with no help from the network.
+**What This Proves:** The iPhone itself stops taking alerts, with no help from the network, and tells you what is left to do.
 
 ## Bag 16: A Second Person on the Same iPhone
 
@@ -302,6 +302,8 @@ The clean way out when it matters: sign in again on that iPhone with a connectio
 2. On your PC, **send an offer**. Wait one minute.
 3. Then **accept it** and watch the iPhone.
 4. On the iPhone, sign out, then sign in as the Family again.
+
+If the tab says **This iPhone Is Not Getting Alerts Yet**, swipe the app away, open it again, and write it down in the results.
 
 **Check:** The tab said **Alerts Are On for This iPhone** without asking. No **Ride Offer** arrived, because that is the Family's. Exactly one **Ride Matched** arrived, the Driver's.
 
@@ -448,6 +450,10 @@ Nothing is sent to Apple after that, and texts and emails go as they did before.
 
 - Check the iPhone is online, then tap **Try Again**. You may also see "Alerts Could Not Be Turned On. Try Again."
 - If it stays, swipe BandWagon away, open it and try once more. Then tell Claude.
+
+**"This iPhone May Still Get Alerts. Try Again."**
+
+- Alerts are off on the iPhone, but the server has not heard it. Check the iPhone is online, then tap **Try Again**.
 
 **"Push alerts are not turned on for this community's server yet."**
 

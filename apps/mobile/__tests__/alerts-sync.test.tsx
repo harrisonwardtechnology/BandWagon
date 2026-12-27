@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { AppState } from "react-native";
 
 import { alertPermission, askForAlerts } from "../src/alerts/permission";
-import { alertsSwitchedOn, serverForgotToken, switchAlerts, syncAlerts, useAlertSync } from "../src/alerts/sync";
+import { alertsSwitchedOn, switchAlerts, syncAlerts, tellServerAgain, useAlertSync } from "../src/alerts/sync";
 import { deviceToken, pushEnvironment } from "../src/alerts/token";
 import RootLayout from "../src/app/_layout";
 import { SessionProvider, useSession } from "../src/session/SessionProvider";
@@ -400,7 +400,7 @@ test("a token the server forgot is sent again when the app is told", async () =>
   await app();
   await act(async () => syncAlerts());
   expect(told()).toEqual([on()]);
-  await act(async () => serverForgotToken());
+  await act(async () => tellServerAgain());
   await comeBack();
   expect(told()).toEqual([on(), on()]);
 });

@@ -109,11 +109,12 @@ export async function canRegisterToken(): Promise<boolean> {
 }
 
 /**
- * Call when the server says alerts are off for this phone and the app thought they were
- * on, for example because Apple called the token dead. Forgets what was last sent and
- * checks again. Once for each answer from the server, never in a loop.
+ * Call when what the server says of this phone isn't what the phone wants: off, for
+ * example because Apple called the token dead, or still on, because it never heard of an
+ * off. Forgets what was last sent and checks again. Once for each answer from the server,
+ * never in a loop.
  */
-export function serverForgotToken(): Promise<void> {
+export function tellServerAgain(): Promise<void> {
   session.taken = null;
   return check();
 }

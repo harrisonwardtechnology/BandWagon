@@ -279,6 +279,82 @@ test.each([
   expect(result.current.status).toBe("signedOut");
 });
 
+// ---- A Sign-Out the Server Never Heard ----
+
+/** Signs out with this answer to the session's DELETE. Everything else about it works. */
+async function signOutWith(ending: () => unknown) {
+  const hook = await signedIn();
+  respond = (call) => (call.url.endsWith("/api/v1/session") ? ending() : answer(200, { ok: true }));
+  await act(async () => hook.result.current.signOut());
+  expect(hook.result.current.status).toBe("signedOut");
+  return hook.result;
+}
+
+test.each([
+  ["there's no network", noNetwork],
+  ["the server fails", () => answer(500, {})],
+  ["the server isn't answering", unavailable],
+])("a sign-out is known to be unheard when %s", async (_why, ending) => {
+  expect((await signOutWith(ending)).current.signOutUnheard).toBe(true);
+});
+
+test("a sign-out is known to be unheard when the server takes too long", async () => {
+  jest.useFakeTimers();
+  try {
+    const { result } = await signedIn();
+    global.fetch = jest.fn(
+      (_url: string, init: { signal: AbortSignal }) =>
+        new Promise((_resolve, reject) => init.signal.addEventListener("abort", () => reject(new Error("aborted")))),
+    ) as unknown as typeof fetch;
+    await act(async () => {
+      const leaving = result.current.signOut();
+      await jest.advanceTimersByTimeAsync(20_000);
+      await leaving;
+    });
+    expect(result.current.status).toBe("signedOut");
+    expect(result.current.signOutUnheard).toBe(true);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test.each([
+  ["the server heard", () => answer(200, { ok: true })],
+  ["the server had already ended the session", refused],
+])("a sign-out isn't called unheard when %s", async (_why, ending) => {
+  expect((await signOutWith(ending)).current.signOutUnheard).toBe(false);
+});
+
+test("a session the server ended on the way out isn't called unheard, even if the network then goes", async () => {
+  const { result } = await signedIn();
+  respond = (call) => (call.url.endsWith("/push-token") ? refused() : noNetwork());
+  await act(async () => result.current.signOut());
+  expect(result.current.status).toBe("signedOut");
+  expect(result.current.signOutUnheard).toBe(false);
+});
+
+test("a forced sign-out isn't called unheard", async () => {
+  const { result } = await signedIn();
+  respond = refused;
+  await act(async () => void (await authedRequest("/api/v1/devices").catch(() => {})));
+  expect(result.current.status).toBe("signedOut");
+  expect(result.current.signOutUnheard).toBe(false);
+});
+
+test("an unheard sign-out is forgotten by the next sign-in and the next start, and nothing of it is saved", async () => {
+  const first = await signedIn();
+  await signOutOffline(first.result);
+  expect(first.result.current.signOutUnheard).toBe(true);
+  expect(mockStore.size).toBe(0);
+  const next = await session();
+  await waitFor(() => expect(next.result.current.status).toBe("signedOut"));
+  expect(next.result.current.signOutUnheard).toBe(false);
+
+  respond = good;
+  await act(async () => first.result.current.signIn("token-2"));
+  expect(first.result.current.signOutUnheard).toBe(false);
+});
+
 test("a load that overlaps a sign-out doesn't leave the app signed in", async () => {
   mockStore.set(TOKEN_KEY, "token-1");
   lockEnabledMock.mockResolvedValue(true);

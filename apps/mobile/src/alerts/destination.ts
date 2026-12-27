@@ -35,16 +35,17 @@ const ROUTES = new Map<unknown, Destination["route"]>([
 
 /**
  * Never throws, whatever it's given. A type the app doesn't know, or a community the
- * person isn't in, goes to Home and leaves the community alone.
+ * person isn't in, goes to Home and leaves the community alone. "other" is the server's own
+ * word for a type it has no words for, so it goes to Home in its community.
  */
 export function destinationFor(alert: unknown, communities: { id: string }[]): Destination {
   const home: Destination = { communityId: null, route: "/home" };
   try {
     const { t: type, o: named } = alert as { t?: unknown; o?: unknown };
-    const route = ROUTES.get(type);
+    const route = type === "other" ? "/home" : ROUTES.get(type);
     if (!route) return home;
     // A test is about this iPhone, so the server sends it with no community.
-    if (type === "platform_test" && named === null) return { communityId: null, route };
+    if (type === "platform_test" && named == null) return { communityId: null, route };
     const community = communities.find(({ id }) => id === named);
     return community ? { communityId: community.id, route } : home;
   } catch {

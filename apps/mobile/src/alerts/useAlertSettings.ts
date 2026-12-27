@@ -11,7 +11,7 @@ import { useSession } from "../session/SessionProvider";
 import { t } from "../strings";
 import { getAlertSettings, sendTestAlert, setAlertSettings } from "./api";
 import { alertPermission } from "./permission";
-import { alertsSwitchedOn, canRegisterToken, serverForgotToken } from "./sync";
+import { alertsSwitchedOn, canRegisterToken, tellServerAgain } from "./sync";
 import { pushEnvironment } from "./token";
 
 /** With no network Apple can take forever, and no control may stay busy that long. */
@@ -35,6 +35,9 @@ export type PhoneAlerts =
   /** `on` is the person's switch. `canGet` is false where no token can be registered, such as a simulator. */
   | { permission: "allowed"; on: boolean; canGet: boolean };
 
+/** Turned off in iOS Settings or switched off here. Never asked isn't off: nothing was ever sent. */
+export const isOff = (phone: PhoneAlerts) => phone.permission === "denied" || (phone.permission === "allowed" && !phone.on);
+
 /** Rejects when the switch can't be read. */
 export async function readPhoneAlerts(): Promise<PhoneAlerts> {
   const permission = await alertPermission();
@@ -43,23 +46,30 @@ export async function readPhoneAlerts(): Promise<PhoneAlerts> {
   return { permission, on, canGet: (await pushEnvironment()) !== "unknown" };
 }
 
-/** `slow` is true when Apple didn't answer in time while the server was being told again. */
-type Read = AlertSettingsResponse & { slow: boolean };
+type Read = AlertSettingsResponse & {
+  /** The server was being told again and that wasn't done in time, such as with Apple slow. */
+  slow: boolean;
+  /** This iPhone wanted no alerts when the server was asked, so the answer speaks for that. */
+  phoneOff: boolean;
+};
 
 /** `turn` says which time the phone's alerts were last turned on this was read after. */
 export type AlertSettingsData = Read & { turn: number };
 
 /**
- * One load. If this iPhone wants alerts and the server says they're off, the server is
- * told again, once, and read once more. So it can never go round in a loop.
+ * One load. If this iPhone wants alerts and the server says they're off, or the other way
+ * around, the server is told again, once, and read once more. So it can never go round in
+ * a loop.
  */
 async function read(communityId: string): Promise<Read> {
   const first = await getAlertSettings(communityId);
   const phone = await readPhoneAlerts().catch(() => null);
-  const wanted = phone?.permission === "allowed" && phone.on && (await canRegisterToken());
-  if (!wanted || first.thisPhone.alertsOn) return { ...first, slow: false };
-  if (!(await within(serverForgotToken()))) return { ...first, slow: true };
-  return { ...(await getAlertSettings(communityId)), slow: false };
+  const phoneOff = phone !== null && isOff(phone);
+  const phoneOn = phone?.permission === "allowed" && phone.on;
+  const outOfStep = first.thisPhone.alertsOn ? phoneOff : phoneOn && (await canRegisterToken());
+  if (!outOfStep) return { ...first, slow: false, phoneOff };
+  if (!(await within(tellServerAgain()))) return { ...first, slow: true, phoneOff };
+  return { ...(await getAlertSettings(communityId)), slow: false, phoneOff };
 }
 
 /** A refusal in the server's own words, which is also how a test alert says why. */
@@ -134,7 +144,7 @@ export function useAlertSettings() {
   const change = (patch: AlertSettingsBody) =>
     write(async () => {
       if (communityId === null || !data) return;
-      put({ ...(await setAlertSettings(patch, communityId)), slow: data.slow, turn: data.turn });
+      put({ ...(await setAlertSettings(patch, communityId)), slow: data.slow, phoneOff: data.phoneOff, turn: data.turn });
     });
 
   const test = () =>
