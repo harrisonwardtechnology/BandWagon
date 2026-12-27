@@ -11,6 +11,7 @@ import { endOffer } from "../src/auth/offer";
 import { t } from "../src/strings";
 import { contrastRatio } from "../src/theme";
 import { carpool, event, openRequest, overview, place, request, ride } from "../test-support/rides";
+import { iphone } from "../test-support/notifications";
 import { flat, nodes, type Node } from "../test-support/tree";
 
 // accessibility-dark.test.tsx runs this whole file again with "dark".
@@ -41,7 +42,7 @@ jest.mock("expo-file-system", () => ({
 }));
 jest.mock("expo-sharing", () => ({}));
 jest.mock("react-native-passkeys", () => ({ create: jest.fn() }));
-jest.mock("expo-application", () => ({ nativeApplicationVersion: "1.0.0", nativeBuildVersion: "7" }));
+jest.mock("expo-application", () => require("../test-support/notifications").application);
 let mockServer = "https://bandwagon.club";
 jest.mock("../src/config", () => ({ apiBaseUrl: () => mockServer }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
@@ -201,11 +202,15 @@ beforeEach(async () => {
   mockSupported = true;
   mockBroken = false;
   jest.restoreAllMocks();
+  iphone.reset();
   routes = {
     "/api/v1/session": session(COMMUNITIES),
     "/api/v1/dashboard": () => ok({ dashboard: DASHBOARD }),
     "/api/v1/devices": () =>
-      ok({ devices: [{ id: "a", label: "iPhone 17", lastSeenAt: "2026-01-02T00:00:00.000Z", current: true, signedIn: true }, { id: "b", label: "iPhone 12", lastSeenAt: "2026-01-01T00:00:00.000Z", current: false, signedIn: false }] }),
+      ok({ devices: [{ id: "a", label: "iPhone 17", lastSeenAt: "2026-01-02T00:00:00.000Z", current: true, signedIn: true, alertsOn: true }, { id: "b", label: "iPhone 12", lastSeenAt: "2026-01-01T00:00:00.000Z", current: false, signedIn: false, alertsOn: false }] }),
+    "/api/v1/alert-settings": () => ok(ALERTS),
+    "/api/v1/alert-settings/test": () => ok({ sent: true }),
+    "/api/v1/devices/current/push-token": () => ok({ device: {} }),
     "/api/v1/account": account([], []),
     "/api/v1/attest/challenge": () => ok({ challenge: "nonce" }),
     "/api/v1/attest/register": () => ok({ ok: true }),
@@ -349,13 +354,83 @@ test("each tab and the community sheet", async () => {
   for (const [path, title] of [
     ["/rides", "upcomingEvents"],
     ["/pass", "passComing"],
-    ["/alerts", "alertsComing"],
+    ["/alerts", "alertsIntroTitle"],
     ["/account", "tabAccount"],
   ] as const) {
     await go(path);
     await header(t(title));
     sweep();
   }
+});
+
+// ---- Alerts ----
+
+const ALERTS = {
+  settings: { push: true, email: true, text: false, textCriticalOnly: true, reminderPush: true, reminderEmail: false, reminderText: false },
+  thisPhone: { alertsOn: true },
+  serverReady: true,
+  recent: [{ type: "driver_arriving", channel: "push", status: "accepted", at: "2026-12-20T18:30:00.000Z" }],
+};
+
+async function alertsTab(shows: string) {
+  await home();
+  await go("/alerts");
+  await header(shows);
+}
+
+test("Alerts turned off in Settings", async () => {
+  iphone.permission = "denied";
+  await alertsTab(t("alertsDeniedTitle"));
+  sweep();
+});
+
+test("Alerts on, with its switches, a test sent and recent alerts, then switched off", async () => {
+  iphone.permission = "granted";
+  await alertsTab(t("alertsOnTitle"));
+  await header("Driver Update");
+  await press(t("sendTestAlert"));
+  await screen.findByText(t("testAlertSent"));
+  sweep();
+  await fireEvent.press(screen.getByRole("switch", { name: t("alertsThisPhone") }));
+  await header(t("alertsOffTitle"));
+  sweep();
+});
+
+test("Alerts with nothing recent, a server that isn't ready and a refused change", async () => {
+  iphone.permission = "granted";
+  routes["/api/v1/alert-settings"] = () => ok({ ...ALERTS, serverReady: false, recent: [] });
+  await alertsTab(t("alertsOnTitle"));
+  await screen.findByText(t("noRecentAlerts"));
+  sweep();
+  routes["/api/v1/alert-settings"] = refusal;
+  await fireEvent.press(screen.getByRole("switch", { name: t("switchEmail") }));
+  await screen.findAllByText("Not You.");
+  sweep();
+});
+
+test("Alerts that aren't arriving", async () => {
+  iphone.permission = "granted";
+  routes["/api/v1/alert-settings"] = () => ok({ ...ALERTS, thisPhone: { alertsOn: false } });
+  await alertsTab(t("alertsNotArriving"));
+  sweep();
+});
+
+test("Alerts on a device that can't have them", async () => {
+  iphone.permission = "granted";
+  iphone.environment = null;
+  iphone.releaseType = 1;
+  await alertsTab(t("alertsNoDevice"));
+  sweep();
+});
+
+test.each([
+  ["youAreOffline", offline],
+  ["notAvailable", unavailable],
+] as const)("Alerts when the settings end at %s", async (title, failure) => {
+  iphone.permission = "granted";
+  routes["/api/v1/alert-settings"] = failure;
+  await alertsTab(t(title));
+  sweep();
 });
 
 // ---- Rides ----

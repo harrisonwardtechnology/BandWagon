@@ -159,8 +159,9 @@ export async function authedRequest<T>(path: string, options: AuthedOptions = {}
   return sessionRequest<T>(path, options);
 }
 
-/** authedRequest() without the check, for SessionProvider's own load and sign-out,
- * and turnOffAlertsForSignOut(), which is part of that. Nothing else may use it. */
+/** authedRequest() without the check, for SessionProvider's own load, and for the push
+ * token's DELETE in turnOffAlertsForSignOut(), which works from the lock screen too.
+ * Nothing else may use it. */
 export async function sessionRequest<T>(path: string, options: AuthedOptions = {}): Promise<T> {
   // Read before waiting for the Keychain, in case another community is picked meanwhile.
   const organizationId = requestCommunity ?? undefined;

@@ -104,7 +104,8 @@ const RIDE_FILES = [
     screenFiles(join(root, dir)),
   ),
   // An alert's Apple token, and what an alert says, are only ever in memory.
-  ...screenFiles(join(root, "src/alerts")),
+  ...["src/alerts", "src/components/alerts"].flatMap((dir) => screenFiles(join(root, dir))),
+  join(root, "src/app/(app)/alerts.tsx"),
   // Home shows a part of the same overview.
   join(root, "src/home/dashboard.ts"),
   join(root, "src/app/(app)/home.tsx"),
@@ -187,7 +188,7 @@ test("the guard catches each way ride data could be kept or sent", () => {
 test("no ride file can save, log or report ride data", () => {
   const names = RIDE_FILES.map((path) => relative(root, path));
   // So a folder that moves can't leave this passing on nothing.
-  for (const name of ["src/rides/store.ts", "src/components/rides/AddressReveal.tsx", "src/alerts/sync.ts", "src/app/(app)/rides/ask.tsx"]) {
+  for (const name of ["src/rides/store.ts", "src/components/rides/AddressReveal.tsx", "src/alerts/sync.ts", "src/components/alerts/RecentAlerts.tsx", "src/app/(app)/rides/ask.tsx"]) {
     expect(names).toContain(name);
   }
   expect(RIDE_FILES.flatMap((path) => leaks(path, readFileSync(path, "utf8")).map((leak) => `${relative(root, path)}: ${leak}`))).toEqual([]);

@@ -520,7 +520,6 @@ test("nothing from the dashboard is saved on the phone", async () => {
 
 test.each([
   ["/pass", "passComing", "passComingText"],
-  ["/alerts", "alertsComing", "alertsComingText"],
 ] as const)("%s says what's coming and has nothing to press", async (path, title, text) => {
   await loaded();
   await go(path);

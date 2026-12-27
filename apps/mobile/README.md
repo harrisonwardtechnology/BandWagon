@@ -4,7 +4,7 @@
 
 The native iPhone app for BandWagon, for parents, kids and drivers. Community admin stays on the website.
 
-**Status:** Phase 3. You can sign in with a passkey or with a code sent by email or text. Signed in, there are five tabs. Home shows the next event, your next ride and your open requests, and you can switch communities. Account has your phones, passkeys, trusted adults, the Face ID lock, your data and account deletion, About and Sign Out. On Rides a family asks for a ride and accepts a driver's offer, and on its Drive view a driver offers seats. Tapping a ride opens it, with the ride day buttons and the exact addresses. Ride Pass and Alerts say they're coming later, but the app already keeps the server in step with the iPhone's alert permission. There are no screenshots yet, because the app has not run on a real iPhone.
+**Status:** Phase 3. You can sign in with a passkey or with a code sent by email or text. Signed in, there are five tabs. Home shows the next event, your next ride and your open requests, and you can switch communities. Account has your phones, passkeys, trusted adults, the Face ID lock, your data and account deletion, About and Sign Out. On Rides a family asks for a ride and accepts a driver's offer, and on its Drive view a driver offers seats. Tapping a ride opens it, with the ride day buttons and the exact addresses. On Alerts you turn alerts on for this iPhone, send a test, choose what you get and see recent alerts. Ride Pass says it's coming later. There are no screenshots yet, because the app has not run on a real iPhone.
 
 ## Where Things Are
 
@@ -74,7 +74,7 @@ Make signed-in requests with `authedRequest()` from `src/session/store.ts`. It a
 
 Before something slow or left waiting, such as a download or an alert with a destructive button, take `sessionPass()` from the same file, and check it before going on. It turns false once the app locks or signs out.
 
-The Keychain holds the token, the ID of the last community picked and whether the Face ID lock is on, and whether alerts are switched off here (plus a pending sign-in code's challenge, below, and the App Attest key's ID). `src/session/keys.ts` lists every key, and a test fails when one is used that isn't listed.
+The Keychain holds the token, the ID of the last community picked and whether the Face ID lock is on and whether alerts are switched off here (plus a pending sign-in code's challenge, below, and the App Attest key's ID). `src/session/keys.ts` lists every key, and a test fails when one is used that isn't listed.
 
 The Keychain outlives deleting the app. `clearIfFreshInstall()` in `src/session/freshInstall.ts` wipes every listed key on the first start after an install, which it knows by a missing empty file in the documents folder. Await it before reading the Keychain at start. If that file can't be read or written, nothing is wiped.
 
@@ -147,12 +147,17 @@ The screens are in `src/app/(app)/account/`, under the iPhone's own header with 
 ## Alerts
 
 - **In Step.** `useAlertSync()` in `src/alerts/sync.ts` is mounted once in `src/app/_layout.tsx`. It checks after a sign-in or an unlock, each time the app comes to the front, and when Apple hands over a token. Allowed in iOS and switched on, the server gets the phone's token. Turned off in iOS Settings or switched off here, the server is told to forget it. Never asked for, nothing is sent. A failed send waits for the next check.
-- **Asking.** `askForAlerts()` in `src/alerts/permission.ts` is the only code that can make iOS show its prompt, and a test fails if any other file could. Nothing calls it yet. Never call it at launch or sign-in.
+- **Asking.** `askForAlerts()` in `src/alerts/permission.ts` is the only code that can make iOS show its prompt, and a test fails if any other file could. Only the Alerts tab's **Turn On Alerts** button calls it. Never call it at launch or sign-in.
 - **The Switch for This iPhone.** `switchAlerts(on)` and `alertsSwitchedOn()` in `src/alerts/sync.ts`. "Off" is one word in the Keychain (`alertsOff`), so it's still off when the app starts again. It goes whenever the sign-in token goes, and a new sign-in clears it too. Until it has been read, nothing is sent. `syncAlerts()` checks again right away, for after the prompt.
 - **When the Server Forgot.** `serverForgotToken()` sends the token again. Call it once when the server says alerts are off for this phone and the app thought they were on.
-- **The Token.** It comes straight from Apple. `getExpoPushTokenAsync()` is never called, so Expo's push service never hears of the phone. The token is only in memory and only sent to `/api/v1/devices/current/push-token`. Never log, report, save or show it. `__tests__/strings.test.ts` holds `src/alerts/` to the same rule as ride data.
+- **The Token.** It comes straight from Apple. `getExpoPushTokenAsync()` is never called, so Expo's push service never hears of the phone. The token is only in memory and only sent to `/api/v1/devices/current/push-token`. Never log, report, save or show it. `__tests__/strings.test.ts` holds `src/alerts/`, `src/components/alerts/` and the Alerts tab to the same rule as ride data.
 - **Which Apple Service.** `pushEnvironment()` in `src/alerts/token.ts` reads it from the running build's provisioning profile. Apple takes the profile out of TestFlight and App Store builds, and those always use production. When it can't tell, such as on a simulator, no token is sent.
 - **Signing Out.** `signOut()` first has iOS stop taking alerts for the app, which needs no network, and asks the server to forget the token. It waits 5 seconds at most and goes on whatever happens. A sign-out the server forced stops alerts on the phone too. The next sign-in starts them again.
+- **The Tab.** `src/app/(app)/alerts.tsx` asks the phone first: never asked, turned off in iOS Settings (with **Open Settings**), or allowed, with the switch for this iPhone. A device that can't get a token, such as a simulator, says so. It reads both again when the app comes to the front.
+- **The Settings.** `useAlertSettings()` in `src/alerts/useAlertSettings.ts` reads `GET /api/v1/alert-settings` for the community on screen each time the tab comes to the front, and drops it on a lock, a sign-out or another community. A tap sends only the switch it changed, one at a time, and the screen shows the server's answer. **Send a Test Alert** shows a refusal in the server's words.
+- **Out of Step.** When this iPhone wants alerts and the server says they're off, a load tells the server again once, reads once more, and otherwise says so with **Try Again**.
+- **Waiting on Apple.** The tab never stays busy more than 10 seconds for a token.
+- **Recent Alerts.** `src/components/alerts/RecentAlerts.tsx` words each type, channel and status. A test fails when the website's router gains a type without words.
 - **The Build.** The plugin in `app.config.ts` adds one entitlement, `aps-environment`, set to `production`. There is no background mode.
 - **In Tests.** `test-support/notifications.ts` is a made-up iPhone: set its permission and token, hand over a new token, or have an alert arrive or be tapped.
 
@@ -160,7 +165,7 @@ The screens are in `src/app/(app)/account/`, under the iPhone's own header with 
 
 - **The setting.** Turning it on or off takes a successful Face ID. `src/session/lock.ts` keeps it in the Keychain.
 - **When It Locks.** At start, and on coming back after 60 seconds or more away, counted from when the app stopped being in front, in case iOS stops it before it hears about the background. `LockScreen` has **Try Again** and **Sign Out**, and signing out needs no unlock. iOS offers the passcode if Face ID keeps failing.
-- **While Locked.** `authedRequest()` and Download My Data refuse to start. Only the session's own load and sign-out, which use `sessionRequest()`, go through. Sign-out includes forgetting the push token.
+- **While Locked.** `authedRequest()` and Download My Data refuse to start. Only the session's own load and sign-out go through. The load uses `sessionRequest()`, and so does sign-out's forgetting of the push token. Sign-out ends the session with `request()` and the token it read first.
 - **The Cover.** Whether the lock is on or not, a cover with only the app's name is drawn while the app isn't active, for the app switcher to show. It's skipped while one of the app's own system sheets is open. How the app switcher really looks is unproven until the [Test Run](../../docs/mobile/PHASE-2-TEST-RUN.md).
 - **System Sheets.** The passkey and Face ID prompts make the app "inactive". Wrap any call that opens a system sheet in `withSystemSheet()` from `src/session/sheets.ts`, so the cover doesn't draw over it. The cover still draws if the app goes to the background.
 - **Above Everything.** Both use `FullWindowOverlay` from `react-native-screens`, so they sit over sheets and modals too. Jest can't show how that looks. It needs a check on a real iPhone.
