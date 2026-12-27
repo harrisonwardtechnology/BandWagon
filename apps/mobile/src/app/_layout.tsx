@@ -4,6 +4,7 @@ import { useEffect, type ReactNode } from "react";
 import { AccessibilityInfo, ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { useIncomingAlerts } from "../alerts/incoming";
 import { useAlertSync } from "../alerts/sync";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { LockScreen, PrivacyCover } from "../components/LockScreen";
@@ -82,6 +83,7 @@ function Screens() {
 /** Draws nothing. It's apart from the screens, so one that breaks doesn't stop it. */
 function Alerts() {
   useAlertSync();
+  useIncomingAlerts();
   return null;
 }
 

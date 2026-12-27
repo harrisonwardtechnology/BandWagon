@@ -13,6 +13,33 @@ type Permission = "granted" | "denied" | "undetermined";
 export const TOKEN = "0a1b2c3d".repeat(8);
 export const OTHER_TOKEN = "f9e8d7c6".repeat(8);
 
+/** What the app told iOS to do with an alert that arrives while it's open. Set as the app loads, so reset() leaves it. */
+let handler: Notifications.NotificationHandler | null = null;
+let given = 0;
+
+/**
+ * An alert as the library hands it over. For one from Apple, everything the server sent
+ * is in the trigger's `payload`, and `content.data` is null: on iOS it only ever has
+ * what Expo's own push service puts under "body".
+ */
+export function alertFromApple(fields: Record<string, unknown>, identifier = `alert-${++given}`): Notifications.Notification {
+  const [title, body] = ["Made-Up Title", "Made-Up Words"];
+  return {
+    date: 0,
+    request: {
+      identifier,
+      content: { title, body, data: null, sound: "default" },
+      trigger: { type: "push", payload: { aps: { alert: { title, body }, sound: "default" }, ...fields } },
+    },
+  } as unknown as Notifications.Notification;
+}
+
+/** The person's tap on it. */
+export const tapOn = (notification: Notifications.Notification): Notifications.NotificationResponse => ({
+  notification,
+  actionIdentifier: "expo.modules.notifications.actions.DEFAULT",
+});
+
 const listeners = {
   token: new Set<Notifications.PushTokenListener>(),
   received: new Set<(alert: Notifications.Notification) => void>(),
@@ -49,12 +76,19 @@ export const iphone = {
     iphone.token = data;
     listeners.token.forEach((listener) => listener({ type: "ios", data: data as string }));
   },
-  /** An alert arrives while the app is open. */
-  receive: (alert: Notifications.Notification) => listeners.received.forEach((listener) => listener(alert)),
-  /** The person taps an alert. */
+  /** An alert arrives while the app is open. Answers with what iOS is told to do with it. */
+  async receive(alert: Notifications.Notification) {
+    listeners.received.forEach((listener) => listener(alert));
+    return handler?.handleNotification(alert);
+  },
+  /** The person taps an alert while the app is running. Like iOS, the library keeps the last one too. */
   tap(response: Notifications.NotificationResponse) {
     iphone.lastResponse = response;
     listeners.tapped.forEach((listener) => listener(response));
+  },
+  /** The person taps an alert and that starts the app, before anything in it can listen. */
+  tapToStart(response: Notifications.NotificationResponse) {
+    iphone.lastResponse = response;
   },
 };
 
@@ -98,7 +132,9 @@ export const notifications = {
   clearLastNotificationResponse: jest.fn(() => {
     iphone.lastResponse = null;
   }),
-  setNotificationHandler: jest.fn(),
+  setNotificationHandler: jest.fn((next: Notifications.NotificationHandler | null) => {
+    handler = next;
+  }),
 } satisfies Partial<typeof Notifications>;
 
 export const application = {
