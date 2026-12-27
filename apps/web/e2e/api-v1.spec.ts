@@ -404,6 +404,9 @@ test("a student whose consent ended between the code and the sign-in gets no ses
   const student = await seedManagedStudentWithAppSession(orgA);
   const account = (await pool.query("select id from user_accounts where person_id=$1", [student.personId])).rows[0].id as string;
   const { challengeId, code } = await seedCode(account);
+  // Sent to the email the guardian authorized, so only the consent is missing.
+  const address = `student-${student.personId}@example.org`;
+  await pool.query("update auth_otp_challenges set identifier_lookup=$2,destination_ciphertext=$3 where id=$1", [challengeId, address, encryptSensitive(address)]);
   await pool.query("update guardian_consents set status='revoked',revoked_at=now() where minor_person_id=$1", [student.personId]);
   const res = await api.post("/api/v1/auth/code/verify", { data: { challengeId, code, device: { label: "Late iPhone", appVersion: "1.0.0" } } });
   expect(res.status()).toBe(400);

@@ -50,7 +50,7 @@ export async function getAccountDeletionBlockers(
   identity: Pick<SessionIdentity, "personId" | "userAccountId">,
   queryable: any = dbRequired()
 ) {
-  const [activeRides, openRequests, orgOwnership, guardianDuties, householdDuties, platformOwner, safetyAlerts] = await Promise.all([
+  const [activeRides, openRequests, orgOwnership, guardianDuties, onlyConsents, householdDuties, platformOwner, safetyAlerts] = await Promise.all([
     queryable.query(
       `select distinct r.public_ref
          from rides r
@@ -96,6 +96,24 @@ export async function getAccountDeletionBlockers(
       [identity.personId]
     ),
     queryable.query(
+      `select p.display_name
+         from people p
+        where p.person_type='minor' and p.status='active'
+          and exists(
+            select 1 from guardian_consents mine
+             where mine.minor_person_id=p.id and mine.guardian_person_id=$1
+               and mine.consent_type='platform_minor_use' and mine.status='active'
+          )
+          and not exists(
+            select 1 from guardian_consents other
+              join people op on op.id=other.guardian_person_id and op.status='active'
+              join user_accounts oua on oua.person_id=op.id and oua.status='active'
+             where other.minor_person_id=p.id and other.guardian_person_id<>$1
+               and other.consent_type='platform_minor_use' and other.status='active'
+          )`,
+      [identity.personId]
+    ),
+    queryable.query(
       `select coalesce(h.name,'Household') as name
          from household_members me join households h on h.id=me.household_id
         where me.person_id=$1 and me.can_manage_household=true
@@ -125,6 +143,7 @@ export async function getAccountDeletionBlockers(
   if (openRequests.rowCount) blockers.push({ key: "open_ride_requests", count: openRequests.rowCount, message: "Resolve open ride requests that involve you or one of your saved locations before deleting your account." });
   if (orgOwnership.rowCount) blockers.push({ key: "organization_owner", count: orgOwnership.rowCount, items: orgOwnership.rows.map((row: any) => row.name), message: "Transfer organization ownership to another active owner first." });
   if (guardianDuties.rowCount) blockers.push({ key: "sole_guardian", count: guardianDuties.rowCount, items: guardianDuties.rows.map((row: any) => row.display_name), message: "Assign another profile-managing guardian for managed minors first." });
+  if (onlyConsents.rowCount) blockers.push({ key: "sole_consent", count: onlyConsents.rowCount, items: onlyConsents.rows.map((row: any) => row.display_name), message: "You gave the only active guardian consent for these students. Ask another parent or guardian who manages the household to turn on Guardian Consent for each one on their Household page first." });
   if (householdDuties.rowCount) blockers.push({ key: "sole_household_manager", count: householdDuties.rowCount, items: householdDuties.rows.map((row: any) => row.name), message: "Assign another household manager or remove the remaining managed profiles first." });
   if (platformOwner.rowCount) blockers.push({ key: "last_platform_owner", message: "Grant another account the platform owner role before deleting this account." });
   if (safetyAlerts.rowCount) blockers.push({ key: "open_safety_alerts", count: safetyAlerts.rowCount, message: "Resolve open safety alerts before deleting your account." });

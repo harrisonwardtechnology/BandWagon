@@ -141,8 +141,20 @@ export async function setManagedStudentAccountAccess(input: {
          disabled_at=case when excluded.enabled then null else now() end,updated_at=now()`,
       [input.studentPersonId,emailId,input.enabled,input.managerPersonId]
     );
-    if(!input.enabled){
+    // A different sign-in email ends what the earlier one opened, the same as
+    // turning sign-in off. Codes come first, so nothing can finish in between.
+    // One being checked right now is skipped; verifyOtp looks at the email again.
+    const previousEmailId=previous.rows[0]?.login_email_id;
+    let endedSessions;
+    if(!input.enabled||(previousEmailId&&previousEmailId!==emailId)){
       await client.query(
+        `update auth_otp_challenges set consumed_at=now()
+          where id in(select id from auth_otp_challenges
+                       where person_id=$1 and identifier_lookup<>$2 and consumed_at is null
+                       for update skip locked)`,
+        [input.studentPersonId,email]
+      );
+      endedSessions=await client.query(
         `update auth_sessions set revoked_at=now()
           where user_account_id in(select id from user_accounts where person_id=$1) and revoked_at is null`,
         [input.studentPersonId]
@@ -160,7 +172,7 @@ export async function setManagedStudentAccountAccess(input: {
     await client.query(
       `insert into audit_events(actor_person_id,action,target_type,target_id,metadata)
        values($1,$2,'person',$3,$4::jsonb)`,
-      [input.managerPersonId,input.enabled?'guardian.student_account_enabled':'guardian.student_account_disabled',input.studentPersonId,JSON.stringify({ emailChanged:previous.rows[0]?.login_email_id!==emailId,previouslyEnabled:previous.rows[0]?.enabled??null,passkeysRemoved:removedPasskeys.rowCount||0 })]
+      [input.managerPersonId,input.enabled?'guardian.student_account_enabled':'guardian.student_account_disabled',input.studentPersonId,JSON.stringify({ emailChanged:previous.rows[0]?.login_email_id!==emailId,previouslyEnabled:previous.rows[0]?.enabled??null,passkeysRemoved:removedPasskeys.rowCount||0,sessionsEnded:endedSessions?.rowCount||0 })]
     );
     await client.query("commit");
     return {studentPersonId:input.studentPersonId,enabled:input.enabled};

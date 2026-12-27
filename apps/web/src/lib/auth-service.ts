@@ -479,6 +479,18 @@ export async function verifyOtp(input: {
         );
       }
     } else if (personId) {
+      // The email may have changed since the code was sent. Wait for a change
+      // that's being saved, then let only the email a guardian currently
+      // authorizes finish a managed student's sign-in.
+      await client.query(`select 1 from people where id=$1 for key share`, [personId]);
+      const otherContact = await client.query(
+        `select 1 from managed_student_account_access msa
+           join people p on p.id=msa.person_id and p.person_type='minor'
+          where msa.person_id=$1
+            and not exists(select 1 from emails e where e.id=msa.login_email_id and e.person_id=msa.person_id and e.normalized_email=$2)`,
+        [personId,challenge.destination_type === "email" ? normalizeEmail(destination) : null]
+      );
+      if (otherContact.rowCount) throw new Error("Verification code has expired");
       if (challenge.destination_type === "email") {
         await client.query(`update emails set verified_at=coalesce(verified_at,now()) where person_id=$1 and normalized_email=$2`, [personId,normalizeEmail(destination)]);
       } else {

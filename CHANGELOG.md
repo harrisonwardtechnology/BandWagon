@@ -2,6 +2,12 @@
 
 ## v1.0.0-rc1 - Unreleased
 
+### Student Sign-In and Guardian Consent
+
+- **Changing a Student's Sign-In Email Signs the Student Out Everywhere.** Website and app sessions end when the new email is saved, and only codes sent to the new email work. Turning sign-in on for the first time or saving the same email signs nobody out. The audit row counts the sessions ended.
+- **Deleting an Account Checks Who Gave Consent.** A person who gave the only active guardian consent for a student sees that student listed (`sole_consent`) until another parent or guardian turns on Guardian Consent on their Household page. Checked when deletion is asked for and again when it runs.
+- **Tests.** `e2e/account-rules.spec.ts`.
+
 ### Ride Passes
 
 - **Rider shows a QR, driver scans it.** New `/app/rides/pass` and `/app/rides/scan`, `/api/ride-pass`, migration `063_ride_passes.sql`. Each carpool rider has their own one-time pass. The ride moves to Picked Up when everyone is in. `docs/RIDE-PASSES.md`.
