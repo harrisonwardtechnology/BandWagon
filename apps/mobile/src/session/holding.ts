@@ -1,5 +1,5 @@
-// Whether the screen in front is holding itself open, because leaving it now would lose
-// what came of something it sent. A tapped alert waits for that too.
+// Whether a screen is holding itself open, because leaving it now would lose what came of
+// something it sent. A tapped alert waits until it lets go.
 import { useEffect, useSyncExternalStore } from "react";
 
 let holding = 0;
@@ -17,7 +17,7 @@ function watch(watcher: () => void) {
 
 const isHeld = () => holding > 0;
 
-/** Call it in a screen that takes its ways back away while `on`. It lets go when the screen closes. */
+/** Call it in a screen that a tapped alert must not replace while `on`. It lets go when the screen closes. */
 export function useHoldOpen(on: boolean) {
   useEffect(() => {
     if (!on) return;

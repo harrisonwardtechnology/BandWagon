@@ -98,7 +98,7 @@ export function useIncomingAlerts() {
   const front = useSyncExternalStore(watchFront, inFront);
   // The first screen after a sign-in goes to Home by itself, so a tap opens after that.
   const inTabs = useSegments()[0] === "(app)";
-  // Such as an invitation being sent: what came of it would be lost.
+  // Such as an invitation being sent, or its result still to be read.
   const held = useHeldOpen();
   /** The number of the tap that a switch of community was last asked for. */
   const [switchedFor, setSwitchedFor] = useState(0);

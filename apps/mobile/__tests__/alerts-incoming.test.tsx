@@ -395,7 +395,7 @@ describe("Back after a tap", () => {
 });
 
 describe("a tap while an invitation is being sent", () => {
-  const invited = () => ok({ canManage: true, trustedAdults: [], invitations: [], familiesHelped: [], emailSent: true, invitationId: "i" });
+  const invited = (emailSent: boolean) => ok({ canManage: true, trustedAdults: [], invitations: [], familiesHelped: [], emailSent, invitationId: "i" });
 
   /** Sends one, and returns how to answer it. */
   async function sending() {
@@ -411,25 +411,72 @@ describe("a tap while an invitation is being sent", () => {
     return (reply: Reply) => act(async () => answer(reply));
   }
 
-  test.each([
-    ["sent", invited],
-    ["refused", unavailable],
-  ])("waits where it is until the invitation is %s, and then opens", async (_how, reply) => {
-    const answer = await sending();
-    await tap({ t: "ride_matched", o: SOUTH });
+  const waits = () => {
     expect(path()).toBe("/account/invite-trusted-adult");
     expect(mockStore.has("bandwagon.lastCommunityId")).toBe(false);
-    await answer(reply());
+  };
+  const opened = () => {
     expect(path()).toBe("/rides");
+    expect(mockStore.get("bandwagon.lastCommunityId")).toBe(SOUTH);
+  };
+
+  test.each([
+    ["sent", true, "invitationSent"],
+    ["made with its email not sent", false, "emailNotSent"],
+  ] as const)("waits while it's sent and while the screen says it was %s, and opens after Done", async (_how, emailSent, words) => {
+    const answer = await sending();
+    await tap({ t: "ride_matched", o: SOUTH });
+    waits();
+    await answer(invited(emailSent));
+    await settle();
+    expect(screen.getByText(t(words))).toBeTruthy();
+    waits();
+    await press(t("done"));
+    await settle();
+    opened();
+  });
+
+  test("a tap that comes while the result is showing waits for Done too", async () => {
+    const answer = await sending();
+    await answer(invited(false));
+    await tap({ t: "household_delegate_activity", o: SOUTH });
+    waits();
+    expect(screen.getByText(t("emailNotSent"))).toBeTruthy();
+    await press(t("done"));
+    await settle();
+    expect(path()).toBe("/account/trusted-adults");
     expect(mockStore.get("bandwagon.lastCommunityId")).toBe(SOUTH);
   });
 
-  test("is dropped if that takes longer than a tap lasts", async () => {
+  test("opens once the person goes to another tab with the result still there", async () => {
     const answer = await sending();
-    await tap({ t: "ride_matched", o: NORTH });
-    now += TAP_LASTS_MS + 1;
-    await answer(invited());
-    expect(path()).toBe("/account/invite-trusted-adult");
+    await tap({ t: "ride_matched", o: SOUTH });
+    await answer(invited(false));
+    waits();
+    await go("/pass");
+    await settle();
+    opened();
+  });
+
+  test("opens once the server has refused it, since there's no result to close", async () => {
+    const answer = await sending();
+    await tap({ t: "ride_matched", o: SOUTH });
+    waits();
+    await answer(unavailable());
+    await settle();
+    opened();
+  });
+
+  test.each(["while it's sent", "while the result is showing"])("is dropped if it waits longer than a tap lasts %s", async (when) => {
+    const answer = await sending();
+    await tap({ t: "ride_matched", o: SOUTH });
+    if (when === "while it's sent") now += TAP_LASTS_MS + 1;
+    await answer(invited(false));
+    if (when !== "while it's sent") now += TAP_LASTS_MS + 1;
+    await press(t("done"));
+    await settle();
+    expect(path()).toBe("/account/trusted-adults");
+    expect(mockStore.has("bandwagon.lastCommunityId")).toBe(false);
   });
 
   test("a lock that closes the form doesn't hold taps for good", async () => {
