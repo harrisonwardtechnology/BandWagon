@@ -1,6 +1,6 @@
 // Inviting a trusted adult by email. What's typed lives in this screen only, so it's
 // gone when the screen closes, the app locks or another community is picked.
-import { Stack, useRouter } from "expo-router";
+import { Stack, useIsFocused, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { AccessibilityInfo } from "react-native";
 
@@ -14,6 +14,7 @@ import { cancelInvitation, inviteTrustedAdult, type InviteTrustedAdultInput } fr
 import { dateAndTime } from "../../../rides/format";
 import { useRides } from "../../../rides/store";
 import { useTrustedAction } from "../../../rides/useTrustedAction";
+import { useHoldOpen } from "../../../session/holding";
 import { useSession } from "../../../session/SessionProvider";
 import { t } from "../../../strings";
 
@@ -49,6 +50,9 @@ function InviteForm() {
   const [cancelled, setCancelled] = useState(false);
   /** The invitation itself is out. Leaving now would lose what came of it. */
   const [sending, setSending] = useState(false);
+  // A tapped alert waits for the result to be read too, until Done or the person goes elsewhere.
+  const inFront = useIsFocused();
+  useHoldOpen(sending || (result !== null && inFront));
   const end = usePickupTime(inAMonth, { mustBeLater: true });
 
   // Their own children, never one they only help with.

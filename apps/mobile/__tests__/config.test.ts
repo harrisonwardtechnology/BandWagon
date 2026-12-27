@@ -38,6 +38,14 @@ test("the only other app it may look for is Google Maps", () => {
   expect(expo.ios?.infoPlist?.LSApplicationQueriesSchemes).toEqual(["comgooglemaps"]);
 });
 
+test("alerts are set up for Apple's own service, with nothing running in the background", () => {
+  const plugin = expo.plugins?.find((one) => [one].flat()[0] === "expo-notifications");
+  // "production" is what store, TestFlight and Expo link builds are signed for. Naming the
+  // option that adds a background mode, even as false, would be a second place to get it wrong.
+  expect(plugin).toEqual(["expo-notifications", { mode: "production" }]);
+  expect(expo.ios?.infoPlist).not.toHaveProperty("UIBackgroundModes");
+});
+
 test("each build profile names its own server", () => {
   expect(eas.build.preview.env.EXPO_PUBLIC_API_BASE_URL).toBe("https://staging.bandwagon.club");
   expect(eas.build.production.env.EXPO_PUBLIC_API_BASE_URL).toBe("https://bandwagon.club");
@@ -95,6 +103,7 @@ test("every package added since the template is pinned exactly", () => {
       "expo-device",
       "expo-file-system",
       "expo-local-authentication",
+      "expo-notifications",
       "expo-secure-store",
       "expo-sharing",
       "react-native-passkeys",

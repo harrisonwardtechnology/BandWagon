@@ -3,6 +3,9 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { AppState } from "react-native";
 
 import { removeExport } from "../account/export";
+import { turnOffAlertsForSignOut } from "../alerts/sync";
+import { stopAlertsHere } from "../alerts/token";
+import { request } from "../api/client";
 import { ApiError } from "../api/problem";
 import type { Account, Community, SessionResponse } from "../api/types";
 import { clearIfFreshInstall } from "./freshInstall";
@@ -33,6 +36,11 @@ type State = {
 };
 
 export type Session = State & {
+  /**
+   * The person signed out here and the server couldn't be told, so it still has this phone
+   * signed in. In memory only, until the next sign-in or the next start.
+   */
+  signOutUnheard: boolean;
   /** Rejects only when the token can't be saved. */
   signIn(token: string): Promise<void>;
   /** Always signs out. Rejects only when the token can't be removed from the Keychain. */
@@ -60,6 +68,7 @@ export function useSession(): Session {
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<State>(LOADING);
+  const [signOutUnheard, setSignOutUnheard] = useState(false);
   // Goes up whenever who is signed in changes, so a slow answer for before is dropped.
   const latest = useRef(0);
   const status = useRef(state.status);
@@ -69,6 +78,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const leftAt = useRef<number | null>(null);
 
   const showSignedOut = useCallback(() => {
+    // Every way a sign-in ends on this phone comes through here, some with nothing said to the server.
+    void stopAlertsHere();
     latest.current += 1;
     setSessionUsable(false);
     endSessionPass();
@@ -90,6 +101,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const communityId = (communities.find((c) => c.id === last) ?? communities[0])?.id ?? null;
       setRequestCommunity(communityId);
       setSessionUsable(true);
+      setSignOutUnheard(false);
       setState({ status: "signedIn", account: person, communities, communityId, problem: null });
     } catch (error) {
       if (mine !== latest.current) return;
@@ -174,9 +186,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const signOut = async () => {
     const mine = ++latest.current;
-    const token = await readToken().catch(() => null);
+    const token = await readToken().catch(readToken).catch(() => null);
+    // While the token still works. It takes 5 seconds at most and never fails.
+    await turnOffAlertsForSignOut();
     // The phone signs out whether or not the server hears about it.
-    await sessionRequest("/api/v1/session", { method: "DELETE" }).catch(() => {});
+    // It names the token read above, because somebody else may have signed in by now.
+    let unheard = false;
+    if (token) {
+      await request("/api/v1/session", { method: "DELETE", token }).catch((error: unknown) => {
+        // A refused token means the server had ended the session already.
+        unheard = !(error instanceof ApiError && error.problem.code === "not_signed_in");
+      });
+    }
 
     let cleared = true;
     let failure: unknown = null;
@@ -188,6 +209,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         failure = error;
       });
     }
+    // If the token had gone already, the server had refused it or somebody else has signed in.
+    if (cleared && unheard) setSignOutUnheard(true);
     // With the token gone, anything loaded while the server was answering has to go too.
     if (cleared || mine === latest.current) showSignedOut();
     if (failure) throw failure;
@@ -222,7 +245,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <SessionContext.Provider value={{ ...state, signIn, signOut, pickCommunity, unlock, retry, reload }}>
+    <SessionContext.Provider value={{ ...state, signOutUnheard, signIn, signOut, pickCommunity, unlock, retry, reload }}>
       {children}
     </SessionContext.Provider>
   );

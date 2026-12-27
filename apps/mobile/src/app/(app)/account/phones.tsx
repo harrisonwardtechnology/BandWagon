@@ -71,6 +71,7 @@ export default function Phones() {
           <Body>{t("lastUsed").replace("{date}", day(phone.lastSeenAt))}</Body>
           {phone.current ? <Body>{t("thisIphone")}</Body> : null}
           {phone.signedIn ? null : <Body>{t("signedOutPhone")}</Body>}
+          <Body>{t(phone.alertsOn ? "alertsOnPhone" : "alertsOffPhone")}</Body>
           <Button
             label={t("removePhone")}
             accessibilityLabel={t("removeNamedPhone").replace("{name}", () => phone.label)}

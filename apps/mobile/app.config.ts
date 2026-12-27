@@ -49,6 +49,9 @@ const config: ExpoConfig = {
         imageWidth: 120,
       },
     ],
+    // Alerts come straight from Apple. Every build profile is signed for Apple's
+    // production push service, and the plugin's own default is "development".
+    ["expo-notifications", { mode: "production" }],
   ],
   experiments: { typedRoutes: true, reactCompiler: true },
   extra: { apiBaseUrl },

@@ -40,6 +40,40 @@ export type DevicesResponse = {
   }[];
 };
 
+/** PUT and DELETE /api/v1/devices/current/push-token */
+export type DeviceResponse = { device: DevicesResponse["devices"][number] };
+
+/** GET and PUT /api/v1/alert-settings */
+export type AlertSettingsResponse = {
+  /** The person's switches for the community in the header. */
+  settings: {
+    push: boolean;
+    email: boolean;
+    text: boolean;
+    textCriticalOnly: boolean;
+    reminderPush: boolean;
+    reminderEmail: boolean;
+    reminderText: boolean;
+  };
+  thisPhone: { alertsOn: boolean };
+  /** False while the server can't send alerts to iPhones. */
+  serverReady: boolean;
+  /** The person's own, newest first, from every community. */
+  recent: { type: string; channel: "push" | "email" | "sms" | "rcs"; status: string; at: string }[];
+};
+
+/** What PUT /api/v1/alert-settings takes: the switches to change, at least one. */
+export type AlertSettingsBody = Partial<AlertSettingsResponse["settings"]>;
+
+/** POST /api/v1/alert-settings/test */
+export type TestAlertResponse = { sent: true };
+
+/** Which of Apple's push services gave out the token. */
+export type PushEnvironment = "production" | "sandbox";
+
+/** What PUT /api/v1/devices/current/push-token takes. The token is 64 to 200 lowercase hex characters. */
+export type PushTokenBody = { token: string; environment: PushEnvironment };
+
 type Direction = "to_event" | "from_event" | "round_trip" | "other";
 type RideStatus = "confirmed" | "driver_en_route" | "arrived" | "picked_up" | "completed" | "cancelled" | "no_show";
 type WaitlistStatus = "waiting" | "offered" | "accepted" | "declined" | "expired" | "left" | "removed" | "cancelled";

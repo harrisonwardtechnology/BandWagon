@@ -327,7 +327,7 @@ test("nothing can be asked of the server while locked, and sign-out still can", 
   // Account, behind the lock, has a Sign Out too. The lock's is drawn last.
   await fireEvent.press(screen.getAllByRole("button", { name: t("signOut") }).at(-1)!);
   await screen.findByRole("button", { name: t("passkeyButton") });
-  expect(sent).toEqual(["DELETE /api/v1/session"]);
+  expect(sent).toEqual(["DELETE /api/v1/devices/current/push-token", "DELETE /api/v1/session"]);
 });
 
 test("nor before the first unlock, and afterwards it can", async () => {
@@ -368,7 +368,7 @@ test("Sign Out works from the lock screen without unlocking", async () => {
   expect(await screen.findByRole("button", { name: t("passkeyButton") })).toBeTruthy();
   expect(app.getPathname()).toBe("/sign-in");
   expect(mockStore.has(TOKEN)).toBe(false);
-  expect(sent).toEqual(["DELETE /api/v1/session"]);
+  expect(sent).toEqual(["DELETE /api/v1/devices/current/push-token", "DELETE /api/v1/session"]);
 });
 
 test("a Sign Out the Keychain refuses says something went wrong", async () => {

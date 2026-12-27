@@ -1,6 +1,6 @@
 // Renders every screen and state there is, and checks each one the same way.
 import { render } from "@testing-library/react-native";
-import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
+import { act, fireEvent, renderRouter, screen, waitFor, within } from "expo-router/testing-library";
 import { router } from "expo-router";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -11,6 +11,7 @@ import { endOffer } from "../src/auth/offer";
 import { t } from "../src/strings";
 import { contrastRatio } from "../src/theme";
 import { carpool, event, openRequest, overview, place, request, ride } from "../test-support/rides";
+import { iphone } from "../test-support/notifications";
 import { flat, nodes, type Node } from "../test-support/tree";
 
 // accessibility-dark.test.tsx runs this whole file again with "dark".
@@ -41,7 +42,7 @@ jest.mock("expo-file-system", () => ({
 }));
 jest.mock("expo-sharing", () => ({}));
 jest.mock("react-native-passkeys", () => ({ create: jest.fn() }));
-jest.mock("expo-application", () => ({ nativeApplicationVersion: "1.0.0", nativeBuildVersion: "7" }));
+jest.mock("expo-application", () => require("../test-support/notifications").application);
 let mockServer = "https://bandwagon.club";
 jest.mock("../src/config", () => ({ apiBaseUrl: () => mockServer }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
@@ -201,11 +202,15 @@ beforeEach(async () => {
   mockSupported = true;
   mockBroken = false;
   jest.restoreAllMocks();
+  iphone.reset();
   routes = {
     "/api/v1/session": session(COMMUNITIES),
     "/api/v1/dashboard": () => ok({ dashboard: DASHBOARD }),
     "/api/v1/devices": () =>
-      ok({ devices: [{ id: "a", label: "iPhone 17", lastSeenAt: "2026-01-02T00:00:00.000Z", current: true, signedIn: true }, { id: "b", label: "iPhone 12", lastSeenAt: "2026-01-01T00:00:00.000Z", current: false, signedIn: false }] }),
+      ok({ devices: [{ id: "a", label: "iPhone 17", lastSeenAt: "2026-01-02T00:00:00.000Z", current: true, signedIn: true, alertsOn: true }, { id: "b", label: "iPhone 12", lastSeenAt: "2026-01-01T00:00:00.000Z", current: false, signedIn: false, alertsOn: false }] }),
+    "/api/v1/alert-settings": () => ok(ALERTS),
+    "/api/v1/alert-settings/test": () => ok({ sent: true }),
+    "/api/v1/devices/current/push-token": () => ok({ device: {} }),
     "/api/v1/account": account([], []),
     "/api/v1/attest/challenge": () => ok({ challenge: "nonce" }),
     "/api/v1/attest/register": () => ok({ ok: true }),
@@ -291,6 +296,15 @@ test("Sign In, the code screen and the passkey offer", async () => {
   sweep();
 });
 
+test("Sign In after a sign-out the server didn't hear", async () => {
+  await home();
+  await go("/account");
+  routes["/api/v1/session"] = routes["/api/v1/devices/current/push-token"] = offline;
+  await press(t("signOut"));
+  await screen.findByText(t("signOutUnheardTitle"));
+  sweep();
+});
+
 test("an iPhone that can't pass the app check", async () => {
   mockStore.delete("bandwagon.sessionToken");
   mockSupported = false;
@@ -349,13 +363,150 @@ test("each tab and the community sheet", async () => {
   for (const [path, title] of [
     ["/rides", "upcomingEvents"],
     ["/pass", "passComing"],
-    ["/alerts", "alertsComing"],
+    ["/alerts", "alertsIntroTitle"],
     ["/account", "tabAccount"],
   ] as const) {
     await go(path);
     await header(t(title));
     sweep();
   }
+});
+
+// ---- Alerts ----
+
+const ALERTS = {
+  settings: { push: true, email: true, text: false, textCriticalOnly: true, reminderPush: true, reminderEmail: false, reminderText: false },
+  thisPhone: { alertsOn: true },
+  serverReady: true,
+  recent: [{ type: "driver_arriving", channel: "push", status: "accepted", at: "2026-12-20T18:30:00.000Z" }],
+};
+
+async function alertsTab(shows: string) {
+  await home();
+  await go("/alerts");
+  await header(shows);
+}
+
+/** Like the real server: once told to forget the token, it says alerts are off. */
+const forgetsToken = () => {
+  routes["/api/v1/devices/current/push-token"] = () => {
+    routes["/api/v1/alert-settings"] = () => ok({ ...ALERTS, thisPhone: { alertsOn: false } });
+    return ok({ device: {} });
+  };
+};
+
+test("Alerts before the person was asked, with its switches and recent alerts", async () => {
+  await alertsTab(t("alertsIntroTitle"));
+  await screen.findByRole("switch", { name: t("switchEmail") });
+  await header("Driver Update");
+  sweep();
+});
+
+test.each(["granted", "undetermined"] as const)("Alerts with no community, permission %s", async (permission) => {
+  iphone.permission = permission;
+  routes["/api/v1/session"] = session([]);
+  await renderRouter("./src/app");
+  await header(t("noCommunities"));
+  await go("/alerts");
+  if (permission === "undetermined") await header(t("alertsIntroTitle"));
+  // Home behind it has a Check Again of its own.
+  else await waitFor(() => expect(within(screen.getByTestId("alerts-scroll")).getByRole("button", { name: t("checkAgain") })).toBeTruthy());
+  sweep();
+});
+
+test("Alerts turned off in Settings, with its switches and recent alerts", async () => {
+  iphone.permission = "denied";
+  forgetsToken();
+  await alertsTab(t("alertsDeniedTitle"));
+  await screen.findByRole("switch", { name: t("switchEmail") });
+  await header("Driver Update");
+  expect(screen.queryByText(t("alertsMayStillCome"))).toBeNull();
+  sweep();
+});
+
+test("Alerts turned off with the server not told", async () => {
+  iphone.permission = "denied";
+  await alertsTab(t("alertsDeniedTitle"));
+  await screen.findByText(t("alertsMayStillCome"));
+  sweep();
+});
+
+test("Alerts on, with its switches, a test sent and recent alerts, then switched off", async () => {
+  iphone.permission = "granted";
+  await alertsTab(t("alertsOnTitle"));
+  await header("Driver Update");
+  await press(t("sendTestAlert"));
+  await screen.findByText(t("testAlertSent"));
+  sweep();
+  forgetsToken();
+  await fireEvent.press(screen.getByRole("switch", { name: t("alertsThisPhone") }));
+  await header(t("alertsOffTitle"));
+  sweep();
+});
+
+test("Alerts with nothing recent, a server that isn't ready and a refused change", async () => {
+  iphone.permission = "granted";
+  routes["/api/v1/alert-settings"] = () => ok({ ...ALERTS, serverReady: false, recent: [] });
+  await alertsTab(t("alertsOnTitle"));
+  await screen.findByText(t("noRecentAlerts"));
+  sweep();
+  routes["/api/v1/alert-settings"] = refusal;
+  await fireEvent.press(screen.getByRole("switch", { name: t("switchEmail") }));
+  await screen.findAllByText("Not You.");
+  sweep();
+});
+
+test("Alerts that aren't arriving", async () => {
+  iphone.permission = "granted";
+  routes["/api/v1/alert-settings"] = () => ok({ ...ALERTS, thisPhone: { alertsOn: false } });
+  await alertsTab(t("alertsNotArriving"));
+  sweep();
+});
+
+test("Alerts on a device that can't have them", async () => {
+  iphone.permission = "granted";
+  iphone.environment = null;
+  iphone.releaseType = 1;
+  await alertsTab(t("alertsNoDevice"));
+  sweep();
+});
+
+test("Alerts while the settings are still loading", async () => {
+  iphone.permission = "granted";
+  const answering = global.fetch;
+  global.fetch = jest.fn((url: string, init?: RequestInit) =>
+    url.endsWith("/api/v1/alert-settings") ? new Promise<Response>(() => {}) : answering(url, init),
+  ) as unknown as typeof fetch;
+  await alertsTab(t("alertsChecking"));
+  sweep();
+});
+
+test("Alerts when this iPhone's switch can't be read", async () => {
+  iphone.permission = "granted";
+  const store = jest.requireMock("expo-secure-store") as { getItemAsync: jest.Mock };
+  const read = store.getItemAsync.getMockImplementation()!;
+  store.getItemAsync.mockImplementation(async (key: string) => {
+    if (key === "bandwagon.alertsOff") throw new Error("Keychain");
+    return read(key);
+  });
+  try {
+    await home();
+    await go("/alerts");
+    await screen.findByRole("button", { name: t("tryAgain") });
+    sweep();
+  } finally {
+    store.getItemAsync.mockImplementation(read);
+  }
+});
+
+test.each([
+  ["youAreOffline", offline],
+  ["notAvailable", unavailable],
+] as const)("Alerts when the settings end at %s", async (title, failure) => {
+  iphone.permission = "granted";
+  routes["/api/v1/alert-settings"] = failure;
+  await alertsTab(t(title));
+  sweep();
 });
 
 // ---- Rides ----

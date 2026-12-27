@@ -1,4 +1,4 @@
-import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
+import { act, fireEvent, renderRouter, screen, waitFor, within } from "expo-router/testing-library";
 import { router } from "expo-router";
 import { AccessibilityInfo, Alert, AppState, Linking } from "react-native";
 
@@ -283,6 +283,16 @@ test("Check Again finds a community joined since, with no restart", async () => 
   expect(asked()).toEqual(["north"]);
 });
 
+test("Rides with no community has a Check Again that finds one joined since", async () => {
+  await startWithNoCommunities();
+  await go("/rides");
+  const rides = () => within(screen.getByTestId("rides-scroll"));
+  communities = [NORTH];
+  await fireEvent.press(rides().getByRole("button", { name: "Check Again" }));
+  await waitFor(() => expect(rides().queryByRole("header", { name: t("noCommunities") })).toBeNull());
+  expect(sessionAsks()).toBe(2);
+});
+
 test("pulling down on the no-community screen checks too", async () => {
   await startWithNoCommunities();
   communities = [NORTH];
@@ -520,7 +530,6 @@ test("nothing from the dashboard is saved on the phone", async () => {
 
 test.each([
   ["/pass", "passComing", "passComingText"],
-  ["/alerts", "alertsComing", "alertsComingText"],
 ] as const)("%s says what's coming and has nothing to press", async (path, title, text) => {
   await loaded();
   await go(path);

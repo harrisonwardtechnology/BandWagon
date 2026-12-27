@@ -183,6 +183,14 @@ test("Your Phones marks this iPhone and a phone that's signed out", async () => 
   expect(screen.getByText(t("signedOutPhone"))).toBeTruthy();
 });
 
+test("Your Phones says whether each phone gets alerts", async () => {
+  devices = [phone("this", "iPhone 17", { current: true, alertsOn: true }), OLD];
+  await open("/account/phones");
+  await screen.findByText("iPhone 12");
+  expect(screen.getAllByText("Alerts On")).toHaveLength(1);
+  expect(screen.getAllByText("Alerts Off")).toHaveLength(1);
+});
+
 test("two phones of the same model are told apart by when each was last used", async () => {
   // The middle of the day, so it's the same date in every time zone the tests run in.
   devices = [

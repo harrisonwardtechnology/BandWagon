@@ -1,4 +1,5 @@
 import { fireEvent, renderRouter, screen, waitFor, act } from "expo-router/testing-library";
+import { router } from "expo-router";
 import { AccessibilityInfo } from "react-native";
 
 import { clearPending, requestCode, verifyCode } from "../src/auth/code";
@@ -439,6 +440,63 @@ test("the fields suit what's typed in them", async () => {
   await press(t("sendCode"));
   await screen.findByRole("header", { name: t("checkMessages") });
   expect(codeField().props).toMatchObject({ textContentType: "oneTimeCode", keyboardType: "number-pad" });
+});
+
+// ---- After a Sign-Out ----
+
+const NOTICE = `${t("signOutUnheardTitle")}. ${t("signOutUnheardText")}`;
+const notice = () => screen.queryByRole("alert", { name: NOTICE });
+
+/** Starts signed in, then taps Sign Out with this answer to the session's DELETE. */
+async function signOutWith(ending: () => Reply) {
+  mockStore.set(TOKEN_KEY, "token-1");
+  await renderRouter("./src/app");
+  await home();
+  await act(async () => router.navigate("/account" as never));
+  routes["/api/v1/devices/current/push-token"] = ending;
+  routes["/api/v1/session"] = ending;
+  await press(t("signOut"));
+  await screen.findByRole("button", { name: t("passkeyButton") });
+}
+
+test("the words for a sign-out the server didn't hear", () => {
+  expect(t("signOutUnheardTitle")).toBe("Signed Out on This iPhone");
+  expect(t("signOutUnheardText")).toBe(
+    "BandWagon Could Not Be Reached, So It Still Lists This iPhone as Signed In. To Finish, Sign In and Sign Out Again With a Connection, or Remove This iPhone Under Your Phones on the Website.",
+  );
+});
+
+test("a sign-out with no network says what's left to do, out loud too, until the next sign-in", async () => {
+  const announce = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => {});
+  await signOutWith(() => {
+    throw new TypeError("Network request failed");
+  });
+  expect(notice()).toBeTruthy();
+  expect(screen.getByText(t("signOutUnheardTitle"))).toBeTruthy();
+  expect(screen.getByText(t("signOutUnheardText"))).toBeTruthy();
+  expect(announce.mock.calls.filter(([said]) => said === NOTICE)).toHaveLength(1);
+  expectRoomToGrow("sign-in-scroll");
+  // Nobody is told but the person, and nothing is kept.
+  expect(callsTo("/api/v1/client-errors")).toEqual([]);
+  expect([...mockStore.values()].join()).not.toContain("token-1");
+
+  routes["/api/v1/session"] = () => ok(SESSION);
+  await press(t("passkeyButton"));
+  await home();
+  await act(async () => router.navigate("/account" as never));
+  await press(t("signOut"));
+  await screen.findByRole("button", { name: t("passkeyButton") });
+  expect(notice()).toBeNull();
+});
+
+test("a sign-out the server heard says nothing new", async () => {
+  await signOutWith(() => ok({ ok: true }));
+  expect(notice()).toBeNull();
+});
+
+test("a sign-out of a session the server had ended says nothing new", async () => {
+  await signOutWith(() => fail(401, "not_signed_in"));
+  expect(notice()).toBeNull();
 });
 
 type Node = { type: string; props: Record<string, unknown>; children: (Node | string)[] };

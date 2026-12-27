@@ -5,6 +5,7 @@ on:
     paths:
       - "apps/web/**"
       - "apps/mobile/__tests__/fixtures/openapi.json"
+      - "apps/mobile/src/alerts/destination.ts"
       - "demo/**"
       - ".github/workflows/web-build.yml"
   push:
