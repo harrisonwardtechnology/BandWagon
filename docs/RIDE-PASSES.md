@@ -74,7 +74,7 @@ As before, the Verified Pickup requirement is enforced for the ride's primary ri
 | API | `/api/ride-pass`, `/api/rider-badge`, and [four routes for the iPhone app](API-V1.md#ride-passes) |
 | Screens | `/app/rides/pass`, `/app/rides/scan`, `/app/household/badge` |
 | Tables | `ride_passes`, `rider_badges` (migration `063_ride_passes.sql`) |
-| Tests | `tests/ride-pass-policy.test.ts`, `e2e/ride-pass.spec.ts` |
+| Tests | `tests/ride-pass-policy.test.ts`, `e2e/ride-pass.spec.ts`, and for the iPhone app's routes `tests/api-v1-ride-pass.test.ts`, `e2e/api-v1-ride-pass.spec.ts` |
 
 Changing `AUTH_SECRET` redraws open passes with a new code. Printed badges keep working, but the page can't reprint one until it's replaced.
 

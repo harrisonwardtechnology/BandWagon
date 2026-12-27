@@ -289,8 +289,10 @@ export type RidePassesResponse = {
     id: string;
     status: RideStatus;
     title: string;
-    /** When the event starts, if nobody set a pickup time. */
+    /** Null when nobody set a time and there's no event, or the event is all day. */
     pickupAt: string | null;
+    eventStartsAt: string | null;
+    eventAllDay: boolean;
     driverName: string;
     vehicle: string | null;
     /** The earliest a driver can scan. Null when the ride has no time. */
@@ -316,8 +318,10 @@ export type RidePassRidersResponse = {
     rideId: string;
     status: RideStatus;
     title: string;
-    /** When the event starts, if nobody set a pickup time. */
+    /** Null when nobody set a time and there's no event, or the event is all day. */
     pickupAt: string | null;
+    eventStartsAt: string | null;
+    eventAllDay: boolean;
     riders: {
       personId: string;
       name: string;

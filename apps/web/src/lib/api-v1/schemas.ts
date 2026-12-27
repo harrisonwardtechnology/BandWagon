@@ -419,13 +419,20 @@ export const locationViewResponse = z.object({
   }).strict(),
 }).strict();
 
+/** When a ride pass's ride is. */
+const passTimes = {
+  pickupAt: moment.nullable().describe("When somebody set the pickup for, or the event's start when nobody did. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day."),
+  eventStartsAt: moment.nullable().describe("When the event starts. Null without an event."),
+  eventAllDay,
+};
+
 /** The passes this person may show for one ride. ride-pass.ts fills it in. */
 export const ridePassesResponse = z.object({
   ride: z.object({
     id,
     status: rideStatus,
     title: z.string().describe("The event's title, or a general one."),
-    pickupAt: moment.nullable().describe("When the pickup is, or when the event starts if nobody set a time."),
+    ...passTimes,
     driverName: z.string(),
     vehicle: z.string().nullable(),
     opensAt: moment.nullable().describe("The earliest a driver can scan. Null when the ride has no time."),
@@ -445,7 +452,7 @@ export const ridePassRidersResponse = z.object({
     rideId: id,
     status: rideStatus,
     title: z.string(),
-    pickupAt: moment.nullable().describe("When the pickup is, or when the event starts if nobody set a time."),
+    ...passTimes,
     riders: z.array(z.object({
       personId: id,
       name: z.string(),

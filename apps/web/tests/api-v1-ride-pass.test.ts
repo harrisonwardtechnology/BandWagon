@@ -19,7 +19,7 @@ const at = (minute: number) => new Date(Date.UTC(2027, 0, 2, 3, minute));
 
 /** What the library reads, with columns a row could bring along later. */
 const found = () => ({
-  rideId: RIDE_ID, status: "arrived", title: "Practice", pickupAt: at(30), driverName: "Dana", vehicle: null, opensAt: at(0),
+  rideId: RIDE_ID, status: "arrived", title: "Practice", pickupAt: at(30) as Date | null, scheduledPickupAt: at(30) as Date | null, eventStartsAt: at(45) as Date | null, eventAllDay: false, driverName: "Dana", vehicle: null, opensAt: at(0),
   organizationId: "private", driverPersonId: "private",
   passes: [
     { personId: RIDER_ID, name: "Riley", token: TOKEN as string | null, checkedInAt: null as Date | null, nonce: "private" },
@@ -33,7 +33,7 @@ test("the passes answer picks every field by name", async () => {
   const answer = await passesToShow(found(), ORIGIN);
   const code = codeUrl(ORIGIN, "pass", TOKEN);
   assert.deepEqual(answer, {
-    ride: { id: RIDE_ID, status: "arrived", title: "Practice", pickupAt: at(30).toISOString(), driverName: "Dana", vehicle: null, opensAt: at(0).toISOString() },
+    ride: { id: RIDE_ID, status: "arrived", title: "Practice", pickupAt: at(30).toISOString(), eventStartsAt: at(45).toISOString(), eventAllDay: false, driverName: "Dana", vehicle: null, opensAt: at(0).toISOString() },
     passes: [
       { personId: RIDER_ID, name: "Riley", code, qr: await passQr(code), checkedInAt: null },
       { personId: RIDE_ID, name: "Jordan", code: null, qr: null, checkedInAt: at(40).toISOString() },
@@ -45,9 +45,22 @@ test("the passes answer picks every field by name", async () => {
   assert.equal(JSON.stringify(answer).includes("private"), false);
 });
 
-test("a ride with no time set has none in the answer", async () => {
-  const { ride } = await passesToShow({ ...found(), pickupAt: null, opensAt: null }, ORIGIN);
-  assert.deepEqual([ride.pickupAt, ride.opensAt], [null, null]);
+test("a pickup time is one somebody set or a timed event's start, and never an all-day event's", async () => {
+  const start = at(45);
+  const iso = start.toISOString();
+  const cases = [
+    // The library's own pickupAt falls back to the event's start, all day or not.
+    [{ pickupAt: start, scheduledPickupAt: null, eventStartsAt: start, eventAllDay: true }, [null, iso, true]],
+    [{ pickupAt: at(30), scheduledPickupAt: at(30), eventStartsAt: start, eventAllDay: true }, [at(30).toISOString(), iso, true]],
+    [{ pickupAt: start, scheduledPickupAt: null, eventStartsAt: start, eventAllDay: false }, [iso, iso, false]],
+    [{ pickupAt: null, scheduledPickupAt: null, eventStartsAt: null, eventAllDay: false }, [null, null, false]],
+  ] as const;
+  for (const [times, expected] of cases) {
+    const { ride } = await passesToShow({ ...found(), ...times, passes: [] }, ORIGIN);
+    assert.deepEqual([ride.pickupAt, ride.eventStartsAt, ride.eventAllDay], expected);
+    const [driven] = driverRiders([{ rideId: RIDE_ID, status: "arrived", title: "Practice", ...times, riders: [] }]).rides;
+    assert.deepEqual([driven.pickupAt, driven.eventStartsAt, driven.eventAllDay], expected);
+  }
 });
 
 test("the picture reads back as its code, is dark on white with a quiet zone, and is small", async () => {
@@ -76,9 +89,9 @@ test("the picture reads back as its code, is dark on white with a quiet zone, an
 });
 
 test("a driver's riders are picked by name, with no code", () => {
-  const rides = [{ rideId: RIDE_ID, status: "confirmed", title: "Ride", pickupAt: null, driverPersonId: "private", riders: [{ personId: RIDER_ID, name: "Riley", checkedInAt: at(5), needsPass: true, token: "private" }] }];
+  const rides = [{ rideId: RIDE_ID, status: "confirmed", title: "Ride", pickupAt: null, scheduledPickupAt: null, eventStartsAt: null, eventAllDay: false, driverPersonId: "private", riders: [{ personId: RIDER_ID, name: "Riley", checkedInAt: at(5), needsPass: true, token: "private" }] }];
   const answer = driverRiders(rides);
-  assert.deepEqual(answer, { rides: [{ rideId: RIDE_ID, status: "confirmed", title: "Ride", pickupAt: null, riders: [{ personId: RIDER_ID, name: "Riley", checkedInAt: at(5).toISOString(), needsPass: true }] }] });
+  assert.deepEqual(answer, { rides: [{ rideId: RIDE_ID, status: "confirmed", title: "Ride", pickupAt: null, eventStartsAt: null, eventAllDay: false, riders: [{ personId: RIDER_ID, name: "Riley", checkedInAt: at(5).toISOString(), needsPass: true }] }] });
   assert.deepEqual(ridePassRidersResponse.parse(answer), answer);
   assert.deepEqual(driverRiders([]), { rides: [] });
 });
@@ -90,6 +103,10 @@ test("a refusal carries its words and nothing else, whatever the library sends",
   assert.deepEqual(answer, { result: "refused", message: "Words" });
   assert.deepEqual(Object.keys(answer), ["result", "message"]);
   assert.deepEqual(rideCheckInResponse.parse(answer), answer);
+});
+
+test("a kind of result nobody planned for carries no name either", () => {
+  assert.deepEqual(checkInAnswer({ result: "held" as unknown as "refused", ...everything }), { result: "held", message: "Words" });
 });
 
 test("a check-in, new or repeated, says who and how many are left", () => {

@@ -46,7 +46,7 @@ async function seedDriver(who: string) {
 }
 
 const clearToDrive = (person: Person, organizationId: string) =>
-  pool.query("insert into driver_organization_settings(organization_id,driver_person_id,status,default_capacity,willing_by_default) values($1,$2,'active',4,true)", [organizationId, person.id]);
+  pool.query("insert into driver_organization_settings(organization_id,driver_person_id,status,default_capacity,willing_by_default) values($1,$2,'active',4,true) on conflict do nothing", [organizationId, person.id]);
 
 async function seedChild(who: string, guardian: Person) {
   const row = await pool.query("insert into people(household_id,display_name,person_type,age_band,status) select household_id,$1,'minor','under_13','active' from people where id=$2 returning id", [name(who), guardian.id]);
@@ -70,8 +70,8 @@ async function seedTrustedAdult(who: string, guardian: Person, mayViewRides: boo
   return { ...adult, grant: grant.rows[0].id as string };
 }
 
-type RideOptions = { status?: string; pickup?: string | null; wheel?: Person; organizationId?: string };
-async function seedRide(riders: { person: string; requester: Person }[], { status = "driver_en_route", pickup = "now()", wheel = driver, organizationId = org }: RideOptions = {}) {
+type RideOptions = { status?: string; pickup?: string; wheel?: Person; organizationId?: string; event?: string | null };
+async function seedRide(riders: { person: string; requester: Person }[], { status = "driver_en_route", pickup = "now()", wheel = driver, organizationId = org, event = null }: RideOptions = {}) {
   const requests: string[] = [];
   for (const rider of riders) {
     const row = await pool.query("insert into ride_requests(organization_id,requester_person_id,passenger_person_id,direction,status) values($1,$2,$3,'to_event','matched') returning id", [organizationId, rider.requester.id, rider.person]);
@@ -79,8 +79,8 @@ async function seedRide(riders: { person: string; requester: Person }[], { statu
   }
   const offer = await pool.query("insert into ride_offers(ride_request_id,driver_person_id,seats_offered,status) values($1,$2,4,'accepted') returning id", [requests[0], wheel.id]);
   const ride = await pool.query(
-    `insert into rides(organization_id,ride_request_id,accepted_offer_id,driver_person_id,status,scheduled_pickup_at) values($1,$2,$3,$4,$5,${pickup}) returning id`,
-    [organizationId, requests[0], offer.rows[0].id, wheel.id, status],
+    `insert into rides(organization_id,ride_request_id,accepted_offer_id,driver_person_id,status,scheduled_pickup_at,event_id) values($1,$2,$3,$4,$5,${pickup},$6) returning id`,
+    [organizationId, requests[0], offer.rows[0].id, wheel.id, status, event],
   );
   const id = ride.rows[0].id as string;
   for (const [index, rider] of riders.entries()) {
@@ -122,7 +122,7 @@ async function riders(person: Person, organizationId = org) {
   expect(res.status()).toBe(200);
   const body = await res.json();
   expect(ridePassRidersResponse.parse(body)).toEqual(body);
-  return body.rides as { rideId: string; status: string; title: string; pickupAt: string | null; riders: { personId: string; name: string; checkedInAt: string | null; needsPass: boolean }[] }[];
+  return body.rides as { rideId: string; status: string; title: string; pickupAt: string | null; eventStartsAt: string | null; eventAllDay: boolean; riders: { personId: string; name: string; checkedInAt: string | null; needsPass: boolean }[] }[];
 }
 
 const events = async (rideId: string) =>
@@ -161,7 +161,7 @@ test.afterAll(async () => {
 test("a family gets its own rider's pass, with a code and a picture of it", async () => {
   const id = await seedRide([{ person: kid, requester: parent }, { person: neighborKid, requester: neighbor }], { status: "confirmed", pickup: "now()+interval '1 hour'" });
   const mine = await passes(parent, id);
-  expect(mine.ride).toEqual({ id, status: "confirmed", title: "Your Ride", pickupAt: expect.any(String), driverName: name("Driver"), vehicle: "Blue Honda Odyssey", opensAt: expect.any(String) });
+  expect(mine.ride).toEqual({ id, status: "confirmed", title: "Your Ride", pickupAt: expect.any(String), eventStartsAt: null, eventAllDay: false, driverName: name("Driver"), vehicle: "Blue Honda Odyssey", opensAt: expect.any(String) });
   expect(Date.parse(mine.ride.pickupAt as string) - Date.parse(mine.ride.opensAt as string)).toBe(6 * 3_600_000);
   expect(mine.walletReady).toBe(false);
   expect(mine.passes).toEqual([{ personId: kid, name: name("Kid"), code: expect.any(String), qr: expect.any(String), checkedInAt: null }]);
@@ -246,6 +246,26 @@ test("a pass has no code left once it's used or the ride is over", async () => {
 
   const over = await seedRide([{ person: kid, requester: parent }], { status: "cancelled" });
   expect((await passes(parent, over)).passes).toEqual([{ personId: kid, name: name("Kid"), code: null, qr: null, checkedInAt: null }]);
+});
+
+/** An all-day event on today's UTC date, stored as midnight UTC like every one of them. */
+async function seedAllDayEvent() {
+  const event = await pool.query("insert into events(organization_id,title,starts_at,all_day) values($1,$2,date_trunc('day',now() at time zone 'utc') at time zone 'utc',true) returning id,starts_at", [org, `Field Day ${runId}`]);
+  return { id: event.rows[0].id as string, startsAt: (event.rows[0].starts_at as Date).toISOString() };
+}
+
+test("a ride to an all-day event has no pickup time until somebody sets one", async () => {
+  const event = await seedAllDayEvent();
+  expect(event.startsAt).toMatch(/T00:00:00\.000Z$/);
+  const about = { title: `Field Day ${runId}`, eventStartsAt: event.startsAt, eventAllDay: true };
+  const untimed = await seedRide([{ person: kid, requester: parent }], { pickup: "null", event: event.id });
+  expect((await passes(parent, untimed)).ride).toMatchObject({ ...about, pickupAt: null, opensAt: expect.any(String) });
+  expect(await riders(driver)).toEqual([expect.objectContaining({ ...about, rideId: untimed, pickupAt: null })]);
+
+  await pool.query("update rides set scheduled_pickup_at=now() where id=$1", [untimed]);
+  const setTo = (await pool.query("select scheduled_pickup_at from rides where id=$1", [untimed])).rows[0].scheduled_pickup_at.toISOString();
+  expect((await passes(parent, untimed)).ride).toMatchObject({ ...about, pickupAt: setTo });
+  expect(await riders(driver)).toEqual([expect.objectContaining({ ...about, rideId: untimed, pickupAt: setTo })]);
 });
 
 // ---- Scan ----
@@ -343,6 +363,22 @@ test("a printed badge checks a rider in, unless their family needs Verified Pick
   expect((await scan(driver, badge)).body).toMatchObject({ result: "checked_in", riderName: name("Kid"), rideId: id });
 });
 
+test("a badge checks a child in on the ride in the header's community, not their ride in another", async () => {
+  for (const personId of [driver.id, parent.id, kid]) {
+    await pool.query("insert into memberships(organization_id,person_id,role,status,membership_source) values($1,$2,'member','active','e2e') on conflict do nothing", [otherOrg, personId]);
+  }
+  await clearToDrive(driver, otherOrg);
+  const cookie = `bw_session=${(await seedWebSession(parent.account)).token}`;
+  const made = await (await api.post("/api/rider-badge", { headers: { cookie }, data: { action: "create", personId: kid } })).json();
+  const badge = `#b=${made.result.badge.token}`;
+  // The earlier ride is the one the scan would try first.
+  const elsewhere = await seedRide([{ person: kid, requester: parent }], { pickup: "now()-interval '1 hour'", organizationId: otherOrg });
+  const here = await seedRide([{ person: kid, requester: parent }]);
+  expect((await scan(driver, badge)).body).toMatchObject({ result: "checked_in", rideId: here });
+  expect([await statusOf(elsewhere), await events(elsewhere)]).toEqual(["driver_en_route", []]);
+  expect((await scan(driver, badge, otherOrg)).body).toMatchObject({ result: "checked_in", rideId: elsewhere });
+});
+
 // ---- The driver's riders, and checking in by name ----
 
 test("a driver's riders are only on their own rides that are happening now, in this community", async () => {
@@ -357,7 +393,7 @@ test("a driver's riders are only on their own rides that are happening now, in t
   try {
     const mine = await riders(driver);
     expect(mine).toEqual([{
-      rideId: now, status: "driver_en_route", title: "Ride", pickupAt: expect.any(String),
+      rideId: now, status: "driver_en_route", title: "Ride", pickupAt: expect.any(String), eventStartsAt: null, eventAllDay: false,
       riders: [{ personId: kid, name: name("Kid"), checkedInAt: null, needsPass: false }, { personId: neighborKid, name: name("Neighbor Kid"), checkedInAt: null, needsPass: true }],
     }]);
     // Who needs a pass, and never the pass.

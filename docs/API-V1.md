@@ -121,8 +121,9 @@ Send JSON, no larger than 16 KB, or 8 KB for a problem report. The sign-in, App 
 
 ### Sending a Write Again
 
-Every ride and trusted adult route that isn't a `GET` takes an optional `Idempotency-Key` header, so the app can try again after a lost answer without doing something twice. The two [check-in routes](#ride-passes) don't need one: sending either again answers `already` and changes nothing. Make up a new key for each tap, like a UUID, and send the same key and the same body when trying that tap again.
+Every ride and trusted adult route that isn't a `GET`, apart from the two [check-in routes](#ride-passes), takes an optional `Idempotency-Key` header, so the app can try again after a lost answer without doing something twice. Make up a new key for each tap, like a UUID, and send the same key and the same body when trying that tap again.
 
+- **Check-Ins.** The scan and check-in by name routes ignore the header. They're safe to send again without it: after a check-in that worked, the same call answers `already` and changes nothing until the ride is over, and `refused` after that. A call that was refused is simply tried again.
 - **The Key.** 16 to 64 letters, digits, `-` and `_`. Anything else is `bad_request` before any work. It counts for one account, community, method and path, on any of that account's phones.
 - **A Repeat.** Within 15 minutes, the same key with the same body writes nothing, sends no alert or email, and answers 200 with a fresh read of the same lists. A repeated invitation says the same `emailSent` and `invitationId` as the first.
 - **A Changed Body.** The same key with another body is `bad_request` with "That was already sent with something else in it. Start again."
@@ -336,12 +337,12 @@ The app has the website's own [Ride Passes](RIDE-PASSES.md). The rider shows a Q
 | `result` | What It Means | What Comes With It |
 | --- | --- | --- |
 | `checked_in` | The rider is in, and their family is told | `message`, `riderName`, `rideId`, `ridersLeft`, `checkedInAt` |
-| `already` | They were in before. Nothing changes and no one is told again | The same |
+| `already` | They were in before, and the ride isn't over. Nothing changes and no one is told again | The same |
 | `refused` | Stop. `message` says why | `message` only, so nothing about the rider or the ride |
 
 - **A Refusal Is a 200.** It isn't a problem, because the driver has to see the words. A code that's too long, or anything but `code` in the body, is `bad_request`.
 - **Someone Else's Ride.** A ride that doesn't exist, another driver's ride, a rider who isn't on it and a ride in another community all get the same refusal.
-- **An Event's Start.** `pickupAt` is the event's start when nobody set a pickup time. For an all-day event that's midnight UTC, so take the day to show from the overview's `eventStartsAt` and `eventAllDay` for that ride.
+- **Times.** Both `GET` routes say `pickupAt`, `eventStartsAt` and `eventAllDay` for a ride. `pickupAt` is the time somebody set, or the event's start when nobody did. It's null when nobody set a time and there is no event or the event is all day. When `eventAllDay` is true, `eventStartsAt` is midnight UTC, so show its UTC date and no time. `opensAt` is always a real time, or null when the ride has none.
 
 ## Waitlists
 

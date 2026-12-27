@@ -5,6 +5,7 @@
 ### BandWagon for iPhone: Ride Pass Routes
 
 - **Ride Passes in the API.** The iPhone app can now get what the website's Ride Passes have. `GET /api/v1/rides/{id}/passes` gives a rider's code and a picture of it, `GET /api/v1/ride-passes/riders` lists a driver's riders, `POST /api/v1/ride-passes/scan` checks in the one whose pass or badge was scanned, and `POST /api/v1/rides/{id}/riders/{personId}/check-in` does it by name. The rules are the website's own, and a pass from either one scans on the other. A refused scan names no one, and someone who may not see a pass gets the same answer as for a ride that doesn't exist. Nothing in the app uses these yet. `docs/API-V1.md`.
+- **Badges in Two Communities.** Scanning a child's badge in the app or on a community's own address now looks only at the driver's rides in that community. Before, a ride for the same child in another community could make it say the rider isn't on the driver's ride.
 
 ### BandWagon for iPhone: Alerts in the App
 

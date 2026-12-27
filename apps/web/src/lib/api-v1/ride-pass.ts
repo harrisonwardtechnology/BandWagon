@@ -24,6 +24,13 @@ const QR_PIXELS = 600;
 
 const time = (value: Date | string | null | undefined) => (value ? new Date(value).toISOString() : null);
 
+/** When the ride is, as the overview says it: an all-day event's start is a day and not a time, so it's never the pickup's. */
+const rideTimes = (ride: Pick<FoundRiders[number], "scheduledPickupAt" | "eventStartsAt" | "eventAllDay">) => ({
+  pickupAt: time(ride.scheduledPickupAt ?? (ride.eventAllDay ? null : ride.eventStartsAt)),
+  eventStartsAt: time(ride.eventStartsAt),
+  eventAllDay: ride.eventAllDay,
+});
+
 /** A code as a PNG data URL, with the website's error correction and quiet zone. */
 export const passQr = (code: string): Promise<string> =>
   QRCode.toDataURL(code, { type: "image/png", errorCorrectionLevel: "M", margin: 4, width: QR_PIXELS, color: { dark: "#000000ff", light: "#ffffffff" } });
@@ -35,7 +42,7 @@ export async function passesToShow(found: FoundPasses, origin: string): Promise<
       id: found.rideId,
       status: found.status,
       title: found.title,
-      pickupAt: time(found.pickupAt),
+      ...rideTimes(found),
       driverName: found.driverName,
       vehicle: found.vehicle,
       opensAt: time(found.opensAt),
@@ -55,16 +62,16 @@ export function driverRiders(found: FoundRiders): z.infer<typeof ridePassRidersR
       rideId: ride.rideId,
       status: ride.status,
       title: ride.title,
-      pickupAt: time(ride.pickupAt),
+      ...rideTimes(ride),
       riders: ride.riders.map((rider) => ({ personId: rider.personId, name: rider.name, checkedInAt: time(rider.checkedInAt), needsPass: rider.needsPass })),
     })),
   };
 }
 
-/** A refusal names no one: the library's words, and not even the ride's ID. */
+/** Only a check-in, new or repeated, says who. Anything else is the library's words, and not even the ride's ID. */
 export function checkInAnswer(found: ScanResult): z.infer<typeof rideCheckInResponse> {
   const { result, message } = found;
-  if (result === "refused") return { result, message };
+  if (result !== "checked_in" && result !== "already") return { result, message };
   return { result, message, riderName: found.riderName, rideId: found.rideId, ridersLeft: found.ridersLeft, checkedInAt: time(found.checkedInAt) ?? undefined };
 }
 

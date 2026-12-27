@@ -12912,7 +12912,23 @@
                               "type": "null"
                             }
                           ],
-                          "description": "When the pickup is, or when the event starts if nobody set a time."
+                          "description": "When somebody set the pickup for, or the event's start when nobody did. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day."
+                        },
+                        "eventStartsAt": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "When the event starts. Null without an event."
+                        },
+                        "eventAllDay": {
+                          "type": "boolean",
+                          "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
                         },
                         "driverName": {
                           "type": "string"
@@ -12941,6 +12957,8 @@
                         "status",
                         "title",
                         "pickupAt",
+                        "eventStartsAt",
+                        "eventAllDay",
                         "driverName",
                         "vehicle",
                         "opensAt"
@@ -13106,7 +13124,23 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the pickup is, or when the event starts if nobody set a time."
+                            "description": "When somebody set the pickup for, or the event's start when nobody did. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day."
+                          },
+                          "eventStartsAt": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "When the event starts. Null without an event."
+                          },
+                          "eventAllDay": {
+                            "type": "boolean",
+                            "description": "True when the event lasts all day, so eventStartsAt is a date and not a time. False without an event or its start."
                           },
                           "riders": {
                             "type": "array",
@@ -13151,6 +13185,8 @@
                           "status",
                           "title",
                           "pickupAt",
+                          "eventStartsAt",
+                          "eventAllDay",
                           "riders"
                         ],
                         "additionalProperties": false
