@@ -3,6 +3,7 @@
 // request ones. Keep imports relative so unit tests can load this file.
 import { z } from "zod";
 import { DELEGATE_SCOPES } from "../household-delegate-policy.ts";
+import { PUSH_TOKEN_RULE } from "../push-token-rule.ts";
 import { RIDE_STATUSES } from "../ride-policy.ts";
 import { WAITLIST_STATUSES } from "../ride-waitlist-policy.ts";
 
@@ -43,6 +44,23 @@ export const attestRegisterRequest = z.object({
   attestation: base64.describe("Apple's attestation for the key, in base64."),
   challenge: z.string().min(1).max(200).describe("The challenge from POST /api/v1/attest/challenge that was attested, exactly as it was sent."),
 }).strict();
+
+export const pushTokenRequest = z.object({
+  token: z.string().min(PUSH_TOKEN_RULE.minLength).max(PUSH_TOKEN_RULE.maxLength).regex(PUSH_TOKEN_RULE.hex).describe("The phone's Apple push token, in lowercase hex. It's never sent back."),
+  environment: z.enum(["production", "sandbox"]).describe("Which of Apple's push services gave out the token."),
+}).strict();
+
+const alertSwitch = (what: string) => z.boolean().optional().describe(`${what} Left as it is when left out.`);
+
+export const alertSettingsRequest = z.object({
+  push: alertSwitch("Push alerts."),
+  email: alertSwitch("Email."),
+  text: alertSwitch("Text messages."),
+  textCriticalOnly: alertSwitch("Texts for critical alerts only."),
+  reminderPush: alertSwitch("Ride reminders by push."),
+  reminderEmail: alertSwitch("Ride reminders by email."),
+  reminderText: alertSwitch("Ride reminders by text."),
+}).strict().refine((sent) => Object.values(sent).some((value) => value !== undefined), "Send at least one switch.");
 
 export const deletionRequest = z.object({
   confirmation: z.string().max(100).describe("The words DELETE MY ACCOUNT, typed by the person."),
@@ -164,17 +182,42 @@ export const codeVerifyResponse = z.object({
   session: sessionResponse,
 }).strict();
 
-export const devicesResponse = z.object({
-  devices: z.array(z.object({
-    id,
-    label: z.string(),
-    platform: z.enum(["ios", "android"]),
-    appVersion: z.string().nullable(),
-    createdAt: moment,
-    lastSeenAt: moment,
-    current: z.boolean(),
-    signedIn: z.boolean().describe("False when the phone has no working session left."),
-  }).strict()),
+const deviceOnAccount = z.object({
+  id,
+  label: z.string(),
+  platform: z.enum(["ios", "android"]),
+  appVersion: z.string().nullable(),
+  createdAt: moment,
+  lastSeenAt: moment,
+  current: z.boolean(),
+  signedIn: z.boolean().describe("False when the phone has no working session left."),
+  alertsOn: z.boolean().describe("True when the phone is signed in, has alerts on and has registered a push token."),
+}).strict();
+
+export const devicesResponse = z.object({ devices: z.array(deviceOnAccount) }).strict();
+
+export const deviceResponse = z.object({ device: deviceOnAccount.describe("The phone that's asking.") }).strict();
+
+export const testAlertResponse = z.object({ sent: z.literal(true).describe("Apple accepted the alert for the phone that's asking.") }).strict();
+
+export const alertSettingsResponse = z.object({
+  settings: z.object({
+    push: z.boolean(),
+    email: z.boolean(),
+    text: z.boolean(),
+    textCriticalOnly: z.boolean(),
+    reminderPush: z.boolean(),
+    reminderEmail: z.boolean(),
+    reminderText: z.boolean(),
+  }).strict().describe("The person's switches for the community in the header."),
+  thisPhone: z.object({ alertsOn: z.boolean().describe("The same as alertsOn for this phone in the list of phones.") }).strict(),
+  serverReady: z.boolean().describe("Whether this server can send alerts to iPhones."),
+  recent: z.array(z.object({
+    type: z.string().describe("Which kind of alert, like ride_matched."),
+    channel: z.enum(["push", "email", "sms", "rcs"]),
+    status: z.string().describe("What became of it, as recorded, like accepted or failed."),
+    at: moment,
+  }).strict()).max(20).describe("The person's own alerts from every community, newest first."),
 }).strict();
 
 export const accountResponse = z.object({

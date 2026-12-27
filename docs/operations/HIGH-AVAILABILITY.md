@@ -59,7 +59,7 @@ To turn tasks off, set `SCHEDULER_DISABLED_TASKS=google-calendar-sync,microsoft-
 
 Waitlists add two job kinds: `waitlist.process_ride` (a seat may have opened) and `waitlist.offer_expire` (scheduled at an offer's expiry, dedupe key `waitlist-offer-expire:<entry>:<round>`). Both lock the ride row, so any number of workers can run them.
 
-With `NOTIFICATION_DELIVERY=queue`, ride actions (match, pool, driver arriving, cancel, no-show, new-ride alerts to drivers) write a job and return right away. A worker does the push, text, and email.
+With `NOTIFICATION_DELIVERY=queue`, ride actions (offer, accept, match, pool, driver arriving, cancel, no-show, new-ride alerts to drivers) write a job and return right away. A worker does the push, text, and email.
 
 These still send inline on purpose, because the caller needs the result right away: sign-in codes, organization decommission confirmation codes, safety alerts, admin test sends, RouteAssist (it records whether delivery worked), and messages already sent by scheduled jobs (they already run on a worker).
 

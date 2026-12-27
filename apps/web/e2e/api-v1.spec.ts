@@ -508,7 +508,7 @@ test("the device list holds only your own phones, newest first, with when each w
   const devices = await listedDevices(second.token);
   expect(devices.map((d) => d.label)).toEqual(["Second iPhone", "First iPhone", "Spare Phone"]);
   expect(devices.map((d) => d.current)).toEqual([true, false, false]);
-  expect(Object.keys(devices[0]).sort()).toEqual(["appVersion", "createdAt", "current", "id", "label", "lastSeenAt", "platform", "signedIn"]);
+  expect(Object.keys(devices[0]).sort()).toEqual(["alertsOn", "appVersion", "createdAt", "current", "id", "label", "lastSeenAt", "platform", "signedIn"]);
   expect(devices[1].lastSeenAt).toBe(seen.toISOString());
   expect(devices[2]).toMatchObject({ id: unused.rows[0].id, platform: "android", appVersion: "1.2.0 (3)", lastSeenAt: (unused.rows[0].last_seen_at as Date).toISOString() });
 });
@@ -588,7 +588,7 @@ test("a data export includes your own phones and nobody else's", async () => {
   expect(res.status()).toBe(200);
   const { appDevices } = await res.json();
   expect(appDevices.map((d: { label: string }) => d.label)).toEqual(["Export iPhone", "Export Old iPhone"]);
-  expect(Object.keys(appDevices[0]).sort()).toEqual(["app_version", "created_at", "label", "last_seen_at", "platform", "removed_at"]);
+  expect(Object.keys(appDevices[0]).sort()).toEqual(["alertsOn", "app_version", "created_at", "label", "last_seen_at", "platform", "removed_at"]);
   expect(appDevices[0].removed_at).toBeNull();
   expect(appDevices[1].removed_at).not.toBeNull();
 });
@@ -2052,6 +2052,8 @@ test("every v1 route answers a method it doesn't have as a bad request", async (
 });
 
 test("no real v1 route or method is answered by the catch-all", async () => {
+  // It visits every route, and a development server builds each one the first time.
+  test.setTimeout(120_000);
   // Nobody is signed in and nothing is sent, so none of these can change anything.
   for (const { method, path } of v1Routes) {
     const res = await api.fetch(madeUpPath(path), { method });

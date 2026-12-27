@@ -55,6 +55,7 @@ Key settings baked into the file:
    - `SANDBOX_ALLOWED_PHONES`, `SANDBOX_ALLOWED_EMAILS` (your test phones and inboxes)
    - `GOOGLE_MAPS_SERVER_API_KEY` (a staging key with the Geocoding API; without it, asking for a ride with an address fails)
    - `APP_URL` if the hostname differs from the default
+   - Optional, for alerts to iPhones: `APNS_MODE` (`on`), `APNS_KEY_ID` and `APNS_PRIVATE_KEY` (secret, value type Multiline), with `APPLE_TEAM_ID` and `IOS_BUNDLE_ID`. Make `APNS_KEY_ID` and `APNS_PRIVATE_KEY` run time only: turn off the option that makes a variable available at build time. The messaging sandbox doesn't cover these alerts: they reach any iPhone that turned them on in staging. See [Before Apple Push Is Turned On](../API-V1.md#before-apple-push-is-turned-on).
    - Optional: `NEXT_PUBLIC_HELP_DESK_URL`, `NEXT_PUBLIC_STATUS_PAGE_URL` (mark as build variables)
 7. **Provider credentials, staging only:**
    - **Twilio:** use Twilio test credentials, or a separate Twilio subaccount with its own messaging service. The sandbox flag is the backstop, not a reason to reuse production creds.

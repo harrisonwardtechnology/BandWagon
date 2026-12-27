@@ -37,6 +37,29 @@ test("compose files pass the variables through without real values", async () =>
   }
 });
 
+test("compose files pass the Apple push settings through without values, and no environment setting", async () => {
+  for (const file of ["docker-compose.coolify.example.yml", "docker-compose.coolify.ha.yml", "docker-compose.coolify.staging.yml"]) {
+    const compose = await readFile(new URL(`../../../${file}`, import.meta.url), "utf8");
+    for (const name of ["APNS_MODE", "APNS_KEY_ID", "APNS_PRIVATE_KEY"]) {
+      const lines = compose.split("\n").filter((line) => line.includes(name) && !line.trim().startsWith("#"));
+      assert.equal(lines.length, 1, `${file} passes ${name} once`);
+      assert.match(lines[0].trim(), new RegExp(`^(- ${name}=|${name}: )\\$\\{${name}:-\\}$`), `${file} ${name}`);
+    }
+    assert.doesNotMatch(compose, /APNS_ENVIRONMENT/, file);
+  }
+});
+
+test("the basic compose file passes the alert delivery setting through, and unset still means inside the request", async () => {
+  const compose = await readFile(new URL("../../../docker-compose.coolify.example.yml", import.meta.url), "utf8");
+  const lines = compose.split("\n").filter((line) => line.includes("NOTIFICATION_DELIVERY") && !line.trim().startsWith("#"));
+  assert.deepEqual(lines.map((line) => line.trim()), ["- NOTIFICATION_DELIVERY=${NOTIFICATION_DELIVERY:-}"]);
+  // The one container has to run the queue itself, and it does as long as nothing gives it another role.
+  assert.doesNotMatch(compose, /APP_ROLE/);
+  const { parseAppRole, parseNotificationDelivery, runsWorker } = await import("../src/lib/job-policy.ts");
+  assert.equal(parseNotificationDelivery(""), "inline");
+  assert.equal(runsWorker(parseAppRole(undefined)), true);
+});
+
 test("the primary host never redirects the file, with or without a query string", async () => {
   const { legacyRedirectTarget } = await import("../src/lib/platform-hosts.ts");
   for (const search of ["", "?x=1"]) {

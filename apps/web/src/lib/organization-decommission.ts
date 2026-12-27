@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { getDb } from "@/lib/db";
-import { routeNotification } from "@/lib/notification-router";
+import { pushArrived,routeNotification } from "@/lib/notification-router";
 import { lookupHash } from "@/lib/data-security";
 import { platformOrigin } from "@/lib/platform-hosts";
 
@@ -120,7 +120,7 @@ export async function requestOrganizationDecommission(input:{organizationId:stri
       : `${organizationName} has been removed from BandWagon. Because this was your only active community, your BandWagon account and personal data are scheduled for deletion under the platform retention policy. Limited records may be retained only when required for security, legal, incident, or audit obligations.`;
     try{
       const result=await routeNotification({notificationType:"organization_removed",title:`${organizationName} has been removed from BandWagon`,body,url:"/help",personId:member.id,organizationId:input.organizationId,forceUrgency:"important"});
-      await db.query(`update organization_decommission_members set notification_status=$2,notification_result=$3::jsonb,notified_at=now(),updated_at=now() where decommission_id=$1 and person_id=$4`,[decommission.id,(result.push?.accepted||result.email?.accepted||result.messaging?.accepted)?"sent":"partial",JSON.stringify(result),member.id]);
+      await db.query(`update organization_decommission_members set notification_status=$2,notification_result=$3::jsonb,notified_at=now(),updated_at=now() where decommission_id=$1 and person_id=$4`,[decommission.id,(pushArrived(result.push)||result.email?.accepted||result.messaging?.accepted)?"sent":"partial",JSON.stringify(result),member.id]);
     }catch(error){
       await db.query(`update organization_decommission_members set notification_status='failed',notification_result=$2::jsonb,updated_at=now() where decommission_id=$1 and person_id=$3`,[decommission.id,JSON.stringify({error:error instanceof Error?error.message:"Notification failed"}),member.id]);
     }

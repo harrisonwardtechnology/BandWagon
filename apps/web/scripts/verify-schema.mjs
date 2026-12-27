@@ -204,6 +204,34 @@ try {
   );
   assert.equal(otpChannelCheck.rowCount, 1, "auth_otp_challenges_channel_check is missing");
 
+  // A phone's push token is optional, held by one phone at a time, and off until it's registered.
+  const pushColumns = await client.query(
+    `select column_name,data_type,is_nullable,column_default from information_schema.columns
+      where table_schema='public' and table_name='app_devices'
+        and column_name in ('apns_token','apns_environment','apns_token_updated_at','alerts_enabled')
+      order by column_name`
+  );
+  assert.deepEqual(
+    pushColumns.rows,
+    [
+      { column_name: "alerts_enabled", data_type: "boolean", is_nullable: "NO", column_default: "false" },
+      { column_name: "apns_environment", data_type: "text", is_nullable: "YES", column_default: null },
+      { column_name: "apns_token", data_type: "text", is_nullable: "YES", column_default: null },
+      { column_name: "apns_token_updated_at", data_type: "timestamp with time zone", is_nullable: "YES", column_default: null },
+    ],
+    "app_devices must have its push token columns, with alerts off by default"
+  );
+  const pushEnvironmentCheck = await client.query(
+    `select 1 from pg_constraint
+      where conrelid='public.app_devices'::regclass and conname='app_devices_apns_environment_check' and convalidated`
+  );
+  assert.equal(pushEnvironmentCheck.rowCount, 1, "app_devices_apns_environment_check is missing");
+  const pushTokenIndex = await client.query(
+    `select i.indisunique from pg_index i join pg_class c on c.oid=i.indexrelid
+      where i.indrelid='public.app_devices'::regclass and c.relname='app_devices_apns_token_idx'`
+  );
+  assert.equal(pushTokenIndex.rows[0]?.indisunique, true, "The unique app_devices_apns_token_idx index is missing");
+
   // App Attest keys from anywhere but Apple's two environments are refused.
   const attestKeyChecks = await client.query(
     `select 1 from pg_constraint

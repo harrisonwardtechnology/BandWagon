@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { getDb } from "@/lib/db";
 import { getVerifiedPhone } from "@/lib/accounts";
 import { sendPushToSubscription,type PushPayload } from "@/lib/push";
+import { deliverToIphones } from "@/lib/apns-delivery";
 import { sendTwilioNotification } from "@/lib/twilio-send";
 import { sendEmailNotification } from "@/lib/email-send";
 import { ORG_TEXTING_LIMIT_ERROR } from "@/lib/org-messaging-cap-policy";
@@ -59,17 +60,31 @@ async function recipientContext(request:NotificationRequest){
 }
 function shouldUseReminderPreference(type:string){return type==="reminder_24h"||type==="reminder_1h";}
 
+/**
+ * Whether the push in a router result can be taken to have reached the person. push.accepted alone
+ * can't say, because it includes iPhones whose app hasn't been used for days (apns-delivery.ts).
+ */
+export function pushArrived(push:{accepted:number;iphones:{accepted:number;acceptedRecentlySeen:number}}|undefined){return Boolean(push)&&push!.accepted-push!.iphones.accepted+push!.iphones.acceptedRecentlySeen>0;}
+
 export async function routeNotification(request:NotificationRequest){
   const policy=policyFor(request.notificationType,request.forceUrgency);const correlationId=request.correlationId||crypto.randomUUID();const context=await recipientContext(request);const prefs=context.preferences;const reminder=shouldUseReminderPreference(request.notificationType);
   const pushAllowed=policy.push&&prefs.push_enabled&&(!reminder||prefs.reminder_push_enabled);const emailAllowed=prefs.email_enabled&&(!reminder||prefs.reminder_email_enabled);
   const smsAllowed=prefs.sms_enabled&&(!prefs.sms_for_critical_only||policy.urgency==="critical")&&(!reminder||prefs.reminder_sms_enabled||policy.urgency==="critical");
-  const result:any={correlationId,notificationType:request.notificationType,urgency:policy.urgency,plan:{pushAllowed,emailAllowed,smsAllowed,smsImmediate:policy.smsImmediate,smsFallback:policy.smsFallback,emailAlways:Boolean(policy.emailAlways)},push:{attempted:0,accepted:0,failed:0},email:{attempted:false,accepted:false,skipped:false},messaging:{attempted:false,accepted:false}};
+  const result:any={correlationId,notificationType:request.notificationType,urgency:policy.urgency,plan:{pushAllowed,emailAllowed,smsAllowed,smsImmediate:policy.smsImmediate,smsFallback:policy.smsFallback,emailAlways:Boolean(policy.emailAlways)},push:{attempted:0,accepted:0,failed:0,iphones:{attempted:0,accepted:0,failed:0,acceptedRecentlySeen:0}},email:{attempted:false,accepted:false,skipped:false},messaging:{attempted:false,accepted:false}};
   const pushPayload:PushPayload={title:request.title,body:request.body,url:request.url||"/",tag:`bandwagon-${request.notificationType}`,icon:"/icons/icon-192.png",badge:"/icons/icon-192.png",data:{correlationId,notificationType:request.notificationType}};
   if(pushAllowed&&!policy.smsOnly){for(const subscription of context.subscriptions){result.push.attempted++;const outcome=await sendPushToSubscription(subscription,pushPayload,{notificationType:request.notificationType,urgency:policy.urgency,correlationId});if(outcome.ok)result.push.accepted++;else result.push.failed++;}}
-  const pushAvailable=result.push.accepted>0;const sendSmsNow=policy.smsImmediate||(policy.smsFallback&&!pushAvailable);
+  // The person's iPhones, straight through Apple. Either kind of push arriving counts as push available,
+  // but an iPhone only counts when its app was used in the last few days (apns-delivery.ts).
+  // An immediate text doesn't wait for Apple. Everything that depends on whether a push arrived does.
+  const sendingToIphones=pushAllowed&&!policy.smsOnly?deliverToIphones(request,policy,correlationId):null;
+  const countIphones=async()=>{if(!sendingToIphones)return;const iphones=await sendingToIphones;result.push.iphones=iphones;result.push.attempted+=iphones.attempted;result.push.accepted+=iphones.accepted;result.push.failed+=iphones.failed;};
+  if(!policy.smsImmediate)await countIphones();
+  const sendSmsNow=policy.smsImmediate||(policy.smsFallback&&!pushArrived(result.push));
   // Text bodies get the "BandWagon: " brand prefix inside sendTwilioNotification (enforceMobileMessageIntent). Push and email use request.body as written.
   if(sendSmsNow&&smsAllowed&&context.phone){result.messaging.attempted=true;try{const outcome=await sendTwilioNotification({to:context.phone,body:request.body,mode:"auto",personId:request.personId,organizationId:request.organizationId,notificationType:request.notificationType,urgency:policy.urgency,correlationId});result.messaging.accepted=outcome.ok;result.messaging.sid=outcome.sid;if(outcome.skipped)result.messaging.skipped=outcome.reason;result.messaging.estimatedCostCents=outcome.estimatedCostCents;}catch(error){result.messaging.error=error instanceof Error?error.message:"Messaging failed";}}
   else if(sendSmsNow&&!context.phone)result.messaging.skipped="No verified phone available";else if(sendSmsNow&&!smsAllowed)result.messaging.skipped="SMS/RCS disabled by notification preferences";
+  if(policy.smsImmediate)await countIphones();
+  const pushAvailable=pushArrived(result.push);
   // When the organization's monthly texting limit paused this text, email is
   // used as a fallback (if the person allows email) so nobody is silently missed.
   const smsPausedByOrgLimit=result.messaging.error===ORG_TEXTING_LIMIT_ERROR;if(smsPausedByOrgLimit)result.messaging.pausedByOrganizationLimit=true;

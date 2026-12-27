@@ -150,7 +150,7 @@ async function withEmail(run: (sent: { to: string[]; text_body: string }[]) => P
   const realFetch = globalThis.fetch;
   const real = { SMTP2GO_API_KEY: process.env.SMTP2GO_API_KEY, EMAIL_FROM: process.env.EMAIL_FROM, SANDBOX_ALLOWED_EMAILS: process.env.SANDBOX_ALLOWED_EMAILS };
   const sent: { to: string[]; text_body: string }[] = [];
-  const allowed = ["family", "gail", "unread", "private"].map((who) => `${who}-${runId}@example.org`).join(",");
+  const allowed = ["gail", "unread", "private"].map((who) => `${who}-${runId}@example.org`).join(",");
   Object.assign(process.env, { SMTP2GO_API_KEY: "not-a-real-key", EMAIL_FROM: "rides@example.org", SANDBOX_ALLOWED_EMAILS: allowed });
   globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     if (!String(input).startsWith("https://api.smtp2go.com/")) return realFetch(input, init);
@@ -173,22 +173,18 @@ test("offering twice with one key makes one offer, tells the family once and put
   const sending = { key: newKey(), path: `/api/v1/ride-requests/${asked}/offers`, params: { id: asked } };
   const data = { seatsOffered: 3, note: NOTE, proposedPickupAt: "2027-01-02T17:15:00.000Z" };
   const offers = async () => (await pool.query("select * from ride_offers where ride_request_id=$1", [asked])).rows;
-  // An offer's alert doesn't go through the job table. The family has no phone set up, so it's an email.
-  const inbox = `family-${runId}@example.org`;
-  await pool.query("insert into emails(person_id,normalized_email,verified_at) values($1,$2,now())", [guardian.id, inbox]);
-  await withEmail(async (sent) => {
-    expect((await send(offerRide, driver, data, sending)).status).toBe(200);
-    expect(sent.map((email) => email.to)).toEqual([[inbox]]);
-    // Changed since, for example on the website.
-    await pool.query("update ride_offers set seats_offered=2,note='Changed',proposed_pickup_at='2027-01-02T18:00:00Z' where ride_request_id=$1", [asked]);
-    const before = await offers();
-    const again = await send(offerRide, driver, data, sending);
-    expect(again.status).toBe(200);
-    expect(again.body.dashboard.openRequests.find((r: { id: string }) => r.id === asked).myOffer).toEqual({ id: before[0].id, seatsOffered: 2 });
-    expect(await offers()).toEqual(before);
-    expect(before).toHaveLength(1);
-    expect(sent).toHaveLength(1);
-  });
+  await takeAlerts(guardian.id);
+  expect((await send(offerRide, driver, data, sending)).status).toBe(200);
+  expect(await takeAlerts(guardian.id)).toEqual([guardian.id]);
+  // Changed since, for example on the website.
+  await pool.query("update ride_offers set seats_offered=2,note='Changed',proposed_pickup_at='2027-01-02T18:00:00Z' where ride_request_id=$1", [asked]);
+  const before = await offers();
+  const again = await send(offerRide, driver, data, sending);
+  expect(again.status).toBe(200);
+  expect(again.body.dashboard.openRequests.find((r: { id: string }) => r.id === asked).myOffer).toEqual({ id: before[0].id, seatsOffered: 2 });
+  expect(await offers()).toEqual(before);
+  expect(before).toHaveLength(1);
+  expect(await takeAlerts(guardian.id)).toEqual([]);
 });
 
 const invitation = (who: string) => ({ contactType: "email", contact: `${who}-${runId}@example.org`, relationshipLabel: "Grandma", scopes: { viewRideDetails: true }, childScope: "all" });

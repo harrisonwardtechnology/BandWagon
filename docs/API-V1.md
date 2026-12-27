@@ -172,6 +172,9 @@ None of the API's answers may be cached. Each one carries `cache-control: no-sto
 - **Passkey sign-ins:** one registered key can start 20 an hour, when the gate is set to `enforce`.
 - **Adding a passkey:** 10 tries an hour for each account, shared with the website.
 - **Data exports:** 5 an hour for each account through the app.
+- **Turning alerts on or off:** 20 a minute for each account, both routes and all of its phones together. If Redis is down, changes are let through.
+- **Changing alert settings:** 30 a minute for each account, all of its phones together. If Redis is down, changes are let through.
+- **Test alerts:** 3 an hour for each account, all of its phones together. Every try counts, sent or not. If Redis is down, tests are let through.
 - **Exact addresses:** 30 views an hour for each account. If Redis is down, views are let through, because a driver needs the address on ride day, and each one is still recorded.
 - **Trusted adult invitations:** 10 tries an hour for each account. The library's own count, 10 in any hour for a person and 20 in a day for a household, takes in the website's too and holds when Redis is down.
 - **Problem reports:** 20 an hour for each account, or for each registered key when nobody is signed in. With the gate off, reports with neither share 60 an hour. If Redis is down, reports are let through.
@@ -197,6 +200,11 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 | DELETE | `/api/v1/session` | Yes | No | Signs this phone out |
 | GET | `/api/v1/devices` | Yes | No | Lists the phones signed in to the account |
 | DELETE | `/api/v1/devices/{id}` | Yes | No | Removes a phone and signs it out |
+| PUT | `/api/v1/devices/current/push-token` | Yes | No | Turns alerts on for this phone |
+| DELETE | `/api/v1/devices/current/push-token` | Yes | No | Turns alerts off for this phone and forgets its push token |
+| GET | `/api/v1/alert-settings` | Yes | Yes | The person's alert switches, this phone's alerts and recent alerts |
+| PUT | `/api/v1/alert-settings` | Yes | Yes | Changes the person's alert switches |
+| POST | `/api/v1/alert-settings/test` | Yes | No | Sends a test alert to this phone |
 | GET | `/api/v1/account` | Yes | No | Export and deletion requests, and what blocks deletion |
 | GET | `/api/v1/account/export` | Yes | No | Downloads the account's data |
 | POST | `/api/v1/account/deletion` | Yes | No | Schedules the account for deletion |
@@ -434,13 +442,102 @@ Three more rules apply to every answer. Events for a group and private events ar
 
 ## Phones on an Account
 
-`GET /api/v1/devices` lists the account's phones, newest first, with each one's name, platform, app version, when it was added and when it was last seen. `current` marks the phone that's asking. `signedIn` is false when the phone has no working session left: every one is revoked, expired or unused for too long. Such a phone stays listed until it's removed.
+`GET /api/v1/devices` lists the account's phones, newest first, with each one's name, platform, app version, when it was added and when it was last seen. `current` marks the phone that's asking. `signedIn` is false when the phone has no working session left: every one is revoked, expired or unused for too long. Such a phone stays listed until it's removed. `alertsOn` is true when the phone is signed in, has alerts on and has registered a push token.
 
 `DELETE /api/v1/devices/{id}` removes a phone, which signs that phone out. It can be the phone that's asking. Someone else's phone and one that doesn't exist get the same `not_found` answer.
 
 Signing out with `DELETE /api/v1/session` also takes the phone off the list. The sign-out and its `app_signed_out` audit row happen together or not at all. Sign-out and removal lock the session before the phone, so the two can run at once.
 
 The website does the same from **Settings, Security**, under **Your Phones**, so a lost phone can be signed out without it. It uses `GET /api/auth/devices` and `DELETE /api/auth/devices/{id}`, which take the website sign-in cookie and never a bearer token. Removal follows the same rules and writes the same audit row. In Support Mode the list is read-only. These two routes are for the website and aren't part of version 1.
+
+## Alerts
+
+The app turns a phone's alerts on and off, reads and changes the person's alert switches and asks for a test alert. The server sends the alerts straight to Apple.
+
+### Alert Settings
+
+`GET /api/v1/alert-settings` and `PUT /api/v1/alert-settings` need the [community header](#the-community-header). Both answer in the same shape:
+
+```json
+{
+  "settings": { "push": true, "email": true, "text": true, "textCriticalOnly": true, "reminderPush": true, "reminderEmail": false, "reminderText": false },
+  "thisPhone": { "alertsOn": true },
+  "serverReady": true,
+  "recent": [{ "type": "ride_matched", "channel": "push", "status": "accepted", "at": "2026-01-01T12:00:00.000Z" }]
+}
+```
+
+- **`settings`** are the switches the website's Notifications page has, for the community in the header. Someone who never changed one gets the defaults shown above.
+- **`thisPhone.alertsOn`** is the same as `alertsOn` for this phone in [the list of phones](#phones-on-an-account).
+- **`serverReady`** is false while Apple push isn't set up on the server.
+- **`recent`** holds the person's own newest 20 deliveries, newest first. Like the website's page, it takes in every community, not only the one in the header. Each has the alert's type, the channel (`push`, `email`, `sms` or `rcs`), the status as recorded and when. It never says where the alert went, what it said or what it cost.
+
+`PUT` takes any of the seven switches by the names above, each `true` or `false`, and at least one. Switches that aren't sent stay as they are. Anything else in the body is `bad_request`. An account can make 30 changes a minute. It takes no `Idempotency-Key`, because setting a switch twice changes nothing. Changes sent at the same moment are all kept. When two name the same switch, the later one wins.
+
+### Alerts on a Phone
+
+`PUT /api/v1/devices/current/push-token` with `{ "token": "...", "environment": "production" }` turns alerts on for the phone that's asking. The token is the one Apple gave the app, as 64 to 200 lowercase hex characters, and `environment` is `production` or `sandbox`. `DELETE` on the same path turns alerts off and forgets the token. Both answer with `{ "device": ... }`, the phone as the list shows it. These routes are for iPhones: any other kind of phone gets `bad_request` with "Alerts on This Kind of Phone Are Not Ready Yet", and nothing is stored.
+
+- **One Phone, One Token.** Apple gives an iPhone the same token whoever is signed in. When a second account registers it, the first account's phone loses it and its alerts are off, in the same step.
+- **It Ends With the Sign-In.** The token is cleared when the phone signs out, when it's removed in the app or on the website, when a guardian turns off a student's sign-in or ends consent, and when the account is deleted. Deleting the account of the guardian who gave a student's only consent signs the student out and clears their token too. When a sign-in expires or isn't used for too long, the hourly privacy upkeep clears it. Until that runs, the row still holds the token, so the sender checks for a working session every time.
+- **It's Never Shown.** No answer, export, log, report or audit row holds a token. The data export lists `alertsOn` for each phone.
+
+### Which Phones an Alert Goes To
+
+Every alert goes through the [notification router](NOTIFICATION-ROUTING.md), which sends to the person's iPhones beside web push when their push setting allows it. A phone gets alerts only when all of this is true at that moment, up to the 10 newest phones:
+
+- It's an iPhone on that person's own account. It hasn't been removed, its alerts are on and it has a token.
+- It has a working session. One that's revoked, expired or unused for too long doesn't count.
+- The person could sign in now: their account and profile are active, and a student with a managed sign-in has it turned on and has a guardian's active consent.
+
+All of a person's phones are sent to at once. Each gets one row in the delivery log with its device ID, and never the token or the words. When Apple says a token is dead, that phone's token is forgotten and its alerts are off, unless it registered a new token in the meantime.
+
+### Sending a Test Alert
+
+`POST /api/v1/alert-settings/test` sends "This Is a Test Alert. Alerts Are Working on This iPhone." to the phone that's asking, and to no other. It takes no body and no community header, and one that's sent is ignored. It works with the person's push setting off, because they asked for it, but not with the phone's own alerts off. The answer is `{ "sent": true }` once Apple accepts it, or one of these:
+
+| Code | Message | When |
+| --- | --- | --- |
+| `not_allowed` | "Turn On Alerts on This iPhone First" | Alerts are off on this phone |
+| `not_allowed` | "This iPhone Needs to Turn Alerts On Again" | Apple says the token is dead, so it was forgotten. Register again |
+| `unavailable` | "Alerts Are Not Turned On for This Server Yet" | Apple push isn't set up on the server |
+| `unavailable` | "Apple Did Not Accept the Test Alert. Try Again in a Minute." | Apple is busy, couldn't be reached or refused our settings |
+| `too_many_requests` | "You've sent a few test alerts already. Try again later." | The 4th try in a clock hour, with `retry-after` |
+
+### What an Alert Says to Apple
+
+Alerts go straight to Apple's own push service, with no company in between.
+
+- **Pinned Words Only.** The title and body come from a fixed table in `apps/web/src/lib/apns-copy.ts`, picked by the alert's type. Three types never go to an iPhone, because the app has no screen for them: `credential_expiring`, `event_proposal_submitted` and `event_proposal_decision`. Their emails go as they always did. What the rest of BandWagon writes for an alert can hold a name, an event or a time, so it's never sent. The two exceptions are "Your driver is on the way." and "Your driver has arrived.", matched exactly. The sender picks the words itself, so no other code can hand it a title or a body to send. Besides the words, Apple gets the alert's type when it's in that table and `other` when it isn't, the community's ID when it's a UUID, and a random ID made for each send.
+- **Off Until It's Set Up.** `APNS_MODE` has to be `on`, in small letters, and `APNS_KEY_ID`, `APNS_PRIVATE_KEY`, `APPLE_TEAM_ID` and `IOS_BUNDLE_ID` have to be there and well formed. Otherwise nothing is sent.
+- **Each Phone Picks the Apple Service.** The `environment` a phone registered with decides it: `production` goes to `api.push.apple.com` and `sandbox` to `api.sandbox.push.apple.com`. A key may work for only one of them. When Apple refuses it for one, alerts through the other still go.
+- **What Apple's Answer Means.** 200 is sent. 410, or 400 with `BadDeviceToken`, means the phone's token is dead. 429 or a 5xx means Apple is busy. 403 and every other 400, such as a wrong topic, mean our key or settings are wrong, and never that a phone's token is dead. After a 403 the server waits 60 seconds before it signs a new token, and doesn't ask that Apple service in between. The new token goes out on a new connection. A stored token or environment that has the wrong shape counts as dead without asking Apple.
+- **It Can't Wait Forever.** Apple gets 3 seconds to connect and 5 to answer. That's less than the 10 seconds the app waits, because some alerts are sent inside a request. After a connection to Apple can't be made, that Apple service isn't tried for 30 seconds. An answer that never comes costs only that one alert. Either way a text or email goes instead where the person's settings and that alert's rules allow one. A ride reminder for someone with no reminder email or text turned on is simply missed. A connection Apple has been quiet on for 5 minutes is replaced before the next alert.
+- **The Key Stays Secret.** The key, the signed token made from it and a phone's push token are never logged or reported. When Apple refuses the key or the settings, that's at most one error report an hour for each reason, with Apple's one-word reason in it.
+
+## Before Apple Push Is Turned On
+
+Apple push is off until these are done, in this order:
+
+- [ ] Create the Apple push key. This takes the Account Holder or Admin role. Apple's screen may word this differently.
+  1. In the Apple Developer account, open Certificates, Identifiers & Profiles, then Keys, then the plus button.
+  2. Name the key and tick Apple Push Notifications service (APNs).
+  3. Click Configure beside Apple Push Notifications service.
+  4. For the key type, pick Team Scoped.
+  5. For the environment, if one choice covers both Sandbox and Production, pick it. If Apple makes you pick one, pick Production, because TestFlight and App Store builds use Apple's Production service.
+  6. Note the Key ID, and download the `.p8` file. It can be downloaded once only, so keep it somewhere safe, such as a password manager.
+- [ ] Know what a Production only key means. A build installed with a development profile uses Sandbox, so it gets no alerts from that server. Apple refuses them, and a text or email goes instead only where the person's settings and that alert's rules allow one. You see at most one "Apple refused an alert" report an hour. Staging may have a key of its own.
+- [ ] In Coolify, set `APNS_KEY_ID`, `APNS_PRIVATE_KEY` (the whole text of the `.p8` file) and `APNS_MODE=on`. `APPLE_TEAM_ID` and `IOS_BUNDLE_ID` have to be there too. Never put the key in git, and never paste it into a chat or an issue.
+- [ ] Still in Coolify, make `APNS_KEY_ID` and `APNS_PRIVATE_KEY` run time only: turn off the option that makes a variable available at build time, which Coolify may have on for a new one. A build can print these values or keep them in the image, and only the running app needs them. Set the value type of `APNS_PRIVATE_KEY` to Multiline. If that isn't there or the line breaks are lost, write the key on one line with `\n` where each break was.
+- [ ] Make sure `NOTIFICATION_DELIVERY=queue` is set, so a ride action never waits on Apple. The staging and HA compose files already set it. With `docker-compose.coolify.example.yml`, set it in Coolify. That one container also runs the queue.
+- [ ] Deploy, as in [Deploying](#deploying). Migration `066` has to be applied before the new code runs.
+- [ ] Open Platform Health on the website (`/admin/health`) and find Apple Push. If `serverReady` stays false, this is where to look: it names each setting that's wrong, and never shows a value. If there is no Apple Push line, `APNS_MODE` is not set.
+- [ ] Install the app build that has the Alerts tab (Phase 4B) on your iPhone, open Alerts and tap Turn On Alerts. Without Phase 4B the app can't turn alerts on or send a test.
+- [ ] In the Alerts tab, tap Send a Test Alert, and see it arrive.
+- [ ] Right after a deploy, test one person with two iPhones, with Turn On Alerts tapped on both. Cause a real alert for them, like a driver offer on their ride request, and check that both phones get it. A test alert only goes to the phone that asks.
+- [ ] Confirm a fallback text still arrives for a phone with alerts off. Use someone who has agreed to texts, has no browser notifications and has alerts off on their only iPhone. On the website, under Settings, Notifications, pick the same community as the ride in the Organization list and turn off SMS Only For Critical Events. Then cause a Ride Matched alert for them. On staging their number has to be on `SANDBOX_ALLOWED_PHONES`.
+
+**To turn it off again,** remove `APNS_MODE` in Coolify and deploy. Nothing is sent to Apple, and texts and emails go as they did before.
 
 ## The Account's Data and Deletion
 
@@ -513,6 +610,7 @@ Run the database migrations before the new code takes traffic. All of these are 
 - **`063`:** every signed-in website request reads what it adds, so all of them fail if the new code runs first.
 - **`064`:** the App Attest routes need it.
 - **`065`:** asking for a sign-in code and checking one, on the website too, write and read the `channel` it adds. Nobody can sign in with a code if the new code runs first.
+- **`066`:** the phone lists, removing a phone, signing out in the app or on the website, turning off a student's sign-in, the data export and the privacy upkeep all use the columns it adds, so they fail if the new code runs first. Signing out on the website is the one to watch: it looks like it worked, because the cookie is cleared, but the session stays valid.
 
 Which compose file you use decides who runs them:
 
@@ -520,6 +618,14 @@ Which compose file you use decides who runs them:
 - `docker-compose.coolify.example.yml` doesn't. Run them yourself before you deploy, as in [Upgrading With the Basic Compose File](COOLIFY.md#upgrading-with-the-basic-compose-file).
 
 ## Rolling Back
+
+Code from before migration `066` works with it applied, so leave it in place. That code doesn't clear push tokens when a phone signs out or is removed, so clear them all after you roll back:
+
+```sql
+update app_devices set apns_token = null, apns_environment = null, apns_token_updated_at = null, alerts_enabled = false;
+```
+
+A phone's alerts stay off until the app registers its token again.
 
 Going back to the Phase 1 code (migration `063` and app sessions, before `064`) is safe with `064` and `065` applied. Leave them in place. That code ignores what they add, and its gate treats `enforce` as closed, so app sign-in stops until you roll forward.
 
@@ -542,7 +648,7 @@ Older code doesn't check what kind of session it's looking at, so it would accep
 
 ## Running the Route Tests
 
-The route tests are in `apps/web/e2e/api-v1.spec.ts`, and the ride routes have their own in `apps/web/e2e/api-v1-rides.spec.ts`, `api-v1-rides-waitlists.spec.ts`, `api-v1-repeats.spec.ts`, `api-v1-trusted-adults.spec.ts` and `api-v1-whole-ride.spec.ts` (run one with `npm run test:e2e -- api-v1-trusted-adults`). They run with the gate closed or open, and [App Sign-In Gate: Two Ways to Run](TEST_AUTOMATION.md#app-sign-in-gate-two-ways-to-run) shows both. CI does both too.
+The route tests are in `apps/web/e2e/api-v1.spec.ts`, and the ride routes have their own in `apps/web/e2e/api-v1-rides.spec.ts`, `api-v1-rides-waitlists.spec.ts`, `api-v1-repeats.spec.ts`, `api-v1-trusted-adults.spec.ts` and `api-v1-whole-ride.spec.ts`. Alerts have `api-v1-alerts.spec.ts` (run one with `npm run test:e2e -- api-v1-trusted-adults`). They run with the gate closed or open, and [App Sign-In Gate: Two Ways to Run](TEST_AUTOMATION.md#app-sign-in-gate-two-ways-to-run) shows both. CI does both too.
 
 With the gate open, on your own computer. The team ID is made up, and the App Attest tests need it on both sides:
 

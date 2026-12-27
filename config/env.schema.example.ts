@@ -71,6 +71,15 @@ export const envSchema = z.object({
   TWILIO_RCS_SENDER: z.string().optional(),
   TWILIO_SMS_FALLBACK_ENABLED: bool.default(true),
 
+  // Alerts to iPhones, sent straight to Apple. Off unless APNS_MODE is "on" and every setting
+  // here is there and well formed. Apple may tie a key to one environment, Sandbox or Production. Pick
+  // Production when it does, because TestFlight and App Store builds use that one.
+  APNS_MODE: z.enum(["on", "off"]).optional().or(z.literal("")),
+  APNS_KEY_ID: z.string().regex(/^[A-Z0-9]{10}$/).optional().or(z.literal("")), // the push key's ID, from Apple's developer site
+  APNS_PRIVATE_KEY: z.string().optional(), // the push key's .p8 file, secret; real line breaks or \n both work
+  APPLE_TEAM_ID: z.string().regex(/^[A-Z0-9]{10}$/).optional().or(z.literal("")), // also used by the app integrity gate
+  IOS_BUNDLE_ID: z.string().regex(/^[A-Za-z0-9.-]+$/).optional().or(z.literal("")), // also used by the app integrity gate
+
   GOOGLE_MAPS_API_KEY: z.string().optional(),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),

@@ -575,9 +575,10 @@ export function sessionTokenHash(token: string) {
 /**
  * Sign out one session, only when it's one of the allowed client kinds. An app
  * session takes its device with it, so a signed-out phone leaves the device
- * list. Pass `signedOutBy` to write the app sign-out audit row, when a session
- * was ended. It's all one statement, so all of it happens or none of it, and the
- * session row is locked before the device row, as in revokeDevice.
+ * list and keeps no push token. Pass `signedOutBy` to write the app sign-out
+ * audit row, when a session was ended. It's all one statement, so all of it
+ * happens or none of it, and the session row is locked before the device row, as
+ * in revokeDevice.
  */
 export async function revokeSessionByToken(token: string, allowed: ClientKind[], signedOutBy: string | null = null) {
   const db = dbRequired();
@@ -587,7 +588,7 @@ export async function revokeSessionByToken(token: string, allowed: ClientKind[],
         where token_hash=$1 and revoked_at is null and client_kind=any($2)
         returning id,device_id
      ), removed as (
-       update app_devices set revoked_at=now()
+       update app_devices set revoked_at=now(),apns_token=null,apns_environment=null,apns_token_updated_at=null,alerts_enabled=false
         where id in (select device_id from ended) and revoked_at is null
      )
      insert into audit_events (actor_person_id,action,target_type,target_id)

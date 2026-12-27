@@ -1,3 +1,4 @@
+import { clearPushTokensOf } from "@/lib/api-v1/push-token";
 import { getDb } from "@/lib/db";
 import { lookupHash } from "@/lib/data-security";
 import { upsertDriverProfile } from "@/lib/drivers";
@@ -147,6 +148,7 @@ export async function setManagedStudentAccountAccess(input: {
           where user_account_id in(select id from user_accounts where person_id=$1) and revoked_at is null`,
         [input.studentPersonId]
       );
+      await clearPushTokensOf(client,input.studentPersonId);
     }
     // Passkeys are tied to the login email that was authorized when they were
     // added. Turning sign-in off, or switching the authorized email (for
@@ -296,6 +298,7 @@ export async function updateManagedStudentSettings(input: {
             where user_account_id in(select id from user_accounts where person_id=$1) and revoked_at is null`,
           [input.studentPersonId]
         );
+        await clearPushTokensOf(client,input.studentPersonId);
         await client.query(`delete from webauthn_credentials where person_id=$1`,[input.studentPersonId]);
       }
     }

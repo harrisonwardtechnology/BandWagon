@@ -1352,6 +1352,10 @@
                           "signedIn": {
                             "type": "boolean",
                             "description": "False when the phone has no working session left."
+                          },
+                          "alertsOn": {
+                            "type": "boolean",
+                            "description": "True when the phone is signed in, has alerts on and has registered a push token."
                           }
                         },
                         "required": [
@@ -1362,7 +1366,8 @@
                           "createdAt",
                           "lastSeenAt",
                           "current",
-                          "signedIn"
+                          "signedIn",
+                          "alertsOn"
                         ],
                         "additionalProperties": false
                       }
@@ -1443,6 +1448,701 @@
                   },
                   "required": [
                     "ok"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests.",
+            "headers": {
+              "retry-after": {
+                "description": "How many seconds to wait.",
+                "required": true,
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem. The code says what kind.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/current/push-token": {
+      "put": {
+        "operationId": "setPushToken",
+        "summary": "Turn alerts on for this phone",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "minLength": 64,
+                    "maxLength": 200,
+                    "pattern": "^[0-9a-f]+$",
+                    "description": "The phone's Apple push token, in lowercase hex. It's never sent back."
+                  },
+                  "environment": {
+                    "type": "string",
+                    "enum": [
+                      "production",
+                      "sandbox"
+                    ],
+                    "description": "Which of Apple's push services gave out the token."
+                  }
+                },
+                "required": [
+                  "token",
+                  "environment"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "It worked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "device": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "platform": {
+                          "type": "string",
+                          "enum": [
+                            "ios",
+                            "android"
+                          ]
+                        },
+                        "appVersion": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "lastSeenAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "current": {
+                          "type": "boolean"
+                        },
+                        "signedIn": {
+                          "type": "boolean",
+                          "description": "False when the phone has no working session left."
+                        },
+                        "alertsOn": {
+                          "type": "boolean",
+                          "description": "True when the phone is signed in, has alerts on and has registered a push token."
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "label",
+                        "platform",
+                        "appVersion",
+                        "createdAt",
+                        "lastSeenAt",
+                        "current",
+                        "signedIn",
+                        "alertsOn"
+                      ],
+                      "additionalProperties": false,
+                      "description": "The phone that's asking."
+                    }
+                  },
+                  "required": [
+                    "device"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests.",
+            "headers": {
+              "retry-after": {
+                "description": "How many seconds to wait.",
+                "required": true,
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem. The code says what kind.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "clearPushToken",
+        "summary": "Turn alerts off for this phone and forget its push token",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "It worked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "device": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "platform": {
+                          "type": "string",
+                          "enum": [
+                            "ios",
+                            "android"
+                          ]
+                        },
+                        "appVersion": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "lastSeenAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "current": {
+                          "type": "boolean"
+                        },
+                        "signedIn": {
+                          "type": "boolean",
+                          "description": "False when the phone has no working session left."
+                        },
+                        "alertsOn": {
+                          "type": "boolean",
+                          "description": "True when the phone is signed in, has alerts on and has registered a push token."
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "label",
+                        "platform",
+                        "appVersion",
+                        "createdAt",
+                        "lastSeenAt",
+                        "current",
+                        "signedIn",
+                        "alertsOn"
+                      ],
+                      "additionalProperties": false,
+                      "description": "The phone that's asking."
+                    }
+                  },
+                  "required": [
+                    "device"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests.",
+            "headers": {
+              "retry-after": {
+                "description": "How many seconds to wait.",
+                "required": true,
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem. The code says what kind.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/alert-settings": {
+      "get": {
+        "operationId": "getAlertSettings",
+        "summary": "The person's alert switches, this phone's alerts and recent alerts",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-BandWagon-Organization",
+            "in": "header",
+            "required": true,
+            "description": "The ID of a community the person belongs to.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "It worked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "settings": {
+                      "type": "object",
+                      "properties": {
+                        "push": {
+                          "type": "boolean"
+                        },
+                        "email": {
+                          "type": "boolean"
+                        },
+                        "text": {
+                          "type": "boolean"
+                        },
+                        "textCriticalOnly": {
+                          "type": "boolean"
+                        },
+                        "reminderPush": {
+                          "type": "boolean"
+                        },
+                        "reminderEmail": {
+                          "type": "boolean"
+                        },
+                        "reminderText": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "push",
+                        "email",
+                        "text",
+                        "textCriticalOnly",
+                        "reminderPush",
+                        "reminderEmail",
+                        "reminderText"
+                      ],
+                      "additionalProperties": false,
+                      "description": "The person's switches for the community in the header."
+                    },
+                    "thisPhone": {
+                      "type": "object",
+                      "properties": {
+                        "alertsOn": {
+                          "type": "boolean",
+                          "description": "The same as alertsOn for this phone in the list of phones."
+                        }
+                      },
+                      "required": [
+                        "alertsOn"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "serverReady": {
+                      "type": "boolean",
+                      "description": "Whether this server can send alerts to iPhones."
+                    },
+                    "recent": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "description": "Which kind of alert, like ride_matched."
+                          },
+                          "channel": {
+                            "type": "string",
+                            "enum": [
+                              "push",
+                              "email",
+                              "sms",
+                              "rcs"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "description": "What became of it, as recorded, like accepted or failed."
+                          },
+                          "at": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "channel",
+                          "status",
+                          "at"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "maxItems": 20,
+                      "description": "The person's own alerts from every community, newest first."
+                    }
+                  },
+                  "required": [
+                    "settings",
+                    "thisPhone",
+                    "serverReady",
+                    "recent"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests.",
+            "headers": {
+              "retry-after": {
+                "description": "How many seconds to wait.",
+                "required": true,
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem. The code says what kind.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "setAlertSettings",
+        "summary": "Change the person's alert switches",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-BandWagon-Organization",
+            "in": "header",
+            "required": true,
+            "description": "The ID of a community the person belongs to.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "push": {
+                    "type": "boolean",
+                    "description": "Push alerts. Left as it is when left out."
+                  },
+                  "email": {
+                    "type": "boolean",
+                    "description": "Email. Left as it is when left out."
+                  },
+                  "text": {
+                    "type": "boolean",
+                    "description": "Text messages. Left as it is when left out."
+                  },
+                  "textCriticalOnly": {
+                    "type": "boolean",
+                    "description": "Texts for critical alerts only. Left as it is when left out."
+                  },
+                  "reminderPush": {
+                    "type": "boolean",
+                    "description": "Ride reminders by push. Left as it is when left out."
+                  },
+                  "reminderEmail": {
+                    "type": "boolean",
+                    "description": "Ride reminders by email. Left as it is when left out."
+                  },
+                  "reminderText": {
+                    "type": "boolean",
+                    "description": "Ride reminders by text. Left as it is when left out."
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "It worked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "settings": {
+                      "type": "object",
+                      "properties": {
+                        "push": {
+                          "type": "boolean"
+                        },
+                        "email": {
+                          "type": "boolean"
+                        },
+                        "text": {
+                          "type": "boolean"
+                        },
+                        "textCriticalOnly": {
+                          "type": "boolean"
+                        },
+                        "reminderPush": {
+                          "type": "boolean"
+                        },
+                        "reminderEmail": {
+                          "type": "boolean"
+                        },
+                        "reminderText": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "push",
+                        "email",
+                        "text",
+                        "textCriticalOnly",
+                        "reminderPush",
+                        "reminderEmail",
+                        "reminderText"
+                      ],
+                      "additionalProperties": false,
+                      "description": "The person's switches for the community in the header."
+                    },
+                    "thisPhone": {
+                      "type": "object",
+                      "properties": {
+                        "alertsOn": {
+                          "type": "boolean",
+                          "description": "The same as alertsOn for this phone in the list of phones."
+                        }
+                      },
+                      "required": [
+                        "alertsOn"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "serverReady": {
+                      "type": "boolean",
+                      "description": "Whether this server can send alerts to iPhones."
+                    },
+                    "recent": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "description": "Which kind of alert, like ride_matched."
+                          },
+                          "channel": {
+                            "type": "string",
+                            "enum": [
+                              "push",
+                              "email",
+                              "sms",
+                              "rcs"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "description": "What became of it, as recorded, like accepted or failed."
+                          },
+                          "at": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "channel",
+                          "status",
+                          "at"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "maxItems": 20,
+                      "description": "The person's own alerts from every community, newest first."
+                    }
+                  },
+                  "required": [
+                    "settings",
+                    "thisPhone",
+                    "serverReady",
+                    "recent"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests.",
+            "headers": {
+              "retry-after": {
+                "description": "How many seconds to wait.",
+                "required": true,
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem. The code says what kind.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/alert-settings/test": {
+      "post": {
+        "operationId": "sendTestAlert",
+        "summary": "Send a test alert to this phone",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "It worked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "sent": {
+                      "type": "boolean",
+                      "const": true,
+                      "description": "Apple accepted the alert for the phone that's asking."
+                    }
+                  },
+                  "required": [
+                    "sent"
                   ],
                   "additionalProperties": false
                 }

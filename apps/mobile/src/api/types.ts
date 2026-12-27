@@ -36,6 +36,7 @@ export type DevicesResponse = {
     lastSeenAt: string;
     current: boolean;
     signedIn: boolean;
+    alertsOn: boolean;
   }[];
 };
 
