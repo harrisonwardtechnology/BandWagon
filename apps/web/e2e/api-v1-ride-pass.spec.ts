@@ -3,6 +3,7 @@ import { test, expect, request, type APIRequestContext } from "@playwright/test"
 import QRCode from "qrcode";
 import { POST as scanRoute } from "../src/app/api/v1/ride-passes/scan/route";
 import { pickupCheckConfirmResponse, pickupCheckResponse, rideCheckInResponse, ridePassesResponse, ridePassRidersResponse } from "../src/lib/api-v1/schemas";
+import { confirmPickupHandshake, startPickupHandshake } from "../src/lib/pickup-handshake";
 import { platformOrigin } from "../src/lib/platform-hosts";
 import { REFUSAL_TEXT } from "../src/lib/ride-pass-policy";
 import { bearer, createV1Seeds } from "./v1-seeds";
@@ -475,7 +476,7 @@ type Check = { id: string; color: string; word: string; icon: string; status: st
 type PickupCheck = { required: boolean; mode: string; check: Check | null };
 
 const NO_CHECK = { error: { code: "not_allowed", message: "There Is No Pickup Check to Confirm. Start One First." } };
-const notYet = { error: { code: "not_allowed", message: "The Pickup Check Starts Once the Driver Is On My Way" } };
+const notYet = { error: { code: "not_allowed", message: "A Pickup Check Only Works While the Driver Is On My Way or Has Arrived" } };
 
 const checkPath = (rideId: string) => `/api/v1/rides/${rideId}/pickup-check`;
 
@@ -724,3 +725,112 @@ test("the pickup check routes need an app session, so a website or Support View 
   }
   expect(await checksOn(id)).toHaveLength(0);
 });
+
+/** The ride is in this person's overview, so only the pickup check's own rule can turn them away. */
+async function seesRide(person: Person, rideId: string) {
+  const res = await api.get("/api/v1/dashboard", { headers: inCommunity(person) });
+  return ((await res.json()).dashboard.rides as { id: string }[]).some((ride) => ride.id === rideId);
+}
+
+for (const [who, mayViewRides, change] of [
+  ["was removed", true, "status='revoked',revoked_at=now()"],
+  ["is paused", true, "status='paused'"],
+  ["can't see ride details", false, ""],
+] as const) {
+  test(`a trusted adult who asked for the ride and ${who} can't use its check, though their own child is on it`, async () => {
+    const aunt = await seedTrustedAdult(`Asking Aunt ${who}`, parent, mayViewRides);
+    const auntKid = await seedChild(`Asking Aunt ${who} Kid`, aunt);
+    const id = await seedRide([{ person: kid, requester: aunt }, { person: auntKid, requester: aunt }], { status: "arrived" });
+    const key = crypto.randomUUID();
+    await startCheck(driver, id);
+    await confirmCheck(driver, id);
+    if (change) await pool.query(`update household_delegates set ${change} where id=$1`, [aunt.grant]);
+    expect(await seesRide(aunt, id)).toBe(true);
+    const before = [await checksOn(id), await checkEvents(id)];
+    for (const [what, answer] of [["read", await readCheck(aunt, id)], ["start", await startCheck(aunt, id, key)], ["confirm", await confirmCheck(aunt, id)]] as const) {
+      expect([answer.status, answer.text], what).toEqual([404, NOT_FOUND]);
+    }
+    expect([await checksOn(id), await checkEvents(id)]).toEqual(before);
+    expect(await statusOf(id)).toBe("arrived");
+  });
+}
+
+test("a repeat by someone who has lost the rider since answers like a ride that doesn't exist", async () => {
+  test.skip(!process.env.REDIS_URL, "needs Redis");
+  const aunt = await seedTrustedAdult("Repeating Aunt", parent, true);
+  const auntKid = await seedChild("Repeating Aunt Kid", aunt);
+  const id = await seedRide([{ person: kid, requester: aunt }, { person: auntKid, requester: aunt }], { status: "arrived" });
+  const [startKey, confirmKey] = [crypto.randomUUID(), crypto.randomUUID()];
+  // While she may see the ride, she may use its check.
+  expect((await startCheck(aunt, id, startKey)).status).toBe(200);
+  expect((await confirmCheck(aunt, id, confirmKey)).check.check).toMatchObject({ myRole: "rider", iConfirmed: true });
+  await pool.query("update household_delegates set status='revoked',revoked_at=now() where id=$1", [aunt.grant]);
+  for (const again of [await startCheck(aunt, id, startKey), await confirmCheck(aunt, id, confirmKey)]) expect([again.status, again.text]).toEqual([404, NOT_FOUND]);
+});
+
+test("the first rider, adult or student, and a guardian who didn't ask can each confirm", async () => {
+  const adult = await seedPerson("Adult Rider");
+  const student = await seedPerson("Student Rider");
+  await pool.query("update people set person_type='minor',age_band='13_17' where id=$1", [student.id]);
+  const second = await seedPerson("Second Guardian");
+  await pool.query("insert into guardian_relationships(guardian_person_id,minor_person_id,can_manage_profile,can_approve_rides) values($1,$2,true,false)", [second.id, kid]);
+  try {
+    for (const [who, rider, requester] of [[adult, adult.id, adult], [student, student.id, student], [second, kid, parent]] as const) {
+      const id = await seedRide([{ person: rider, requester }]);
+      expect((await startCheck(who, id)).status).toBe(200);
+      expect((await confirmCheck(who, id)).check.check).toMatchObject({ myRole: "rider", iConfirmed: true });
+    }
+  } finally {
+    await pool.query("delete from guardian_relationships where guardian_person_id=$1", [second.id]);
+  }
+});
+
+test("a start after the check is verified answers that check and writes nothing", async () => {
+  const id = await seedRide([{ person: kid, requester: parent }]);
+  await startCheck(driver, id);
+  await confirmCheck(driver, id);
+  const verified = (await confirmCheck(parent, id)).check.check!;
+  const before = [await checksOn(id), await checkEvents(id)];
+  for (const person of [parent, driver]) expect((await startCheck(person, id)).check.check).toMatchObject({ id: verified.id, status: "verified" });
+  expect((await readCheck(parent, id)).check.check).toEqual(verified);
+  expect([await checksOn(id), await checkEvents(id)]).toEqual(before);
+});
+
+test("a start after pickup says when a check works", async () => {
+  for (const status of ["picked_up", "completed"]) {
+    const id = await seedRide([{ person: kid, requester: parent }], { status });
+    const late = await startCheck(driver, id);
+    expect([late.status, late.body], status).toEqual([403, notYet]);
+  }
+});
+
+/** Fails in words when the calls wait on each other for good, as they do with every database connection taken. */
+async function allAnswer<T>(calls: Promise<T>[]): Promise<T[]> {
+  let timer: NodeJS.Timeout | undefined;
+  const stuck = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("The confirms never all answered")), 15_000); });
+  try {
+    return await Promise.race([Promise.all(calls), stuck]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Called in this process, so the calls overlap for sure and share one pool of 10 connections.
+for (const [checks, each] of [[1, 12], [4, 4]] as const) {
+  test(`${checks * each} confirms at once on ${checks} ${checks === 1 ? "check" : "checks"} all answer, and each check is verified once`, async () => {
+    const actor = (person: Person) => ({ personId: person.id }) as Parameters<typeof confirmPickupHandshake>[0];
+    const rides: { id: string; check: string }[] = [];
+    for (let i = 0; i < checks; i++) {
+      const id = await seedRide([{ person: kid, requester: parent }], { status: "arrived" });
+      rides.push({ id, check: (await startPickupHandshake(actor(driver), id)).id });
+    }
+    const answers = await allAnswer(rides.flatMap(({ check }) => Array.from({ length: each }, (_, i) => confirmPickupHandshake(actor(i % 2 ? parent : driver), check))));
+    expect(answers).toHaveLength(checks * each);
+    for (const { id, check } of rides) {
+      expect(answers.filter((answer) => answer.id === check).map((answer) => answer.status)).toContain("verified");
+      expect((await checksOn(id)).map((row) => row.status)).toEqual(["verified"]);
+      expect(await statusOf(id)).toBe("picked_up");
+      expect(await pickedUp(id)).toHaveLength(1);
+    }
+  });
+}

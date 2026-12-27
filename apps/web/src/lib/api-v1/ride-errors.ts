@@ -141,7 +141,7 @@ const ANSWERS = new Map<string, Answer>(Object.entries({
   "Ride has no active passenger assignment": ["bad_request", "This Ride Has No Riders"],
 
   // ---- The two-sided pickup check ----
-  "Pickup verification becomes available when the driver is en route or has arrived": ["not_allowed", "The Pickup Check Starts Once the Driver Is On My Way"],
+  "Pickup verification becomes available when the driver is en route or has arrived": ["not_allowed", "A Pickup Check Only Works While the Driver Is On My Way or Has Arrived"],
   "Pickup verification is disabled for this organization": ["not_allowed", "This Community Doesn't Use Pickup Checks"],
   "Pickup verification has expired": ["not_allowed", "That Pickup Check Ran Out. Start a New One."],
   "No active pickup verification": NO_PICKUP_CHECK,

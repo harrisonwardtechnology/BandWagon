@@ -263,7 +263,7 @@ test("known refusals say what to do in plain words", () => {
     "Driver is not eligible for this organization: Insurance is not verified; Driver license is expired",
   ]) assert.deepEqual(answer(message), { code: "not_allowed", message: "Finish Your Driver Setup on the Website First" }, message);
   for (const [message, words] of [
-    ["Pickup verification becomes available when the driver is en route or has arrived", "The Pickup Check Starts Once the Driver Is On My Way"],
+    ["Pickup verification becomes available when the driver is en route or has arrived", "A Pickup Check Only Works While the Driver Is On My Way or Has Arrived"],
     ["Pickup verification is disabled for this organization", "This Community Doesn't Use Pickup Checks"],
     ["Pickup verification has expired", "That Pickup Check Ran Out. Start a New One."],
     ["No active pickup verification", "There Is No Pickup Check to Confirm. Start One First."],

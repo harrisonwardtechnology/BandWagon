@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import type { PoolClient } from "pg";
 import { getDb } from "@/lib/db";
 import type { SessionIdentity } from "@/lib/auth";
 
@@ -12,8 +13,11 @@ function secret(){const value=process.env.AUTH_SECRET||process.env.DATA_ENCRYPTI
 function hash(value:string){return crypto.createHmac("sha256",secret()).update(value).digest("hex");}
 function randomItem<T>(values:readonly T[]):T{return values[crypto.randomInt(values.length)];}
 
-async function loadRide(rideId:string){
-  const db=dbRequired();
+// Inside a transaction, hand these the client that holds it. A second connection
+// from the pool would be waited for forever once every one is held that way.
+type Queryable=Pick<PoolClient,"query">;
+
+async function loadRide(rideId:string,db:Queryable=dbRequired()){
   const result=await db.query(`select r.id,r.public_ref,r.organization_id,r.driver_person_id,r.status,rr.requester_person_id,rr.passenger_person_id,
       o.pickup_verification_mode
     from rides r join ride_requests rr on rr.id=r.ride_request_id join organizations o on o.id=r.organization_id
@@ -22,9 +26,8 @@ async function loadRide(rideId:string){
   return result.rows[0];
 }
 
-async function canAct(identity:SessionIdentity,ride:any){
+async function canAct(identity:SessionIdentity,ride:any,db:Queryable=dbRequired()){
   if(identity.personId===ride.driver_person_id||identity.personId===ride.passenger_person_id||identity.personId===ride.requester_person_id)return true;
-  const db=dbRequired();
   const guardian=await db.query(`select 1 from guardian_relationships where guardian_person_id=$1 and minor_person_id=$2 and can_manage_profile=true limit 1`,[identity.personId,ride.passenger_person_id]);
   return Boolean(guardian.rowCount);
 }
@@ -86,7 +89,7 @@ export async function confirmPickupHandshake(identity:SessionIdentity,handshakeI
     const result=await client.query(`select * from ride_pickup_handshakes where id=$1 for update`,[handshakeId]);
     if(!result.rowCount)throw new Error("Pickup verification not found");const h=result.rows[0];
     if(new Date(h.expires_at).getTime()<=Date.now()){await client.query(`update ride_pickup_handshakes set status='expired',updated_at=now() where id=$1`,[h.id]);await client.query('COMMIT');throw new Error("Pickup verification has expired");}
-    const ride=await loadRide(h.ride_id);if(!(await canAct(identity,ride)))throw new Error("You are not authorized for this pickup verification");
+    const ride=await loadRide(h.ride_id,client);if(!(await canAct(identity,ride,client)))throw new Error("You are not authorized for this pickup verification");
     let role:'driver'|'passenger';
     if(identity.personId===h.driver_person_id)role='driver';else role='passenger';
     await client.query(role==='driver'?`update ride_pickup_handshakes set driver_confirmed_at=coalesce(driver_confirmed_at,now()),updated_at=now() where id=$1`:`update ride_pickup_handshakes set passenger_confirmed_at=coalesce(passenger_confirmed_at,now()),updated_at=now() where id=$1`,[h.id]);
@@ -100,7 +103,7 @@ export async function confirmPickupHandshake(identity:SessionIdentity,handshakeI
       await client.query(`insert into ride_status_events(ride_id,ride_request_id,actor_person_id,event_type,from_status,to_status,metadata) select r.id,r.ride_request_id,$2,'pickup_verified','arrived','picked_up',$3::jsonb from rides r where r.id=$1`,[h.ride_id,identity.personId,JSON.stringify({handshakeId:h.id})]);
     }
     await client.query('COMMIT');
-    const final=(await db.query(`select * from ride_pickup_handshakes where id=$1`,[h.id])).rows[0];return publicHandshake(final,identity.personId);
+    const final=(await client.query(`select * from ride_pickup_handshakes where id=$1`,[h.id])).rows[0];return publicHandshake(final,identity.personId);
   }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}finally{client.release();}
 }
 

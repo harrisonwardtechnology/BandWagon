@@ -59,6 +59,9 @@ const answers = [
   ["RidePassRidersResponse", "/api/v1/ride-passes/riders", "get"],
   ["RideCheckInResponse", "/api/v1/ride-passes/scan", "post"],
   ["RideCheckInResponse", "/api/v1/rides/{id}/riders/{personId}/check-in", "post"],
+  ["PickupCheckResponse", "/api/v1/rides/{id}/pickup-check", "get"],
+  ["PickupCheckResponse", "/api/v1/rides/{id}/pickup-check", "post"],
+  ["PickupCheckConfirmResponse", "/api/v1/rides/{id}/pickup-check/confirm", "post"],
   ["LocationViewResponse", "/api/v1/locations/{id}/view", "post"],
 ] as const;
 

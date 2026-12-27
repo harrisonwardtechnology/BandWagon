@@ -366,10 +366,12 @@ No route takes a body. `pickupCheck` is `{ "required", "mode", "check" }`, and `
 | `iConfirmed`, `theyConfirmed` | Which sides have confirmed |
 
 - **No Codes.** The website also makes a QR link and a four digit code for each check. These routes never send them: the app opens the check from the ride.
-- **Who May Use It.** The driver, the ride's first rider, that rider's guardian, and whoever asked for the ride, as long as the ride is in their overview. Everyone else gets the same `not_found` as a ride that doesn't exist. That includes another family sharing a carpool and a trusted adult who didn't ask for the ride.
-- **Starting.** Only once the driver is On My Way or has arrived, and only where the community uses pickup checks or a guardian requires one. Otherwise the answer is `not_allowed` with words to show.
+- **Who May Use It.** The driver, the ride's first rider, that rider's guardian, and a trusted adult who asked for the ride and may still see that rider's ride details. The ride also has to be in their overview.
+- **Who May Not.** Everyone else gets the same `not_found` as a ride that doesn't exist. That includes another family sharing a carpool, a trusted adult who didn't ask for the ride, and a trusted adult who asked for it but can't see ride details, because they never could or because their access was paused or removed.
+- **Carpools.** A check vouches only for the ride's first rider. A second family's ride can show `pickupVerificationRequired: true` in the overview while the check answers `not_found` for them, so decide whether to offer the check from the `GET` answer and not from the ride row alone.
+- **Starting.** Only while the driver is On My Way or has arrived, and only where the community uses pickup checks or a guardian requires one. Otherwise the answer is `not_allowed` with words to show. When the ride's newest check is already `verified`, a start answers that check and writes nothing.
 - **Confirming.** When both sides have confirmed, the check is `verified`, and a ride that was Arrived becomes Picked Up in `dashboard`. With no open check the answer is `not_allowed`: "There Is No Pickup Check to Confirm. Start One First."
-- **Safe to Repeat.** Starting twice returns the same check, and confirming twice changes nothing. Confirming a check that's already `verified` answers it again.
+- **Safe to Repeat.** Starting twice returns the same check, and confirming twice changes nothing on the ride or the check. Confirming a check that's already `verified` answers it again.
 
 ## Waitlists
 

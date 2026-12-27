@@ -1,7 +1,7 @@
 import { report, type V1Context } from "@/lib/api-v1/handler";
 import { hasConfirmed, openCheckId, pickupCheckAnswer } from "@/lib/api-v1/pickup-check";
 import { noPickupCheck } from "@/lib/api-v1/ride-errors";
-import { callersRow } from "@/lib/api-v1/ride-guards";
+import { callersPickupRide } from "@/lib/api-v1/pickup-check-ride";
 import { rideRoute } from "@/lib/api-v1/ride-route";
 import { rideOverview } from "@/lib/api-v1/rides-overview";
 import { confirmPickupHandshake, getRidePickupHandshake } from "@/lib/pickup-handshake";
@@ -9,9 +9,9 @@ import { confirmPickupHandshake, getRidePickupHandshake } from "@/lib/pickup-han
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** The caller's ride and its newest check. The ride has to be in their own overview for the header's community. */
+/** The caller's ride and its newest check. */
 async function callersCheck({ identity, organizationId, params }: V1Context) {
-  const rideId = callersRow(await rideOverview(identity!, organizationId!), "rides", params.id).id;
+  const rideId = await callersPickupRide(identity!, organizationId!, params.id);
   return { rideId, found: await getRidePickupHandshake(identity!, rideId) };
 }
 
