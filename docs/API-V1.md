@@ -677,27 +677,35 @@ Wallet passes are off until these are done, in this order. The steps are for a W
   - Run `& $openssl x509 -in pass.pem -noout -issuer`. The line names the Worldwide Developer Relations intermediate certificate, for example "G4".
   - Download that one from [Apple's Certificate Authority page](https://www.apple.com/certificateauthority/) and save it in the folder as `wwdr.cer`.
   - Run `& $openssl x509 -inform DER -in wwdr.cer -out wwdr.pem`.
-- [ ] **Set the settings in Coolify.**
+- [ ] **Set the settings in Coolify, in the staging app first.** No iPhone has opened one of these passes yet, so production waits.
+  - Before you copy anything, turn off Windows clipboard history and clipboard sync (Settings, System, Clipboard). Otherwise the key can be kept, or sent to your other devices.
   - `WALLET_MODE` is `on`, and `WALLET_PASS_TYPE_ID` is your pass type ID.
   - `WALLET_PASS_CERT` is all of `pass.pem`, `WALLET_PASS_KEY` is all of `pass.key` and `WALLET_WWDR_CERT` is all of `wwdr.pem`. To copy a file, run `Get-Content pass.pem -Raw | Set-Clipboard`, with its name.
   - Set those three as multiline values. If Coolify loses the line breaks, one line with `\n` for each break also works.
   - Make `WALLET_PASS_KEY` run time only: turn off whatever makes the variable available while the app is being built.
   - `APPLE_TEAM_ID` is already there for the app. It has to be the team the certificate came from.
   - Leave `WALLET_SIGNATURE_DIGEST` unset for now.
+  - Save the settings.
   - Never put the key or a certificate in git, a chat, an issue or a screenshot.
-- [ ] **Put the key away.**
-  - Save `pass.key` and `pass.cer` in your password manager.
-  - Delete the working folder, and any copy of the `.cer` files left in Downloads: `cd $HOME`, then `Remove-Item -Recurse -Force "$HOME\bandwagon-wallet"`.
-  - If Windows clipboard history or clipboard sync is on, clear it, because it may hold the key.
-- [ ] **Deploy,** as in [Deploying](#deploying). Do this on staging before production, because no iPhone has opened one of these passes yet.
-- [ ] **Check Platform Health** (`/admin/health`) for the Wallet Passes line. It names any setting that's wrong, by name only. No line means `WALLET_MODE` is not set.
-- [ ] **Try it on a real iPhone.**
+- [ ] **Deploy staging,** as in [Deploying](#deploying).
+- [ ] **Check Platform Health** on staging (`/admin/health`) for the Wallet Passes line. It names any setting that's wrong, by name only. No line means `WALLET_MODE` is not set.
+- [ ] **Put the key away.** Do this only after Coolify has saved the settings.
+  - Save `pass.key` and `pass.cer` in your password manager, and check that both are there.
+  - Then delete the working folder, and any copy of the `.cer` files left in Downloads: `cd $HOME`, then `Remove-Item -Recurse -Force "$HOME\bandwagon-wallet"`.
+  - Copy some other text, so the key is no longer on the clipboard.
+- [ ] **Try it on a real iPhone,** against staging.
   - Add a pass from the app. This needs an app build with the Wallet button, which comes in Phase 5B.
   - Have the ride's driver tap On My Way, then scan the pass from Wallet.
   - If the phone says the pass cannot be added, set `WALLET_SIGNATURE_DIGEST=sha1`, deploy and try again.
-  - Write down which digest worked, and use the same one in production.
+  - Write down which digest worked.
+- [ ] **Set up production,** once a pass has been added and scanned on staging. Set the same six settings in the production app in Coolify from the files kept in your password manager (turn the `.cer` into PEM again, and download the WWDR certificate again), with `WALLET_SIGNATURE_DIGEST` set only if staging needed it. Then deploy, check Platform Health and put the key away as above.
 
-**Each Year.** The certificate lasts about a year. Platform Health warns when fewer than 30 days are left. Once it has expired, no new pass can be made. To renew, follow the same steps with a new request (the same key may be reused), then replace `WALLET_PASS_CERT`. Check the issuer line again, and replace `WALLET_WWDR_CERT` if it names a different certificate.
+**Each Year.** The certificate lasts about a year. Platform Health warns when fewer than 30 days are left. Once it has expired, no new pass can be made. To renew:
+
+- Follow the steps from **Make a private key and a certificate request** again. This makes a new key and a new certificate.
+- In Coolify, replace `WALLET_PASS_KEY` and `WALLET_PASS_CERT` together, because one doesn't work without its partner. Check the issuer line again, and replace `WALLET_WWDR_CERT` if it names a different certificate.
+- Do staging first, then production. After each deploy, read that app's Platform Health.
+- Once both are right, replace the old key and `.cer` in your password manager with the new ones. Then delete the working folder, as in **Put the key away**.
 
 **To turn it off again,** set `WALLET_MODE=off` or remove it, and deploy. Passes already in Wallet keep scanning for their rides, because they are the same code as the pass on screen.
 

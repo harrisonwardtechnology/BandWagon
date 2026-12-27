@@ -81,7 +81,7 @@ A pass in Wallet is the same code as the pass on the screen. It keeps working fo
 | --- | --- |
 | Rules, no database | `apps/web/src/lib/ride-pass-policy.ts` |
 | Database work and permissions | `apps/web/src/lib/ride-passes.ts` |
-| API | `/api/ride-pass`, `/api/rider-badge`, and [four routes for the iPhone app](API-V1.md#ride-passes) |
+| API | `/api/ride-pass`, `/api/rider-badge`, and for the iPhone app the [pass routes](API-V1.md#ride-passes), the [Wallet link](API-V1.md#a-pass-in-apple-wallet) and the [pickup check routes](API-V1.md#pickup-check) |
 | Screens | `/app/rides/pass`, `/app/rides/scan`, `/app/household/badge` |
 | Tables | `ride_passes`, `rider_badges` (migration `063_ride_passes.sql`) |
 | Tests | `tests/ride-pass-policy.test.ts`, `e2e/ride-pass.spec.ts`, and for the iPhone app's routes `tests/api-v1-ride-pass.test.ts`, `e2e/api-v1-ride-pass.spec.ts` |
