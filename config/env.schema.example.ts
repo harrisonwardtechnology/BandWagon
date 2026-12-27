@@ -80,6 +80,15 @@ export const envSchema = z.object({
   APPLE_TEAM_ID: z.string().regex(/^[A-Z0-9]{10}$/).optional().or(z.literal("")), // also used by the app integrity gate
   IOS_BUNDLE_ID: z.string().regex(/^[A-Za-z0-9.-]+$/).optional().or(z.literal("")), // also used by the app integrity gate
 
+  // Ride passes in Apple Wallet. Off unless WALLET_MODE is "on", every setting here and APPLE_TEAM_ID
+  // are there, and the certificate, its key and its issuer belong together. Platform Health names what's wrong.
+  // For the three in PEM form, real line breaks or \n both work.
+  WALLET_MODE: z.enum(["on", "off"]).optional().or(z.literal("")),
+  WALLET_PASS_TYPE_ID: z.string().regex(/^pass(\.[A-Za-z0-9-]+)+$/).optional().or(z.literal("")), // the Pass Type ID, from Apple's developer site
+  WALLET_PASS_CERT: z.string().optional(), // that Pass Type ID's certificate, public; lasts about a year
+  WALLET_PASS_KEY: z.string().optional(), // the certificate's private key, RSA with no password, secret
+  WALLET_WWDR_CERT: z.string().optional(), // Apple's Worldwide Developer Relations certificate that issued it (G4), public
+
   GOOGLE_MAPS_API_KEY: z.string().optional(),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),

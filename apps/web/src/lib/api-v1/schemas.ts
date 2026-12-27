@@ -447,6 +447,12 @@ export const ridePassesResponse = z.object({
   walletReady: z.boolean().describe("Whether this server can make a pass for Apple Wallet."),
 }).strict();
 
+/** Where to get one pass for Apple Wallet, once. wallet-link.ts fills it in. */
+export const walletLinkResponse = z.object({
+  url: z.string().url().describe("Open this in the phone's browser, which shows Apple's add sheet. It works once, and whoever opens it gets the pass, so don't store, log or share it."),
+  expiresAt: moment.describe("A minute after it was made. After that, ask for a new one."),
+}).strict();
+
 export const ridePassRidersResponse = z.object({
   rides: z.array(z.object({
     rideId: id,

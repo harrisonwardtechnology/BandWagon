@@ -121,9 +121,10 @@ Send JSON, no larger than 16 KB, or 8 KB for a problem report. The sign-in, App 
 
 ### Sending a Write Again
 
-Every ride and trusted adult route that isn't a `GET`, apart from the two [check-in routes](#ride-passes), takes an optional `Idempotency-Key` header, so the app can try again after a lost answer without doing something twice. Make up a new key for each tap, like a UUID, and send the same key and the same body when trying that tap again.
+Every ride and trusted adult route that isn't a `GET`, apart from the two check-in routes and the Wallet link ([Ride Passes](#ride-passes)), takes an optional `Idempotency-Key` header, so the app can try again after a lost answer without doing something twice. Make up a new key for each tap, like a UUID, and send the same key and the same body when trying that tap again.
 
 - **Check-Ins.** The scan and check-in by name routes ignore the header. They're safe to send again without it: after a check-in that worked, the same call answers `already` and changes nothing until the ride is over, and `refused` after that. A call that was refused is simply tried again.
+- **Wallet Links.** This route ignores the header too, because each call makes a new link. After a lost answer, ask again: the first link ends by itself within a minute.
 - **The Key.** 16 to 64 letters, digits, `-` and `_`. Anything else is `bad_request` before any work. It counts for one account, community, method and path, on any of that account's phones.
 - **A Repeat.** Within 15 minutes, the same key with the same body writes nothing, sends no alert or email, and answers 200 with a fresh read of the same lists. A repeated invitation says the same `emailSent` and `invitationId` as the first.
 - **A Changed Body.** The same key with another body is `bad_request` with "That was already sent with something else in it. Start again."
@@ -177,6 +178,7 @@ None of the API's answers may be cached. Each one carries `cache-control: no-sto
 - **Changing alert settings:** 30 a minute for each account, all of its phones together. If Redis is down, changes are let through.
 - **Test alerts:** 3 an hour for each account, all of its phones together. Every try counts, sent or not. If Redis is down, tests are let through.
 - **Scans and check-ins by name:** 60 a minute for each account, both routes and all of its phones together. They don't use up the 60 ride writes a minute that the ride buttons share. If Redis is down, check-ins are let through.
+- **Wallet links:** 20 an hour for each account, all of its phones together. Every try counts, made or not. If Redis is down, no link can be made.
 - **Exact addresses:** 30 views an hour for each account. If Redis is down, views are let through, because a driver needs the address on ride day, and each one is still recorded.
 - **Trusted adult invitations:** 10 tries an hour for each account. The library's own count, 10 in any hour for a person and 20 in a day for a household, takes in the website's too and holds when Redis is down.
 - **Problem reports:** 20 an hour for each account, or for each registered key when nobody is signed in. With the gate off, reports with neither share 60 an hour. If Redis is down, reports are let through.
@@ -223,6 +225,7 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 | POST | `/api/v1/waitlist-entries/{id}/standby` | Yes | Yes | Takes or passes on a seat that opened |
 | POST | `/api/v1/locations/{id}/view` | Yes | Yes | Shows one exact address, and records it |
 | GET | `/api/v1/rides/{id}/passes` | Yes | Yes | The passes the person may show for a ride |
+| POST | `/api/v1/rides/{id}/passes/{personId}/wallet-link` | Yes | Yes | Makes a link that adds one rider's pass to Apple Wallet, once |
 | GET | `/api/v1/ride-passes/riders` | Yes | Yes | The riders on a driver's own rides that are happening now |
 | POST | `/api/v1/ride-passes/scan` | Yes | Yes | Checks in the rider whose pass or badge was scanned |
 | POST | `/api/v1/rides/{id}/riders/{personId}/check-in` | Yes | Yes | Checks in a rider by name, when they don't need a pass |
@@ -328,7 +331,7 @@ The app has the website's own [Ride Passes](RIDE-PASSES.md). The rider shows a Q
 - **Who Gets One.** The rider, a guardian, a trusted adult who can see ride details, or the adult who asked for another adult's ride. The driver doesn't, unless the child is their own. Everyone else, and anyone sending another community's header, gets the same `not_found` as a ride that doesn't exist.
 - **Where the Code Leads.** The code is a link to the scan page on the main BandWagon site (the first name in `PLATFORM_HOSTNAMES`), for every community. The website puts its own address there. A scan reads only the part after the `#`, so either one works in the app and on the website.
 - **Keep It Secret.** Whoever holds a code can be checked in with it. Show it, and don't store or log it. The server keeps only a hash.
-- **Wallet.** `walletReady` is false for now.
+- **Wallet.** `walletReady` says whether this server can make a pass for [Apple Wallet](#a-pass-in-apple-wallet). When it's false, don't show the button.
 
 **The Driver's Riders.** `GET /api/v1/ride-passes/riders` lists the rides this person drives that are happening now, with each rider's name, `checkedInAt` and `needsPass`. It never has a code.
 
@@ -343,6 +346,21 @@ The app has the website's own [Ride Passes](RIDE-PASSES.md). The rider shows a Q
 - **A Refusal Is a 200.** It isn't a problem, because the driver has to see the words. A code that's too long, or anything but `code` in the body, is `bad_request`.
 - **Someone Else's Ride.** A ride that doesn't exist, another driver's ride, a rider who isn't on it and a ride in another community all get the same refusal.
 - **Times.** Both `GET` routes say `pickupAt`, `eventStartsAt` and `eventAllDay` for a ride. `pickupAt` is the time somebody set, or the event's start when nobody did. It's null when nobody set a time and there is no event or the event is all day. When `eventAllDay` is true, `eventStartsAt` is midnight UTC, so show its UTC date and no time. `opensAt` is always a real time, or null when the ride has none.
+
+### A Pass in Apple Wallet
+
+`POST /api/v1/rides/{id}/passes/{personId}/wallet-link` takes no body and answers `{ "url", "expiresAt" }`. Open `url` in Safari and the iPhone shows Apple's add sheet.
+
+- **Off Until It's Set Up.** Without `WALLET_MODE=on`, `WALLET_PASS_TYPE_ID`, `WALLET_PASS_CERT`, `WALLET_PASS_KEY`, `WALLET_WWDR_CERT` and `APPLE_TEAM_ID`, all well formed and belonging together, the answer is `not_allowed` with "Wallet Passes Are Not Turned On for This Server Yet", and every other route works. Once `WALLET_MODE` is set to something, Platform Health names each setting that's wrong and warns 30 days before a certificate runs out. It never shows a value, and the health routes anyone can open don't mention it.
+- **Who Can Make One.** Whoever may show that rider's pass, checked again for every link. Anyone else gets the same `not_found` as for a ride that doesn't exist.
+- **A Pass That's No Use.** Once the rider is in or the ride is over, the answer is `not_allowed` with "This Pass Has Been Used or Its Ride Is Over". A pass already on a phone stays there, but the scan refuses it.
+- **Once, for a Minute.** The link leads to `GET /api/wallet-pass/{ticket}` on the main site. That address isn't part of `/api/v1`: it needs no sign-in and reads no cookie or token, because the ticket is the permission. The first `GET` gets the pass and uses the ticket up. After that, after 60 seconds, or for a ticket that was made up, it's an empty 404. `HEAD` doesn't use the ticket up.
+- **Each Call Is a New Link.** There's no `Idempotency-Key`. Adding the same pass again replaces the one in Wallet.
+- **What's in It.** The code, a serial number that says nothing, the pickup time if there is one, when the code stops working and fixed words. With more than one rider in the family it says "Rider 1 of 2", in the order `passes` lists them. It never has a name, an address, a community, an event, a driver or a car.
+- **What's Kept.** The finished pass is in Redis for 60 seconds under a hash of the ticket, so this needs Redis. If Redis is down, the answer is `server_problem`.
+- **When iOS Suggests It.** The pickup time is in `relevantDates`, which iOS 18 and later read. Apple has deprecated the older `relevantDate`.
+
+`src/lib/wallet/` builds and signs the pass with Node's own `crypto`, and `src/lib/api-v1/wallet-link.ts` makes and serves the link.
 
 ## Pickup Check
 

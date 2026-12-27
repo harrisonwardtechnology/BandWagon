@@ -9,6 +9,7 @@ import type { z } from "zod";
 import { TooManyRequestsError } from "../auth-policy.ts";
 import { codeUrl } from "../ride-pass-policy.ts";
 import type { getDriverRoster, getRidePasses, ScanResult } from "../ride-passes.ts";
+import { walletMode } from "../wallet/config.ts";
 import { createAccountLimit } from "./rate-limit.ts";
 import { rideFailure } from "./ride-errors.ts";
 import type { rideCheckInResponse, ridePassesResponse, ridePassRidersResponse } from "./schemas.ts";
@@ -25,7 +26,7 @@ const QR_PIXELS = 600;
 const time = (value: Date | string | null | undefined) => (value ? new Date(value).toISOString() : null);
 
 /** When the ride is, as the overview says it: an all-day event's start is a day and not a time, so it's never the pickup's. */
-const rideTimes = (ride: Pick<FoundRiders[number], "scheduledPickupAt" | "eventStartsAt" | "eventAllDay">) => ({
+export const rideTimes = (ride: Pick<FoundRiders[number], "scheduledPickupAt" | "eventStartsAt" | "eventAllDay">) => ({
   pickupAt: time(ride.scheduledPickupAt ?? (ride.eventAllDay ? null : ride.eventStartsAt)),
   eventStartsAt: time(ride.eventStartsAt),
   eventAllDay: ride.eventAllDay,
@@ -51,8 +52,7 @@ export async function passesToShow(found: FoundPasses, origin: string): Promise<
       const code = pass.token ? codeUrl(origin, "pass", pass.token) : null;
       return { personId: pass.personId, name: pass.name, code, qr: code && (await passQr(code)), checkedInAt: time(pass.checkedInAt) };
     })),
-    // Task 3 of Phase 5A wires this to the Wallet settings.
-    walletReady: false,
+    walletReady: walletMode() === "on",
   };
 }
 

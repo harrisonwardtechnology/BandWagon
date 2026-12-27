@@ -2,7 +2,13 @@ import crypto from "node:crypto";
 import { test, expect, request, type APIRequestContext } from "@playwright/test";
 import QRCode from "qrcode";
 import { POST as scanRoute } from "../src/app/api/v1/ride-passes/scan/route";
-import { pickupCheckConfirmResponse, pickupCheckResponse, rideCheckInResponse, ridePassesResponse, ridePassRidersResponse } from "../src/lib/api-v1/schemas";
+import { GET as passesRoute } from "../src/app/api/v1/rides/[id]/passes/route";
+import { POST as walletLinkRoute } from "../src/app/api/v1/rides/[id]/passes/[personId]/wallet-link/route";
+import { pickupCheckConfirmResponse, pickupCheckResponse, rideCheckInResponse, ridePassesResponse, ridePassRidersResponse, walletLinkResponse } from "../src/lib/api-v1/schemas";
+import type { SessionIdentity } from "../src/lib/auth";
+import { getRidePassFor } from "../src/lib/ride-passes";
+import { connectedRedis } from "../src/lib/api-v1/rate-limit";
+import { makeWalletChain, noWalletTools, unzipWithPython } from "../tests/fixtures/wallet-chain";
 import { confirmPickupHandshake, startPickupHandshake } from "../src/lib/pickup-handshake";
 import { platformOrigin } from "../src/lib/platform-hosts";
 import { REFUSAL_TEXT } from "../src/lib/ride-pass-policy";
@@ -834,3 +840,256 @@ for (const [checks, each] of [[1, 12], [4, 4]] as const) {
     }
   });
 }
+
+// ---- Apple Wallet ----
+
+const WALLET_OFF = { error: { code: "not_allowed", message: "Wallet Passes Are Not Turned On for This Server Yet" } };
+const NO_CODE = { error: { code: "not_allowed", message: "This Pass Has Been Used or Its Ride Is Over" } };
+const TICKET_URL = /\/api\/wallet-pass\/([A-Za-z0-9_-]{43})$/;
+
+const walletPath = (rideId: string, personId: string) => `/api/v1/rides/${rideId}/passes/${personId}/wallet-link`;
+const askServer = (person: Person, rideId: string, personId: string, organizationId = org) =>
+  api.post(walletPath(rideId, personId), { headers: inCommunity(person, organizationId) });
+
+let chain: ReturnType<typeof makeWalletChain> | undefined;
+test.afterAll(() => chain?.remove());
+
+/** Runs with settings of this process changed, and puts them back. */
+async function withSettings<T>(settings: Record<string, string>, work: () => Promise<T>): Promise<T> {
+  const saved = Object.fromEntries(Object.keys(settings).map((name) => [name, process.env[name]]));
+  Object.assign(process.env, settings);
+  try {
+    return await work();
+  } finally {
+    for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  }
+}
+
+/**
+ * Asks for a link in this process, with Wallet passes turned on. The test server has them off, and its
+ * download route needs no setting, so a link made here is opened there, through the site's own middleware.
+ */
+async function askForLink(person: Person, rideId: string, personId: string, organizationId = org) {
+  chain ??= makeWalletChain();
+  const res = await withSettings(chain.settings, () => walletLinkRoute(
+    new Request(`${baseURL}${walletPath(rideId, personId)}`, { method: "POST", headers: inCommunity(person, organizationId) }),
+    { params: Promise.resolve({ id: rideId, personId }) },
+  ));
+  const text = await res.text();
+  return { status: res.status, text, body: JSON.parse(text) };
+}
+async function linkFor(person: Person, rideId: string, personId: string) {
+  const { status, text, body } = await askForLink(person, rideId, personId);
+  expect(status, text).toBe(200);
+  expect(walletLinkResponse.parse(body)).toEqual(body);
+  const ticket = (body.url as string).match(TICKET_URL)![1];
+  return { url: body.url as string, expiresAt: body.expiresAt as string, ticket, path: `/api/wallet-pass/${ticket}` };
+}
+const keptAs = (ticket: string) => `wallet-pass:${crypto.createHash("sha256").update(ticket).digest("hex")}`;
+
+async function expectGone(path: string, method = "GET") {
+  const res = await api.fetch(path, { method, maxRedirects: 0 });
+  expect([res.status(), (await res.body()).length, res.headers()["cache-control"], res.headers()["set-cookie"]], `${method} ${path}`).toEqual([404, 0, "no-store", undefined]);
+}
+
+test.describe("Wallet passes", () => {
+  test.skip(!process.env.REDIS_URL || Boolean(noWalletTools), `needs Redis, openssl and python3${noWalletTools ? ` (${noWalletTools})` : ""}`);
+
+  test("a link gives the rider's own pass once, to a browser with no sign-in, and it names no one", async () => {
+    const event = await pool.query("insert into events(organization_id,title,starts_at) values($1,$2,now()) returning id", [org, `Secret Practice ${runId}`]);
+    const id = await seedRide([{ person: kid, requester: parent }], { event: event.rows[0].id });
+    const pickup = (await pool.query("select scheduled_pickup_at from rides where id=$1", [id])).rows[0].scheduled_pickup_at as Date;
+    const written = (time: Date) => time.toISOString().replace(/\.\d+Z$/, "Z");
+    const link = await linkFor(parent, id.toUpperCase(), kid.toUpperCase());
+    expect(link.url).toBe(`${platformOrigin()}${link.path}`);
+    expect(Math.abs(Date.parse(link.expiresAt) - Date.now() - 60_000)).toBeLessThan(5_000);
+
+    // Looking isn't taking.
+    const headers = { "content-type": "application/vnd.apple.pkpass", "content-disposition": 'attachment; filename="ride-pass.pkpass"', "cache-control": "no-store", "x-content-type-options": "nosniff" };
+    for (let i = 0; i < 2; i++) {
+      const looked = await api.head(link.path, { maxRedirects: 0 });
+      expect([looked.status(), (await looked.body()).length]).toEqual([200, 0]);
+      expect(looked.headers()).toMatchObject(headers);
+    }
+    const got = await api.get(link.path, { maxRedirects: 0 });
+    expect(got.status()).toBe(200);
+    expect(got.headers()).toMatchObject(headers);
+    expect(got.headers()["set-cookie"]).toBeUndefined();
+    expect(got.headers()["content-security-policy"]).toBeUndefined();
+    await expectGone(link.path);
+    await expectGone(link.path, "HEAD");
+
+    const inside = unzipWithPython(await got.body());
+    expect(chain!.verifies(inside.signature, inside["manifest.json"])).toBe(true);
+    const pass = JSON.parse(inside["pass.json"].toString("utf8"));
+    const code = await codeOf(parent, id);
+    expect(pass.barcodes).toEqual([expect.objectContaining({ message: code })]);
+    expect([pass.relevantDates, pass.expirationDate]).toEqual([[{ date: written(pickup) }], written(new Date(pickup.getTime() + 12 * 3_600_000))]);
+    expect(pass.generic.secondaryFields).toBeUndefined();
+    expect(inside["pass.json"].toString("utf8")).not.toMatch(new RegExp(`${runId}|Secret|Kid|Parent|Honda|${kid}|${id}`, "i"));
+    // A number that's the same for this pass every time, and isn't the code, its hash or an ID.
+    const row = (await pool.query("select id,code_hash from ride_passes where ride_id=$1", [id])).rows[0];
+    expect(pass.serialNumber).toMatch(/^[0-9a-f]{32}$/);
+    expect(row.code_hash).not.toContain(pass.serialNumber);
+    expect(row.id.replaceAll("-", "")).not.toBe(pass.serialNumber);
+    const again = unzipWithPython(await (await api.get((await linkFor(parent, id, kid)).path)).body());
+    expect(JSON.parse(again["pass.json"].toString("utf8")).serialNumber).toBe(pass.serialNumber);
+    expect((await scan(driver, pass.barcodes[0].message)).body.result).toBe("checked_in");
+  });
+
+  test("two browsers at the same moment get one pass between them", async () => {
+    const id = await seedRide([{ person: kid, requester: parent }]);
+    const { path } = await linkFor(parent, id, kid);
+    const statuses = (await Promise.all(Array.from({ length: 6 }, () => api.get(path)))).map((res) => res.status());
+    expect(statuses.sort()).toEqual([200, 404, 404, 404, 404, 404]);
+  });
+
+  test("a link is over after 60 seconds, and only a hash of its ticket is kept", async () => {
+    const redis = (await connectedRedis())!;
+    const id = await seedRide([{ person: kid, requester: parent }]);
+    const { path, ticket } = await linkFor(parent, id, kid);
+    const left = await redis.ttl(keptAs(ticket));
+    expect(left).toBeGreaterThan(50);
+    expect(left).toBeLessThanOrEqual(60);
+    expect(await redis.keys(`*${ticket}*`)).toEqual([]);
+    await redis.pexpire(keptAs(ticket), 1);
+    await expect.poll(() => redis.exists(keptAs(ticket))).toBe(0);
+    await expectGone(path);
+  });
+
+  test("a made-up or misshapen ticket is an empty 404", async () => {
+    for (const ticket of [crypto.randomBytes(32).toString("base64url"), "x", "a".repeat(42), "a".repeat(44), `${"a".repeat(42)}.`, "%00".repeat(43), keptAs("x"), `${"a".repeat(42)}%2F`]) {
+      await expectGone(`/api/wallet-pass/${ticket}`);
+      await expectGone(`/api/wallet-pass/${ticket}`, "HEAD");
+    }
+  });
+
+  test("a family's riders are numbered in the order their passes are listed", async () => {
+    const second = await seedChild("Another Kid", parent);
+    const id = await seedRide([{ person: kid, requester: parent }, { person: second, requester: parent }, { person: neighborKid, requester: neighbor }], { pickup: "null" });
+    const listed = (await passes(parent, id)).passes.map((pass) => pass.personId);
+    expect(listed).toHaveLength(2);
+    for (const [index, personId] of listed.entries()) {
+      const pass = JSON.parse(unzipWithPython(await (await api.get((await linkFor(parent, id, personId)).path)).body())["pass.json"].toString("utf8"));
+      expect(pass.generic.secondaryFields[0].value).toBe(`Rider ${index + 1} of 2`);
+      expect([pass.relevantDates, pass.expirationDate, pass.generic.auxiliaryFields]).toEqual([undefined, undefined, undefined]);
+    }
+  });
+
+  test("an all-day event's start is never written as the pickup time", async () => {
+    const event = await seedAllDayEvent();
+    const id = await seedRide([{ person: kid, requester: parent }], { pickup: "null", event: event.id });
+    const pass = JSON.parse(unzipWithPython(await (await api.get((await linkFor(parent, id, kid)).path)).body())["pass.json"].toString("utf8"));
+    expect([pass.relevantDates, pass.generic.auxiliaryFields]).toEqual([undefined, undefined]);
+    expect(pass.expirationDate).toBe(new Date(Date.parse(event.startsAt) + 36 * 3_600_000).toISOString().replace(".000Z", "Z"));
+  });
+
+  test("someone who may not show a pass can't make a link to it", async () => {
+    await pool.query("insert into memberships(organization_id,person_id,role,status,membership_source) values($1,$2,'member','active','e2e') on conflict do nothing", [otherOrg, parent.id]);
+    const noDetails = await seedTrustedAdult("Wallet No Details", parent, false);
+    const removed = await seedTrustedAdult("Wallet Removed", parent, true);
+    const id = await seedRide([{ person: kid, requester: parent }, { person: neighborKid, requester: neighbor }]);
+    expect((await askForLink(removed, id, kid)).status).toBe(200);
+    await pool.query("update household_delegates set status='revoked',revoked_at=now() where id=$1", [removed.grant]);
+    const tries: [string, Person, string, string, string?][] = [
+      ["the driver", driver, id, kid],
+      ["another driver", otherDriver, id, kid],
+      ["another family in the carpool", neighbor, id, kid],
+      ["a family asking for the other rider", parent, id, neighborKid],
+      ["a trusted adult without ride details", noDetails, id, kid],
+      ["a removed trusted adult", removed, id, kid],
+      ["a member of another community", outsider, id, kid, otherOrg],
+      ["the wrong community header", parent, id, kid, otherOrg],
+      ["a ride that doesn't exist", parent, crypto.randomUUID(), kid],
+      ["a ride ID that isn't one", parent, "nope", kid],
+      ["a person who doesn't exist", parent, id, crypto.randomUUID()],
+      ["a person ID that isn't one", parent, id, "nope"],
+    ];
+    for (const [who, person, rideId, personId, organizationId] of tries) {
+      const answer = await askForLink(person, rideId, personId, organizationId);
+      expect([answer.status, answer.text], who).toEqual([404, NOT_FOUND]);
+    }
+    expect((await askForLink(outsider, id, kid)).status).toBe(403);
+    // An app session can't be in Support View, so this asks the library itself.
+    const support = { supportMode: true, personId: parent.id, organizationIds: [org] } as unknown as SessionIdentity;
+    await expect(getRidePassFor(support, id, kid, org)).rejects.toThrow("Support View cannot open or use ride passes");
+  });
+
+  test("a used pass or one for a ride that's over has no link", async () => {
+    const id = await seedRide([{ person: kid, requester: parent }, { person: neighborKid, requester: neighbor }]);
+    expect((await checkOff(driver, id, kid)).body.result).toBe("checked_in");
+    const used = await askForLink(parent, id, kid);
+    expect([used.status, used.body]).toEqual([403, NO_CODE]);
+    const over = await seedRide([{ person: kid, requester: parent }], { status: "cancelled" });
+    const ended = await askForLink(parent, over, kid);
+    expect([ended.status, ended.body]).toEqual([403, NO_CODE]);
+  });
+
+  test("a pass already on a phone is refused by the scan once its ride is over", async () => {
+    const id = await seedRide([{ person: kid, requester: parent }]);
+    const pass = JSON.parse(unzipWithPython(await (await api.get((await linkFor(parent, id, kid)).path)).body())["pass.json"].toString("utf8"));
+    await pool.query("update rides set status='cancelled' where id=$1", [id]);
+    expect((await scan(driver, pass.barcodes[0].message)).body).toEqual(refused("ride_over"));
+  });
+
+  test("20 links an hour for each account", async () => {
+    const eager = await seedPerson("Eager");
+    const id = await seedRide([{ person: eager.id, requester: eager }]);
+    // The limit counts by clock hour. Don't start in the last seconds of one.
+    const secondsLeft = 3600 - (Date.now() / 1000) % 3600;
+    if (secondsLeft < 20) await new Promise((resolve) => setTimeout(resolve, (secondsLeft + 0.5) * 1000));
+    for (let i = 0; i < 20; i++) expect((await askForLink(eager, id, eager.id)).status).toBe(200);
+    const over = await askForLink(eager, id, eager.id);
+    expect([over.status, over.body.error.code]).toEqual([429, "too_many_requests"]);
+  });
+
+  test("a Redis that fails is a problem to try again, and what's reported holds no ticket, bytes or code", async () => {
+    const redis = (await connectedRedis())!;
+    const id = await seedRide([{ person: kid, requester: parent }]);
+    const realSet = redis.set;
+    const tried: string[] = [];
+    redis.set = ((key: string, value: Buffer) => {
+      tried.push(key);
+      return Promise.reject(Object.assign(new Error(`failed on ${key} ${value.toString("latin1")}`), { command: { name: "set", args: [key, value] } }));
+    }) as unknown as typeof redis.set;
+    let answer: Awaited<ReturnType<typeof askForLink>>;
+    try {
+      answer = await askForLink(parent, id, kid);
+    } finally {
+      redis.set = realSet;
+    }
+    expect([answer.status, answer.body]).toEqual([500, { error: { code: "server_problem", message: "Something went wrong. Try again." } }]);
+    expect(tried).toHaveLength(1);
+    const reports = (await pool.query("select message,last_stack,route_path from application_errors where route_path=$1", ["/api/v1/rides/[id]/passes/[personId]/wallet-link"])).rows;
+    expect(reports.map((row) => row.message)).toEqual(["The Wallet pass couldn't be kept for its link"]);
+    expect(JSON.stringify(reports)).not.toMatch(/wallet-pass:|#p=|PK\\u0003|pass\.json/);
+    await pool.query("delete from application_errors where route_path=$1", ["/api/v1/rides/[id]/passes/[personId]/wallet-link"]);
+  });
+
+  test("the passes answer says the server can make a Wallet pass when it can", async () => {
+    const id = await seedRide([{ person: kid, requester: parent }]);
+    chain ??= makeWalletChain();
+    const res = await withSettings(chain.settings, () => passesRoute(new Request(`${baseURL}/api/v1/rides/${id}/passes`, { headers: inCommunity(parent) }), { params: Promise.resolve({ id }) }));
+    expect((await res.json()).walletReady).toBe(true);
+    expect((await passes(parent, id)).walletReady).toBe(false);
+  });
+});
+
+test("a server without the settings makes no link, whoever asks", async () => {
+  const id = await seedRide([{ person: kid, requester: parent }]);
+  for (const person of [parent, driver]) {
+    const res = await askServer(person, id, kid);
+    expect([res.status(), await res.json()]).toEqual([403, WALLET_OFF]);
+  }
+});
+
+test("the Wallet link route needs an app session and a community", async () => {
+  const id = await seedRide([{ person: kid, requester: parent }]);
+  const web = (await seedWebSession(parent.account)).token;
+  const cookie = `bw_session=${web}`;
+  const call = (headers: Record<string, string>) => api.post(walletPath(id, kid), { headers });
+  for (const headers of [{}, { cookie }, { cookie: `${cookie}; bw_support=anything` }, bearer(web)] as Record<string, string>[]) expect((await call({ ...headers, "x-bandwagon-organization": org })).status()).toBe(401);
+  expect((await call(bearer(parent.token))).status()).toBe(400);
+  const wrongMethod = await api.get(walletPath(id, kid), { headers: inCommunity(parent) });
+  expect([wrongMethod.status(), (await wrongMethod.json()).error.code]).toEqual([400, "bad_request"]);
+});

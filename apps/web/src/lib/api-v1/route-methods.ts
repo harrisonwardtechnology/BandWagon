@@ -35,6 +35,7 @@ export const v1Methods: Record<string, readonly V1Method[]> = {
   "/api/v1/ride-requests/[id]/offers": ["POST"],
   "/api/v1/ride-requests/[id]/offers/[offerId]/accept": ["POST"],
   "/api/v1/rides/[id]/passes": ["GET"],
+  "/api/v1/rides/[id]/passes/[personId]/wallet-link": ["POST"],
   "/api/v1/rides/[id]/pickup-check": ["GET", "POST"],
   "/api/v1/rides/[id]/pickup-check/confirm": ["POST"],
   "/api/v1/rides/[id]/riders/[personId]/check-in": ["POST"],

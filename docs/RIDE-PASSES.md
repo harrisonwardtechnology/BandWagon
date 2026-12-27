@@ -86,6 +86,6 @@ Changing `AUTH_SECRET` redraws open passes with a new code. Printed badges keep 
 
 ## What's Next
 
-**Apple Wallet.** The same code in a Wallet pass. Needs a Pass Type ID certificate from the Apple Developer account.
+**Apple Wallet.** The server can put the same code in a Wallet pass, through [a route for the iPhone app](API-V1.md#a-pass-in-apple-wallet). It's off until a Pass Type ID certificate from the Apple Developer account is set, and the app has no button for it yet.
 
 NFC car tags were considered and dropped (December 2026). QR covers every phone.

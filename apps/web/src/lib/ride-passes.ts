@@ -112,8 +112,8 @@ function rideTimes(ride: any) {
   };
 }
 
-/** The passes this person may show for a ride. */
-export async function getRidePasses(identity: SessionIdentity, rideId: string, scope?: Scope) {
+/** A ride and the riders whose passes this person may show for it. Every way to a pass goes through this. */
+async function passesToShowFor(identity: SessionIdentity, rideId: string, scope: Scope) {
   assertNotSupport(identity);
   const db = dbRequired();
   const ride = (await db.query(
@@ -129,19 +129,28 @@ export async function getRidePasses(identity: SessionIdentity, rideId: string, s
   if (!ride || (scope && scope !== ride.organization_id)) throw new Error("Ride not found");
 
   const over = ["completed", "cancelled", "no_show"].includes(ride.status);
-  const passes = [];
+  const riders = [];
   let allowed = false;
   for (const rider of await loadRiders(db, ride.id)) {
     if (!(await mayShowPass(identity, ride, rider))) continue;
     allowed = true;
     if (!passesAvailable(ride.pickup_verification_mode, rider.verified_required)) continue;
-    // A used or finished pass has no code left to copy.
-    const token = over || rider.checked_in_at ? null : await passToken(ride.id, rider.person_id);
-    passes.push({ personId: rider.person_id, name: rider.name, token, checkedInAt: rider.checked_in_at });
+    riders.push({ personId: rider.person_id as string, name: rider.name, checkedInAt: rider.checked_in_at, usable: !over && !rider.checked_in_at });
   }
   // Same answer as a ride that does not exist, so ride ids cannot be probed.
   if (!allowed) throw new Error("Ride not found");
-  const window = rideWindow(ride);
+  return { ride, riders, window: rideWindow(ride) };
+}
+
+/** The passes this person may show for a ride. */
+export async function getRidePasses(identity: SessionIdentity, rideId: string, scope?: Scope) {
+  const { ride, riders, window } = await passesToShowFor(identity, rideId, scope);
+  const passes = [];
+  for (const { personId, name, checkedInAt, usable } of riders) {
+    // A used or finished pass has no code left to copy.
+    const token = usable ? (await openPass(ride.id, personId)).token : null;
+    passes.push({ personId, name, token, checkedInAt });
+  }
   return {
     rideId: ride.id,
     status: ride.status,
@@ -155,14 +164,33 @@ export async function getRidePasses(identity: SessionIdentity, rideId: string, s
   };
 }
 
-async function passToken(rideId: string, personId: string) {
+/**
+ * One rider's pass, to keep somewhere other than the passes page, such as Apple
+ * Wallet. It names no one. `pass` is null once it's used or the ride is over, and
+ * a rider whose pass this person may not show is a ride that does not exist.
+ */
+export async function getRidePassFor(identity: SessionIdentity, rideId: string, personId: string, scope?: Scope) {
+  const { ride, riders, window } = await passesToShowFor(identity, rideId, scope);
+  const index = riders.findIndex((rider) => rider.personId === personId);
+  if (index < 0) throw new Error("Ride not found");
+  return {
+    pass: riders[index].usable ? await openPass(ride.id, personId) : null,
+    ...rideTimes(ride),
+    closesAt: window?.closesAt ?? null,
+    riderNumber: index + 1,
+    riderCount: riders.length,
+  };
+}
+
+/** The row and the code of a pass that can still be used. Makes the row the first time. */
+async function openPass(rideId: string, personId: string): Promise<{ id: string; token: string }> {
   const db = dbRequired();
   await db.query(`insert into ride_passes(ride_id,person_id,nonce) values($1,$2,$3) on conflict (ride_id,person_id) do nothing`, [rideId, personId, newNonce()]);
   const pass = (await db.query(`select id,nonce,code_hash from ride_passes where ride_id=$1 and person_id=$2`, [rideId, personId])).rows[0];
   const token = makeToken("ride-pass", pass.id, pass.nonce);
   const hash = tokenHash(token);
   if (pass.code_hash !== hash) await db.query(`update ride_passes set code_hash=$2,updated_at=now() where id=$1`, [pass.id, hash]);
-  return token;
+  return { id: pass.id, token };
 }
 
 /** The signed-in driver's rides that are happening now, with who is in and who is not. */

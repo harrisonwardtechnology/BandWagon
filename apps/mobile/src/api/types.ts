@@ -312,6 +312,9 @@ export type RidePassesResponse = {
   walletReady: boolean;
 };
 
+/** POST /api/v1/rides/{id}/passes/{personId}/wallet-link. Whoever opens `url` gets the pass, once, so open it at once and don't store or log it. */
+export type WalletLinkResponse = { url: string; expiresAt: string };
+
 /** GET /api/v1/ride-passes/riders: the rides this person drives that are happening now. */
 export type RidePassRidersResponse = {
   rides: {
