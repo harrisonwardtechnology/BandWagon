@@ -19,6 +19,8 @@ type World = {
   apple: (sent: Sent) => Outcome | Promise<Outcome>;
   /** Makes the database fail for the queries it matches. */
   failing: RegExp | null;
+  /** More for the database to answer with, by the query. */
+  rows: [RegExp, object[]][];
   queries: { sql: string; params: unknown[] }[];
   sent: Sent[];
   texts: { body: string }[];
@@ -29,10 +31,11 @@ const world = {} as World;
 Object.assign(globalThis, { world });
 
 const STUBS: Record<string, string> = {
-  "@/lib/db": `export const getDb = () => ({ async query(sql, params) {
+  "@/lib/db": `export const getDb = () => ({ connect: async () => ({ query: getDb().query, release() {} }), async query(sql, params) {
     world.queries.push({ sql, params });
     if (world.failing?.test(sql)) throw Object.assign(new Error("Failing row contains (" + params.join() + ")"), { code: "23514" });
-    const rows = /^\\s*select/.test(sql) ? /from app_devices/.test(sql) ? world.phones : /from notification_preferences/.test(sql) ? [world.preferences] : /from emails/.test(sql) ? [{ normalized_email: "parent@example.invalid" }] : /from push_subscriptions/.test(sql) ? world.subscriptions : [] : [];
+    const more = world.rows.find(([asked]) => asked.test(sql));
+    const rows = more ? more[1] : /^\\s*select/.test(sql) ? /from app_devices/.test(sql) ? world.phones : /from notification_preferences/.test(sql) ? [world.preferences] : /from emails/.test(sql) ? [{ normalized_email: "parent@example.invalid" }] : /from push_subscriptions/.test(sql) ? world.subscriptions : [] : [];
     return { rows, rowCount: rows.length };
   } });`,
   "@/lib/accounts": `export const getVerifiedPhone = async () => "+15555550100";`,
@@ -52,6 +55,8 @@ registerHooks({
 });
 const { routeNotification } = await import("../src/lib/notification-router.ts");
 const { deliverToIphones } = await import("../src/lib/apns-delivery.ts");
+const { notifyRouteAssistMatches } = await import("../src/lib/route-assist.ts");
+const { requestOrganizationDecommission } = await import("../src/lib/organization-decommission.ts");
 const { sendTestAlert } = await import("../src/lib/api-v1/test-alert.ts");
 
 const PERSON = "00000000-0000-4000-8000-00000000000a";
@@ -79,7 +84,7 @@ const gone: Outcome = { ok: false, reason: "gone", status: 410 };
 
 function start(change: Partial<World> = {}) {
   Object.assign(world, {
-    mode: "on", phones: [phone(1)], preferences: { sms_for_critical_only: false }, subscriptions: [], webPushWorks: true, apple: () => accepted, failing: null,
+    mode: "on", phones: [phone(1)], preferences: { sms_for_critical_only: false }, subscriptions: [], webPushWorks: true, apple: () => accepted, failing: null, rows: [],
     queries: [], sent: [], texts: [], emails: [], reports: [],
   } satisfies World, change);
 }
@@ -284,6 +289,36 @@ test("a fallback text waits to hear whether an iPhone got the alert", async () =
     answer(outcome);
     await routing;
     assert.equal(world.texts.length, outcome.ok ? 0 : 1);
+  }
+});
+
+// Callers that write down whether the person was told
+
+const reached: [string, Partial<World>, boolean][] = [
+  ["an iPhone in use", {}, true],
+  ["only an iPhone that hasn't been used for days", { phones: [stalePhone(1)] }, false],
+  ["a browser beside one", { phones: [stalePhone(1)], subscriptions: [{ endpoint: "one" }] }, true],
+  ["nothing", { phones: [] }, false],
+];
+const NO_EMAIL_OR_TEXT = { email_enabled: false, sms_enabled: false };
+
+test("a ride match isn't marked as told to a driver whose only iPhone hasn't been used for days", async () => {
+  for (const [what, change, told] of reached) {
+    start({ preferences: NO_EMAIL_OR_TEXT, rows: [[/select route_assist_notify/, [{ route_assist_notify: true }]], [/select dr\.\*/, [{ id: "match" }]]], ...change });
+    assert.deepEqual((await notifyRouteAssistMatches(COMMUNITY, PERSON)).map((one) => one.delivered), [told], what);
+    assert.equal(world.queries.find(({ sql }) => /set notified_at=case/.test(sql))?.params[1], told, what);
+  }
+});
+
+test("a member isn't marked as told their community is gone when their only iPhone hasn't been used for days", async () => {
+  for (const [what, change, told] of reached) {
+    start({
+      preferences: NO_EMAIL_OR_TEXT,
+      rows: [[/from organizations where/, [{ id: COMMUNITY, name: "Sample", slug: "sample" }]], [/select distinct p\.id/, [{ id: PERSON, other_active_org_count: 1 }]], [/into organization_decommissions\s/, [{ id: "removal" }]]],
+      ...change,
+    });
+    await requestOrganizationDecommission({ organizationId: COMMUNITY, confirmation: "sample", reason: "Test" });
+    assert.equal(world.queries.find(({ sql }) => /set notification_status=\$2/.test(sql))?.params[1], told ? "sent" : "partial", what);
   }
 });
 

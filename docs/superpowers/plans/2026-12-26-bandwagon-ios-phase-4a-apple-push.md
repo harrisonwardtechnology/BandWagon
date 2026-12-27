@@ -137,7 +137,7 @@ The plan above is kept as written. Where it differs from these, these are what w
 - **Only an iPhone in Use Stands In for a Text or Email.** An iPhone counts toward the fallbacks only if its app was seen in the last 3 days. An older one is still sent to, and the text or email goes too.
 - **Three Types Are Not Sent to iPhones.** `credential_expiring`, `event_proposal_submitted` and `event_proposal_decision` have no screen in the app, so they go by web push and email only.
 - **Quiet Connections Are Replaced.** A connection Apple hasn't answered on for 5 minutes is closed and a new one opened. So is one where Apple refused the provider token.
-- **A Pause When Apple Can't Be Reached.** That Apple service is skipped for 30 seconds afterwards.
+- **A Pause When Apple Can't Be Reached.** That Apple service is skipped for 30 seconds after a connection to it can't be made. An answer that never comes on an open connection costs only that one alert, because ride reminders are never tried again.
 - **A Key May Fit One Environment.** Apple may tie a push key to Sandbox or Production. The checklist says to pick Production when it does.
 - **Platform Health Shows Why Apple Push Is Off.** It names the settings that are wrong and shows no values.
 - **Offer and Accept Alerts Are Queued.** They go through the job queue like the other ride actions.

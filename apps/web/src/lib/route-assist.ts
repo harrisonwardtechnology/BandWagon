@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db";
-import { routeNotification } from "@/lib/notification-router";
+import { pushArrived,routeNotification } from "@/lib/notification-router";
 import { routeMetrics } from "@/lib/routing-provider";
 
 type Point={lat:number;lng:number};
@@ -77,7 +77,7 @@ export async function notifyRouteAssistMatches(organizationId:string,driverPerso
   await db.query(`update driver_ride_recommendations set notification_attempted_at=now(),updated_at=now() where id=$1 and notified_at is null`,[row.id]);
   const miles=round(Number(row.estimated_detour_distance_meters||0)/1609.344,1);
   const result=await routeNotification({notificationType:'new_ride_available',title:'Almost on your way',body:`A rider needs help${row.event_title?` getting to ${row.event_title}`:''}. About +${row.estimated_extra_minutes} min · +${row.estimated_deviation_percent}% · +${miles} mi.`,personId:driverPersonId,organizationId,url:'/app/driver'}).catch(error=>({error:error instanceof Error?error.message:'Notification failed'}));
-  const delivered=Boolean((result as any)?.push?.accepted||(result as any)?.email?.accepted||(result as any)?.messaging?.accepted);
+  const delivered=Boolean(pushArrived((result as any)?.push)||(result as any)?.email?.accepted||(result as any)?.messaging?.accepted);
   await db.query(`update driver_ride_recommendations set notified_at=case when $2 then now() else notified_at end,notification_result=$3::jsonb,updated_at=now() where id=$1`,[row.id,delivered,JSON.stringify(result)]);
   sent.push({recommendationId:row.id,delivered,result});
  }

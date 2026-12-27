@@ -35,8 +35,8 @@ const PROVIDER_TOKEN_MS = 50 * 60_000;
 const AFTER_REFUSAL_MS = 60_000;
 /** The network can drop a quiet connection without either end hearing of it, and the next alert would wait on it for nothing. */
 const QUIET_CONNECTION_MS = 5 * 60_000;
-/** One ride can cause several alerts in a row, and each would wait again for an Apple that can't be reached. */
-const AFTER_UNREACHABLE_MS = 30_000;
+/** One ride can cause several alerts in a row, and each would wait again for a connection that can't be made. */
+const AFTER_FAILED_CONNECT_MS = 30_000;
 const REPORT_EVERY_MS = 60 * 60_000;
 const HOUR_SECONDS = 60 * 60;
 const KEY_ID = /^[A-Z0-9]{10}$/;
@@ -115,8 +115,8 @@ type Waiting = { stream: ClientHttp2Stream; giveUp: () => void };
 /** lastHeard is when Apple last answered on it, or when it was opened. */
 type Connection = { session: ClientHttp2Session; ready: Promise<boolean>; waiting: Set<Waiting>; lastHeard: number };
 const connections = new Map<string, Connection>();
-/** When each host last couldn't be reached. Any answer from it clears this. */
-const unreachableAt = new Map<string, number>();
+/** When a connection to each host last couldn't be made. Any answer from it clears this. */
+const connectFailedAt = new Map<string, number>();
 
 /**
  * The open connection to a host, or a new one when there is none or it has been quiet too long. It's ready once Apple has said how many
@@ -240,17 +240,18 @@ export async function sendApns(target: ApnsTarget, alert: ApnsAlert, options: Ap
   if (!Object.hasOwn(HOSTS, target.environment) || !isPushToken(target.token)) return { ok: false, reason: "gone" };
   // A token only works in the environment it came from. In the other one Apple calls it bad, like a dead one.
   const host = HOSTS[target.environment];
-  const missedAt = unreachableAt.get(host);
-  if (missedAt !== undefined && within(missedAt, now(), AFTER_UNREACHABLE_MS)) return { ok: false, reason: "unreachable" };
-  const unreachable = (): ApnsOutcome => {
-    unreachableAt.set(host, now());
-    return { ok: false, reason: "unreachable" };
-  };
+  const failedAt = connectFailedAt.get(host);
+  if (failedAt !== undefined && within(failedAt, now(), AFTER_FAILED_CONNECT_MS)) return { ok: false, reason: "unreachable" };
+  let connected = false;
   try {
     // Before connecting, so that waiting out a refusal doesn't open a connection.
     if (!providerToken(host, config, now())) return { ok: false, reason: "refused" };
     const connection = connectionTo(host, connect, timeouts, now());
-    if (!(await connection.ready)) return unreachable();
+    connected = await connection.ready;
+    if (!connected) {
+      connectFailedAt.set(host, now());
+      return { ok: false, reason: "unreachable" };
+    }
     // Again, because another alert may have been refused while this one waited to connect.
     const jwt = providerToken(host, config, now());
     if (!jwt) return { ok: false, reason: "refused" };
@@ -272,9 +273,10 @@ export async function sendApns(target: ApnsTarget, alert: ApnsAlert, options: Ap
     const organizationId = alert.organizationId !== null && isUuid(alert.organizationId) ? alert.organizationId : null;
     const body = JSON.stringify({ aps: { alert: { title, body: words }, sound: "default" }, t: type, o: organizationId });
     const answer = await ask(connection, headers, body, timeouts.answerMs, () => retire(host, connection, timeouts.answerMs));
-    if (!answer) return unreachable();
+    // This alert is lost, but Apple could be reached, so the next one isn't held up. Some alerts are never tried again.
+    if (!answer) return { ok: false, reason: "unreachable" };
     connection.lastHeard = now();
-    unreachableAt.delete(host);
+    connectFailedAt.delete(host);
     const outcome = meaningOf(answer, apnsId);
     if (!outcome.ok && outcome.reason === "refused") {
       // Only the token that was refused. Another alert may have made a newer one since.
@@ -288,6 +290,7 @@ export async function sendApns(target: ApnsTarget, alert: ApnsAlert, options: Ap
     return outcome;
   } catch {
     // The error could quote a header, so it goes no further.
-    return unreachable();
+    if (!connected) connectFailedAt.set(host, now());
+    return { ok: false, reason: "unreachable" };
   }
 }
