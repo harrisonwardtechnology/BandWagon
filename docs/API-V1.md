@@ -121,7 +121,7 @@ Send JSON, no larger than 16 KB, or 8 KB for a problem report. The sign-in, App 
 
 ### Sending a Write Again
 
-Every ride and trusted adult route that isn't a `GET` takes an optional `Idempotency-Key` header, so the app can try again after a lost answer without doing something twice. Make up a new key for each tap, like a UUID, and send the same key and the same body when trying that tap again.
+Every ride and trusted adult route that isn't a `GET` takes an optional `Idempotency-Key` header, so the app can try again after a lost answer without doing something twice. The two [check-in routes](#ride-passes) don't need one: sending either again answers `already` and changes nothing. Make up a new key for each tap, like a UUID, and send the same key and the same body when trying that tap again.
 
 - **The Key.** 16 to 64 letters, digits, `-` and `_`. Anything else is `bad_request` before any work. It counts for one account, community, method and path, on any of that account's phones.
 - **A Repeat.** Within 15 minutes, the same key with the same body writes nothing, sends no alert or email, and answers 200 with a fresh read of the same lists. A repeated invitation says the same `emailSent` and `invitationId` as the first.
@@ -175,6 +175,7 @@ None of the API's answers may be cached. Each one carries `cache-control: no-sto
 - **Turning alerts on or off:** 20 a minute for each account, both routes and all of its phones together. If Redis is down, changes are let through.
 - **Changing alert settings:** 30 a minute for each account, all of its phones together. If Redis is down, changes are let through.
 - **Test alerts:** 3 an hour for each account, all of its phones together. Every try counts, sent or not. If Redis is down, tests are let through.
+- **Scans and check-ins by name:** 60 a minute for each account, both routes and all of its phones together. They don't use up the 60 ride writes a minute that the ride buttons share. If Redis is down, check-ins are let through.
 - **Exact addresses:** 30 views an hour for each account. If Redis is down, views are let through, because a driver needs the address on ride day, and each one is still recorded.
 - **Trusted adult invitations:** 10 tries an hour for each account. The library's own count, 10 in any hour for a person and 20 in a day for a household, takes in the website's too and holds when Redis is down.
 - **Problem reports:** 20 an hour for each account, or for each registered key when nobody is signed in. With the gate off, reports with neither share 60 an hour. If Redis is down, reports are let through.
@@ -220,6 +221,10 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 | DELETE | `/api/v1/waitlist-entries/{id}` | Yes | Yes | Gives up a place in line |
 | POST | `/api/v1/waitlist-entries/{id}/standby` | Yes | Yes | Takes or passes on a seat that opened |
 | POST | `/api/v1/locations/{id}/view` | Yes | Yes | Shows one exact address, and records it |
+| GET | `/api/v1/rides/{id}/passes` | Yes | Yes | The passes the person may show for a ride |
+| GET | `/api/v1/ride-passes/riders` | Yes | Yes | The riders on a driver's own rides that are happening now |
+| POST | `/api/v1/ride-passes/scan` | Yes | Yes | Checks in the rider whose pass or badge was scanned |
+| POST | `/api/v1/rides/{id}/riders/{personId}/check-in` | Yes | Yes | Checks in a rider by name, when they don't need a pass |
 | GET | `/api/v1/trusted-adults` | Yes | Yes | Lists the household's trusted adults and invitations, and the families the person helps |
 | POST | `/api/v1/trusted-adults` | Yes | Yes | Invites a trusted adult |
 | POST | `/api/v1/trusted-adults/{id}/status` | Yes | Yes | Pauses, resumes or removes a trusted adult |
@@ -311,6 +316,32 @@ Both routes call what the website calls and answer `{ "dashboard": ... }`. `{id}
 - **Checked Pickups.** When the pickup has to be checked first, `picked_up` is `not_allowed` with "This Pickup Needs to Be Checked First".
 
 `PUT /api/v1/rides/{id}/seats` takes `{ "seats": 4 }`, from 1 to 12, the same as the website. A number outside that is `bad_request` with "Choose Between 1 and 12 Seats". Offers and ride requests still take 1 to 8. It counts every seat for riders in the car, the taken ones included. The overview's `seatsTotal` is that number now, and `remainingSeats` is what's left. Only the driver can change it, before leaving, and not below what's taken or offered. The number the ride already has answers 200 and changes nothing.
+
+## Ride Passes
+
+The app has the website's own [Ride Passes](RIDE-PASSES.md). The rider shows a QR code and the ride's assigned driver scans it. A pass shown in the app scans on the website, and the other way round. `src/lib/ride-passes.ts` decides who may show a pass, who may scan it and what a refusal says. These routes only pick the fields to send, in `src/lib/api-v1/ride-pass.ts`.
+
+**Showing a Pass.** `GET /api/v1/rides/{id}/passes` answers `{ "ride", "passes", "walletReady" }`.
+
+- **What's in a Pass.** `code` is the exact text inside the QR, and `qr` is a 600 pixel PNG of it in a data URL, dark on white with its quiet zone, a few kilobytes in size. Both are null once the rider is in or the ride is over.
+- **Who Gets One.** The rider, a guardian, a trusted adult who can see ride details, or the adult who asked for another adult's ride. The driver doesn't, unless the child is their own. Everyone else, and anyone sending another community's header, gets the same `not_found` as a ride that doesn't exist.
+- **Where the Code Leads.** The code is a link to the scan page on the main BandWagon site (the first name in `PLATFORM_HOSTNAMES`), for every community. The website puts its own address there. A scan reads only the part after the `#`, so either one works in the app and on the website.
+- **Keep It Secret.** Whoever holds a code can be checked in with it. Show it, and don't store or log it. The server keeps only a hash.
+- **Wallet.** `walletReady` is false for now.
+
+**The Driver's Riders.** `GET /api/v1/ride-passes/riders` lists the rides this person drives that are happening now, with each rider's name, `checkedInAt` and `needsPass`. It never has a code.
+
+**Checking In.** `POST /api/v1/ride-passes/scan` takes `{ "code": "..." }`, the text the camera read, at most 400 characters. A badge's code works too. `POST /api/v1/rides/{id}/riders/{personId}/check-in` takes no body and is the website's Check Off, for a rider with no pass to scan. Both answer the same way:
+
+| `result` | What It Means | What Comes With It |
+| --- | --- | --- |
+| `checked_in` | The rider is in, and their family is told | `message`, `riderName`, `rideId`, `ridersLeft`, `checkedInAt` |
+| `already` | They were in before. Nothing changes and no one is told again | The same |
+| `refused` | Stop. `message` says why | `message` only, so nothing about the rider or the ride |
+
+- **A Refusal Is a 200.** It isn't a problem, because the driver has to see the words. A code that's too long, or anything but `code` in the body, is `bad_request`.
+- **Someone Else's Ride.** A ride that doesn't exist, another driver's ride, a rider who isn't on it and a ride in another community all get the same refusal.
+- **An Event's Start.** `pickupAt` is the event's start when nobody set a pickup time. For an all-day event that's midnight UTC, so take the day to show from the overview's `eventStartsAt` and `eventAllDay` for that ride.
 
 ## Waitlists
 
@@ -413,15 +444,15 @@ A ride from asking to Complete is these calls, in this order. Each needs the per
 Ride routes are made with `rideRoute(...)` in `src/lib/api-v1/ride-route.ts`, which is the usual wrapper with these rules added:
 
 - **One Table of Words.** The ride library's errors are looked up in `src/lib/api-v1/ride-errors.ts` and answered in the table's words, never the library's. An ID that doesn't exist, belongs to another family or belongs to another community gets one `not_found` answer. A message that isn't in the table is reported and answers `server_problem`. A test fails when the library gains a message without a row.
-- **Your Own IDs Only.** Before it calls the library, a ride route checks each ID it was sent against the caller's own overview for the header's community (`src/lib/api-v1/ride-guards.ts`). One that isn't there is `not_found`, the same as a made-up one.
+- **Your Own IDs Only.** Before it calls the library, a ride route (apart from the [ride pass](#ride-passes) ones, whose library checks) looks for each ID it was sent in the caller's own overview for the header's community (`src/lib/api-v1/ride-guards.ts`). One that isn't there is `not_found`, the same as a made-up one.
 - **Safe to Send Again.** Each write says how it answers a repeat with the same `Idempotency-Key` (`src/lib/api-v1/repeats.ts`), and calls `wrote()` right after the library made the write, before it reads the answer. See [Sending a Write Again](#sending-a-write-again).
-- **A Limit on Writes.** An account can make 60 ride writes a minute, on top of the general limit. After that the answer is `too_many_requests` with `retry-after`.
+- **A Limit on Writes.** An account can make 60 ride writes a minute, on top of the general limit. Scans and check-ins by name have [their own](#limits). After that the answer is `too_many_requests` with `retry-after`.
 
 ## Checks Every Ride Route Makes
 
 A request to the API can hold anything, so each v1 ride route makes these checks itself, on the server, before it calls the ride library. Each one matches what a page of the website offers, so the app and the website stay in step. When one of those pages changes, change its row here and the check behind it.
 
-First, **your own IDs only**: every ride route finds the ID it was sent in the caller's own overview for the header's community, and the trusted adult routes find theirs in the caller's own household or grants. Anything else is `not_found` before the library is called. After that, each of these keeps v1 to what one page of the website offers:
+First, **your own IDs only**: every ride route apart from the [ride pass](#ride-passes) ones, whose library makes this check itself, finds the ID it was sent in the caller's own overview for the header's community, and the trusted adult routes find theirs in the caller's own household or grants. Anything else is `not_found` before the library is called. After that, each of these keeps v1 to what one page of the website offers:
 
 | Check | The Website Page It Mirrors |
 | --- | --- |
@@ -648,7 +679,7 @@ Older code doesn't check what kind of session it's looking at, so it would accep
 
 ## Running the Route Tests
 
-The route tests are in `apps/web/e2e/api-v1.spec.ts`, and the ride routes have their own in `apps/web/e2e/api-v1-rides.spec.ts`, `api-v1-rides-waitlists.spec.ts`, `api-v1-repeats.spec.ts`, `api-v1-trusted-adults.spec.ts` and `api-v1-whole-ride.spec.ts`. Alerts have `api-v1-alerts.spec.ts` (run one with `npm run test:e2e -- api-v1-trusted-adults`). They run with the gate closed or open, and [App Sign-In Gate: Two Ways to Run](TEST_AUTOMATION.md#app-sign-in-gate-two-ways-to-run) shows both. CI does both too.
+The route tests are in `apps/web/e2e/api-v1.spec.ts`, and the ride routes have their own in `apps/web/e2e/api-v1-rides.spec.ts`, `api-v1-rides-waitlists.spec.ts`, `api-v1-repeats.spec.ts`, `api-v1-trusted-adults.spec.ts` and `api-v1-whole-ride.spec.ts`. Ride passes have `api-v1-ride-pass.spec.ts` and alerts have `api-v1-alerts.spec.ts` (run one with `npm run test:e2e -- api-v1-trusted-adults`). They run with the gate closed or open, and [App Sign-In Gate: Two Ways to Run](TEST_AUTOMATION.md#app-sign-in-gate-two-ways-to-run) shows both. CI does both too.
 
 With the gate open, on your own computer. The team ID is made up, and the App Attest tests need it on both sides:
 

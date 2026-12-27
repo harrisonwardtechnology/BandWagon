@@ -99,6 +99,8 @@ const ANSWERS = new Map<string, Answer>(Object.entries({
   "One or more ride locations are unavailable": NOT_FOUND,
   "Ride location belongs to a different organization": NOT_FOUND,
   "Ride location is owned by another account": NOT_FOUND,
+  // An app session can't carry Support View. If one ever does, it isn't told whether a pass exists.
+  "Support View cannot open or use ride passes": NOT_FOUND,
   // Another community's event, or another request's offer.
   "Event is not available for ride coordination": NOT_FOUND,
   "Offer is not available": NOT_FOUND,
@@ -184,6 +186,11 @@ const ANSWERS = new Map<string, Answer>(Object.entries({
   "You are already part of this household": ["bad_request", "You're Already Part of This Household"],
   "The children on this invitation are no longer in the household. Ask for a new invitation.": NEW_INVITE,
   "The person who invited you can no longer give these permissions. Ask for a new invitation.": NEW_INVITE,
+
+  // ---- Rider badges ----
+  // No v1 route meets these: badges are made and replaced on the website only.
+  "Only a guardian can manage a rider badge": ["not_allowed", "Only a Parent or Guardian Can Manage a Rider Badge"],
+  "Turn on Guardian Consent for this child first": ["not_allowed", "Turn On Guardian Consent for This Child on the Website First"],
 } satisfies Record<string, Answer>));
 
 /** The messages with something filled in. Each is matched from start to end. */

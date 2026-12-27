@@ -115,10 +115,10 @@ test("IDs are marked as UUIDs", () => {
   assert.equal(code.properties.challengeId.format, "uuid");
   assert.equal(doc.paths["/api/v1/auth/code/request"].post.responses["200"].content["application/json"].schema.properties.challengeId.format, "uuid");
   const inPath = v1Routes.filter((route) => route.path.includes("{id}"));
-  assert.equal(inPath.length, 14);
+  assert.equal(inPath.length, 16);
   for (const route of inPath) {
     const parameters = doc.paths[route.path][route.method.toLowerCase()].parameters.filter((p: any) => p.in === "path");
-    const names = route.path.includes("{offerId}") ? ["id", "offerId"] : ["id"];
+    const names = ["id", ...["offerId", "personId"].filter((name) => route.path.includes(`{${name}}`))];
     assert.deepEqual(parameters, names.map((name) => ({ name, in: "path", required: true, schema: { type: "string", format: "uuid" } })));
   }
 });
@@ -272,4 +272,11 @@ test("only the location view's answer has a place for an address, and none has o
   const withField = (field: RegExp) => v1Routes.filter((route) => field.test(JSON.stringify(doc.paths[route.path][route.method.toLowerCase()].responses["200"]))).map((route) => route.path);
   assert.deepEqual(withField(/"address":/), ["/api/v1/locations/{id}/view"]);
   assert.deepEqual(withField(/"(latitude|longitude)":/), []);
+});
+
+test("only the passes answer has a place for a pass's code or picture, and a refused scan needs none of the rider's fields", () => {
+  const doc = buildOpenApiDocument() as any;
+  const answerOf = (route: (typeof v1Routes)[number]) => doc.paths[route.path][route.method.toLowerCase()].responses["200"].content["application/json"].schema;
+  assert.deepEqual(v1Routes.filter((route) => /"(code|qr|token)":/.test(JSON.stringify(answerOf(route)))).map((route) => route.path), ["/api/v1/auth/code/verify", "/api/v1/auth/passkey/verify", "/api/v1/rides/{id}/passes"]);
+  for (const path of ["/api/v1/ride-passes/scan", "/api/v1/rides/{id}/riders/{personId}/check-in"]) assert.deepEqual(doc.paths[path].post.responses["200"].content["application/json"].schema.required, ["result", "message"], path);
 });

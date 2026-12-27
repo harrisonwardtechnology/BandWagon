@@ -12841,6 +12841,600 @@
         }
       }
     },
+    "/api/v1/rides/{id}/passes": {
+      "get": {
+        "operationId": "getRidePasses",
+        "summary": "The passes the person may show for a ride",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-BandWagon-Organization",
+            "in": "header",
+            "required": true,
+            "description": "The ID of a community the person belongs to.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "It worked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ride": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "confirmed",
+                            "driver_en_route",
+                            "arrived",
+                            "picked_up",
+                            "completed",
+                            "cancelled",
+                            "no_show"
+                          ]
+                        },
+                        "title": {
+                          "type": "string",
+                          "description": "The event's title, or a general one."
+                        },
+                        "pickupAt": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "When the pickup is, or when the event starts if nobody set a time."
+                        },
+                        "driverName": {
+                          "type": "string"
+                        },
+                        "vehicle": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "opensAt": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "The earliest a driver can scan. Null when the ride has no time."
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "status",
+                        "title",
+                        "pickupAt",
+                        "driverName",
+                        "vehicle",
+                        "opensAt"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "passes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "personId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "code": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "The exact text inside the QR. Whoever holds it can be checked in, so show it and don't store or log it. Null once it's used or the ride is over."
+                          },
+                          "qr": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "The same text as a square PNG, in a data URL: dark on white with its quiet zone. Null with code."
+                          },
+                          "checkedInAt": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "personId",
+                          "name",
+                          "code",
+                          "qr",
+                          "checkedInAt"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "Only the riders this person may show a pass for. Empty when the community doesn't use passes."
+                    },
+                    "walletReady": {
+                      "type": "boolean",
+                      "description": "Whether this server can make a pass for Apple Wallet."
+                    }
+                  },
+                  "required": [
+                    "ride",
+                    "passes",
+                    "walletReady"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests.",
+            "headers": {
+              "retry-after": {
+                "description": "How many seconds to wait.",
+                "required": true,
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem. The code says what kind.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ride-passes/riders": {
+      "get": {
+        "operationId": "listRidersToCheckIn",
+        "summary": "The riders on a driver's own rides that are happening now",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-BandWagon-Organization",
+            "in": "header",
+            "required": true,
+            "description": "The ID of a community the person belongs to.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "It worked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rides": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "rideId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "confirmed",
+                              "driver_en_route",
+                              "arrived",
+                              "picked_up",
+                              "completed",
+                              "cancelled",
+                              "no_show"
+                            ]
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "pickupAt": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "When the pickup is, or when the event starts if nobody set a time."
+                          },
+                          "riders": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "personId": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "checkedInAt": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "needsPass": {
+                                  "type": "boolean",
+                                  "description": "True when only the rider's pass will do, and not a badge or their name."
+                                }
+                              },
+                              "required": [
+                                "personId",
+                                "name",
+                                "checkedInAt",
+                                "needsPass"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "rideId",
+                          "status",
+                          "title",
+                          "pickupAt",
+                          "riders"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "The rides this person drives that are happening now."
+                    }
+                  },
+                  "required": [
+                    "rides"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests.",
+            "headers": {
+              "retry-after": {
+                "description": "How many seconds to wait.",
+                "required": true,
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem. The code says what kind.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ride-passes/scan": {
+      "post": {
+        "operationId": "scanRidePass",
+        "summary": "Check in the rider whose pass or badge was scanned",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-BandWagon-Organization",
+            "in": "header",
+            "required": true,
+            "description": "The ID of a community the person belongs to.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "maxLength": 400,
+                    "description": "The exact text the camera read. It's never kept or logged."
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "It worked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "result": {
+                      "type": "string",
+                      "enum": [
+                        "checked_in",
+                        "already",
+                        "refused"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Words to show the driver."
+                    },
+                    "riderName": {
+                      "type": "string",
+                      "description": "Never there when refused, and neither is anything below it."
+                    },
+                    "rideId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "ridersLeft": {
+                      "type": "integer",
+                      "description": "How many riders still aren't in."
+                    },
+                    "checkedInAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "result",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests.",
+            "headers": {
+              "retry-after": {
+                "description": "How many seconds to wait.",
+                "required": true,
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem. The code says what kind.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rides/{id}/riders/{personId}/check-in": {
+      "post": {
+        "operationId": "checkInRider",
+        "summary": "Check in a rider by name, when they don't need a pass",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "personId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-BandWagon-Organization",
+            "in": "header",
+            "required": true,
+            "description": "The ID of a community the person belongs to.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "It worked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "result": {
+                      "type": "string",
+                      "enum": [
+                        "checked_in",
+                        "already",
+                        "refused"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Words to show the driver."
+                    },
+                    "riderName": {
+                      "type": "string",
+                      "description": "Never there when refused, and neither is anything below it."
+                    },
+                    "rideId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "ridersLeft": {
+                      "type": "integer",
+                      "description": "How many riders still aren't in."
+                    },
+                    "checkedInAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "result",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests.",
+            "headers": {
+              "retry-after": {
+                "description": "How many seconds to wait.",
+                "required": true,
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem. The code says what kind.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/trusted-adults": {
       "get": {
         "operationId": "listTrustedAdults",

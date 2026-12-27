@@ -12,11 +12,11 @@ const answer = (message: string) => {
 };
 
 /** Failures of ours that no one can act on. They stay unmapped on purpose, so they're reported. */
-const OURS = new Set(["Database is not configured"]);
+const OURS = new Set(["Database is not configured", "AUTH_SECRET or DATA_ENCRYPTION_KEY is required"]);
 
 /** Library files whose refusals a ride route can meet. A new message in one needs a row in the table. */
 const LIBRARY = [
-  "product", "ride-lifecycle", "ride-waitlists", "household-delegates", "child-access", "driver-eligibility", "matching",
+  "product", "ride-lifecycle", "ride-waitlists", "household-delegates", "child-access", "driver-eligibility", "matching", "ride-passes",
   // What those call for the same actions.
   "rides", "ride-policy", "location-privacy",
 ];
@@ -241,6 +241,8 @@ test("an ID that belongs to someone else answers like one that doesn't exist", (
     // Another community's event, or another request's offer.
     "Event is not available for ride coordination",
     "Offer is not available",
+    // Support View is told nothing about a ride pass, not even that there is one.
+    "Support View cannot open or use ride passes",
     // Covers another household's invitation too.
     "This invitation is no longer open",
   ]) assert.deepEqual(answer(message), missing, message);

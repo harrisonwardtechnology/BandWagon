@@ -283,6 +283,61 @@ export type TrustedAdultInviteResponse = Flat<
 /** POST /api/v1/locations/{id}/view. Show the address when asked, and don't store or log it. */
 export type LocationViewResponse = { location: { label: string | null; address: string } };
 
+/** GET /api/v1/rides/{id}/passes. A code or its picture gets a rider checked in, so show it and don't store or log it. */
+export type RidePassesResponse = {
+  ride: {
+    id: string;
+    status: RideStatus;
+    title: string;
+    /** When the event starts, if nobody set a pickup time. */
+    pickupAt: string | null;
+    driverName: string;
+    vehicle: string | null;
+    /** The earliest a driver can scan. Null when the ride has no time. */
+    opensAt: string | null;
+  };
+  /** Only the riders this person may show a pass for. */
+  passes: {
+    personId: string;
+    name: string;
+    /** The exact text inside the QR. Null once it's used or the ride is over. */
+    code: string | null;
+    /** The same text as a square PNG, in a data URL. Null with `code`. */
+    qr: string | null;
+    checkedInAt: string | null;
+  }[];
+  /** Whether the server can make a pass for Apple Wallet. */
+  walletReady: boolean;
+};
+
+/** GET /api/v1/ride-passes/riders: the rides this person drives that are happening now. */
+export type RidePassRidersResponse = {
+  rides: {
+    rideId: string;
+    status: RideStatus;
+    title: string;
+    /** When the event starts, if nobody set a pickup time. */
+    pickupAt: string | null;
+    riders: {
+      personId: string;
+      name: string;
+      checkedInAt: string | null;
+      /** Only the rider's pass will do, and not a badge or their name. */
+      needsPass: boolean;
+    }[];
+  }[];
+};
+
+/** POST /api/v1/ride-passes/scan and /api/v1/rides/{id}/riders/{personId}/check-in. A refusal has `message` and nothing about the rider. */
+export type RideCheckInResponse = {
+  result: "checked_in" | "already" | "refused";
+  message: string;
+  riderName?: string;
+  rideId?: string;
+  ridersLeft?: number;
+  checkedInAt?: string;
+};
+
 /** GET /api/v1/account */
 export type AccountResponse = {
   requests: {

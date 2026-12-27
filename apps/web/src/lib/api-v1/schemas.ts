@@ -115,6 +115,11 @@ export const locationViewRequest = z.object({
   rideId: id.optional().describe("The ride the place is for. A driver has to send it."),
 }).strict();
 
+/** Anything that isn't a pass is refused in the answer, so only the length and type are checked here. */
+export const rideScanRequest = z.object({
+  code: z.string().max(400).describe("The exact text the camera read. It's never kept or logged."),
+}).strict();
+
 /** The fields of the website's invite form. The route refuses a phone number first, in words of its own. */
 export const trustedAdultInviteRequest = z.object({
   contactType: z.enum(["email"]).describe("Inviting by phone number is only on the website."),
@@ -412,6 +417,52 @@ export const locationViewResponse = z.object({
     label: z.string().nullable(),
     address: z.string().describe("The exact address. Show it when asked, and don't store or log it."),
   }).strict(),
+}).strict();
+
+/** The passes this person may show for one ride. ride-pass.ts fills it in. */
+export const ridePassesResponse = z.object({
+  ride: z.object({
+    id,
+    status: rideStatus,
+    title: z.string().describe("The event's title, or a general one."),
+    pickupAt: moment.nullable().describe("When the pickup is, or when the event starts if nobody set a time."),
+    driverName: z.string(),
+    vehicle: z.string().nullable(),
+    opensAt: moment.nullable().describe("The earliest a driver can scan. Null when the ride has no time."),
+  }).strict(),
+  passes: z.array(z.object({
+    personId: id,
+    name: z.string(),
+    code: z.string().nullable().describe("The exact text inside the QR. Whoever holds it can be checked in, so show it and don't store or log it. Null once it's used or the ride is over."),
+    qr: z.string().nullable().describe("The same text as a square PNG, in a data URL: dark on white with its quiet zone. Null with code."),
+    checkedInAt: moment.nullable(),
+  }).strict()).describe("Only the riders this person may show a pass for. Empty when the community doesn't use passes."),
+  walletReady: z.boolean().describe("Whether this server can make a pass for Apple Wallet."),
+}).strict();
+
+export const ridePassRidersResponse = z.object({
+  rides: z.array(z.object({
+    rideId: id,
+    status: rideStatus,
+    title: z.string(),
+    pickupAt: moment.nullable().describe("When the pickup is, or when the event starts if nobody set a time."),
+    riders: z.array(z.object({
+      personId: id,
+      name: z.string(),
+      checkedInAt: moment.nullable(),
+      needsPass: z.boolean().describe("True when only the rider's pass will do, and not a badge or their name."),
+    }).strict()),
+  }).strict()).describe("The rides this person drives that are happening now."),
+}).strict();
+
+/** What a scan and a check-in by name both answer. */
+export const rideCheckInResponse = z.object({
+  result: z.enum(["checked_in", "already", "refused"]),
+  message: z.string().describe("Words to show the driver."),
+  riderName: z.string().optional().describe("Never there when refused, and neither is anything below it."),
+  rideId: id.optional(),
+  ridersLeft: seats.optional().describe("How many riders still aren't in."),
+  checkedInAt: moment.optional(),
 }).strict();
 
 export const openApiResponse = z.record(z.unknown());

@@ -1,0 +1,84 @@
+// Turns the website's ride pass answers into the pinned v1 ones. Who may show a
+// pass, who may scan it and what a refusal says are all decided in ride-passes.ts
+// and ride-pass-policy.ts, and nothing here decides them again. Every field is
+// picked by name, so one the library adds later isn't sent. A code or its picture
+// must never reach an error, a log or a report. Keep imports relative so tests can
+// load this file.
+import QRCode from "qrcode";
+import type { z } from "zod";
+import { TooManyRequestsError } from "../auth-policy.ts";
+import { codeUrl } from "../ride-pass-policy.ts";
+import type { getDriverRoster, getRidePasses, ScanResult } from "../ride-passes.ts";
+import { createAccountLimit } from "./rate-limit.ts";
+import { rideFailure } from "./ride-errors.ts";
+import type { rideCheckInResponse, ridePassesResponse, ridePassRidersResponse } from "./schemas.ts";
+
+type FoundPasses = Awaited<ReturnType<typeof getRidePasses>>;
+type FoundRiders = Awaited<ReturnType<typeof getDriverRoster>>;
+
+const CHECK_INS_PER_MINUTE = 60;
+const takeCheckInToken = createAccountLimit();
+
+/** How wide and tall the picture is. A phone shows it smaller than this, so it stays sharp. */
+const QR_PIXELS = 600;
+
+const time = (value: Date | string | null | undefined) => (value ? new Date(value).toISOString() : null);
+
+/** A code as a PNG data URL, with the website's error correction and quiet zone. */
+export const passQr = (code: string): Promise<string> =>
+  QRCode.toDataURL(code, { type: "image/png", errorCorrectionLevel: "M", margin: 4, width: QR_PIXELS, color: { dark: "#000000ff", light: "#ffffffff" } });
+
+/** `origin` is the website whose scan page the code opens in a normal phone camera. */
+export async function passesToShow(found: FoundPasses, origin: string): Promise<z.infer<typeof ridePassesResponse>> {
+  return {
+    ride: {
+      id: found.rideId,
+      status: found.status,
+      title: found.title,
+      pickupAt: time(found.pickupAt),
+      driverName: found.driverName,
+      vehicle: found.vehicle,
+      opensAt: time(found.opensAt),
+    },
+    passes: await Promise.all(found.passes.map(async (pass) => {
+      const code = pass.token ? codeUrl(origin, "pass", pass.token) : null;
+      return { personId: pass.personId, name: pass.name, code, qr: code && (await passQr(code)), checkedInAt: time(pass.checkedInAt) };
+    })),
+    // Task 3 of Phase 5A wires this to the Wallet settings.
+    walletReady: false,
+  };
+}
+
+export function driverRiders(found: FoundRiders): z.infer<typeof ridePassRidersResponse> {
+  return {
+    rides: found.map((ride) => ({
+      rideId: ride.rideId,
+      status: ride.status,
+      title: ride.title,
+      pickupAt: time(ride.pickupAt),
+      riders: ride.riders.map((rider) => ({ personId: rider.personId, name: rider.name, checkedInAt: time(rider.checkedInAt), needsPass: rider.needsPass })),
+    })),
+  };
+}
+
+/** A refusal names no one: the library's words, and not even the ride's ID. */
+export function checkInAnswer(found: ScanResult): z.infer<typeof rideCheckInResponse> {
+  const { result, message } = found;
+  if (result === "refused") return { result, message };
+  return { result, message, riderName: found.riderName, rideId: found.rideId, ridersLeft: found.ridersLeft, checkedInAt: time(found.checkedInAt) ?? undefined };
+}
+
+/** What a scan or a check-in by name answers. An error from the library gets the ride routes' words. */
+export async function checkInFromLibrary(work: Promise<ScanResult>) {
+  try {
+    return checkInAnswer(await work);
+  } catch (error) {
+    throw rideFailure(error);
+  }
+}
+
+/** Counts a scan or a check-in by name. They share one count for each account, apart from the other ride writes. */
+export async function countCheckIn(userAccountId: string, report: (error: unknown) => Promise<void>) {
+  const { allowed, retryAfterSeconds } = await takeCheckInToken(`ride-check-in:${userAccountId}`, CHECK_INS_PER_MINUTE, 60, report);
+  if (!allowed) throw new TooManyRequestsError("You're going a little fast. Wait a moment and try again.", retryAfterSeconds);
+}

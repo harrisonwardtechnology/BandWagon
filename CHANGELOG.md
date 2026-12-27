@@ -2,6 +2,10 @@
 
 ## v1.0.0-rc1 - Unreleased
 
+### BandWagon for iPhone: Ride Pass Routes
+
+- **Ride Passes in the API.** The iPhone app can now get what the website's Ride Passes have. `GET /api/v1/rides/{id}/passes` gives a rider's code and a picture of it, `GET /api/v1/ride-passes/riders` lists a driver's riders, `POST /api/v1/ride-passes/scan` checks in the one whose pass or badge was scanned, and `POST /api/v1/rides/{id}/riders/{personId}/check-in` does it by name. The rules are the website's own, and a pass from either one scans on the other. A refused scan names no one, and someone who may not see a pass gets the same answer as for a ride that doesn't exist. Nothing in the app uses these yet. `docs/API-V1.md`.
+
 ### BandWagon for iPhone: Alerts in the App
 
 - **Turn Alerts On in the App.** The Alerts tab says what alerts are for, and iOS is only asked when you tap Turn On Alerts. You can send a test, switch alerts off for this iPhone, choose what you get and see recent alerts. If alerts are off in iOS Settings, the tab says so and opens Settings. Email, texts and recent alerts are there either way.

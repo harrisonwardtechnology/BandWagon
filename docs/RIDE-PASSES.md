@@ -71,7 +71,7 @@ As before, the Verified Pickup requirement is enforced for the ride's primary ri
 | --- | --- |
 | Rules, no database | `apps/web/src/lib/ride-pass-policy.ts` |
 | Database work and permissions | `apps/web/src/lib/ride-passes.ts` |
-| API | `/api/ride-pass`, `/api/rider-badge` |
+| API | `/api/ride-pass`, `/api/rider-badge`, and [four routes for the iPhone app](API-V1.md#ride-passes) |
 | Screens | `/app/rides/pass`, `/app/rides/scan`, `/app/household/badge` |
 | Tables | `ride_passes`, `rider_badges` (migration `063_ride_passes.sql`) |
 | Tests | `tests/ride-pass-policy.test.ts`, `e2e/ride-pass.spec.ts` |
