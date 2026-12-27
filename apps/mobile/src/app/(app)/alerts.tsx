@@ -15,6 +15,7 @@ import { SwitchRow } from "../../components/SwitchRow";
 import { Body, Busy, Button, ErrorText, Screen, Title } from "../../components/ui";
 import { useFailureWords } from "../../reporting/useFailureWords";
 import { useSession } from "../../session/SessionProvider";
+import { useCommunityCheck } from "../../session/useCommunityCheck";
 import { t } from "../../strings";
 
 const wantsAlerts = (phone: PhoneAlerts | null) => phone?.permission === "allowed" && phone.on;
@@ -148,6 +149,7 @@ function AlertsTab() {
   const { data, state, serverSaysOn, refresh, change, test, testSent, busy, words } = settings;
   const { phone, unread, failed, working, turningOn, turnOn, flip, tryAgain, turnedOn } = usePhone(settings);
   const failureWords = useFailureWords();
+  const joined = useCommunityCheck();
 
   useEffect(() => {
     if (testSent) AccessibilityInfo.announceForAccessibility(t("testAlertSent"));
@@ -220,7 +222,9 @@ function AlertsTab() {
             </>
           )}
           <ErrorText message={words} />
-          {communityId === null ? <StateMessage kind="empty" /> : null}
+          {communityId === null ? (
+            <StateMessage kind={joined.problem ?? "empty"} onRetry={joined.check} busy={joined.checking} />
+          ) : null}
           {state === "offline" || state === "unavailable" ? (
             <StateMessage kind={state} onRetry={() => void tryAgain()} />
           ) : (

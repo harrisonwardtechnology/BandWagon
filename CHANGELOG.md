@@ -2,6 +2,12 @@
 
 ## v1.0.0-rc1 - Unreleased
 
+### BandWagon for iPhone: Alerts in the App
+
+- **Turn Alerts On in the App.** The Alerts tab says what alerts are for, and iOS is only asked when you tap Turn On Alerts. You can send a test, switch alerts off for this iPhone, choose what you get and see recent alerts. If alerts are off in iOS Settings, the tab says so and opens Settings.
+- **A Tap Opens the Right Place.** A tapped alert switches to its community if needed and opens the screen it's about, after Face ID when the lock is on. An alert that arrives while the app is open refreshes your rides and doesn't move you.
+- **A Test Alert Guide.** The [Phase 4 Test Run](docs/mobile/PHASE-4-TEST-RUN.md) creates the Apple push key, sets it on staging and tries alerts on a real iPhone. It needs a new build. With no community, the Alerts tab now has the Check Again button its message asks for. Not yet tried on a real iPhone.
+
 ### BandWagon for iPhone: Alerts
 
 - **The App Keeps the Server in Step.** The iPhone app now sends the phone's own Apple push token when alerts are allowed in iOS, and tells the server to forget it when they're turned off there or the person signs out. It checks on sign-in, after an unlock and each time the app comes to the front. The token is only ever in memory, and Expo's push service is never used. Signing out also has the iPhone itself stop taking alerts, so it works with no network. It waits 5 seconds at most for the server, and always goes on. It can no longer end the session of someone who signed in while it was waiting. Nothing asks for permission yet: the Alerts tab will. New package: `expo-notifications`, so this needs a new build. `apps/mobile/README.md`.

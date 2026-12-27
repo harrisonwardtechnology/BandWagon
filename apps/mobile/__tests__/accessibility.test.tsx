@@ -1,6 +1,6 @@
 // Renders every screen and state there is, and checks each one the same way.
 import { render } from "@testing-library/react-native";
-import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
+import { act, fireEvent, renderRouter, screen, waitFor, within } from "expo-router/testing-library";
 import { router } from "expo-router";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -378,6 +378,23 @@ async function alertsTab(shows: string) {
   await header(shows);
 }
 
+test("Alerts before the person was asked", async () => {
+  await alertsTab(t("alertsIntroTitle"));
+  sweep();
+});
+
+test.each(["granted", "undetermined"] as const)("Alerts with no community, permission %s", async (permission) => {
+  iphone.permission = permission;
+  routes["/api/v1/session"] = session([]);
+  await renderRouter("./src/app");
+  await header(t("noCommunities"));
+  await go("/alerts");
+  if (permission === "undetermined") await header(t("alertsIntroTitle"));
+  // Home behind it has a Check Again of its own.
+  else await waitFor(() => expect(within(screen.getByTestId("alerts-scroll")).getByRole("button", { name: t("checkAgain") })).toBeTruthy());
+  sweep();
+});
+
 test("Alerts turned off in Settings", async () => {
   iphone.permission = "denied";
   await alertsTab(t("alertsDeniedTitle"));
@@ -431,6 +448,21 @@ test("Alerts while the settings are still loading", async () => {
   ) as unknown as typeof fetch;
   await alertsTab(t("alertsChecking"));
   sweep();
+});
+
+test("Alerts when this iPhone's switch can't be read", async () => {
+  iphone.permission = "granted";
+  const store = jest.requireMock("expo-secure-store") as { getItemAsync: jest.Mock };
+  const read = store.getItemAsync.getMockImplementation()!;
+  store.getItemAsync.mockImplementation(async (key: string) => {
+    if (key === "bandwagon.alertsOff") throw new Error("Keychain");
+    return read(key);
+  });
+  await home();
+  await go("/alerts");
+  await screen.findByRole("button", { name: t("tryAgain") });
+  sweep();
+  store.getItemAsync.mockImplementation(read);
 });
 
 test.each([

@@ -785,6 +785,39 @@ test("with no community the phone's own switch still works", async () => {
   expect(made("GET", SETTINGS)).toEqual([]);
 });
 
+const alertsTabOnly = () => within(screen.getByTestId("alerts-scroll"));
+const pressHere = async (name: string) => {
+  await fireEvent.press(alertsTabOnly().getByRole("button", { name }));
+  await settle();
+};
+
+test("with no community, Check Again is there and finds one joined since", async () => {
+  communities = [];
+  await open();
+  await pressHere("Check Again");
+  expect(alertsTabOnly().getByRole("header", { name: t("noCommunities") })).toBeTruthy();
+  communities = [community("north", "North Band")];
+  await pressHere("Check Again");
+  expect(alertsTabOnly().queryByRole("header", { name: t("noCommunities") })).toBeNull();
+  expect(made("GET", SETTINGS).map((call) => call.community)).toEqual(["north"]);
+  expect(alertsTabOnly().getByRole("switch", { name: "Push Alerts" })).toBeTruthy();
+});
+
+test("with no community, a check that can't reach the server says so and can be tried again", async () => {
+  communities = [];
+  await open();
+  routes["GET /api/v1/session"] = () => {
+    throw new TypeError("Network request failed");
+  };
+  await pressHere("Check Again");
+  expect(alertsTabOnly().getByRole("header", { name: t("youAreOffline") })).toBeTruthy();
+  delete routes["GET /api/v1/session"];
+  communities = [community("north", "North Band")];
+  await pressHere("Try Again");
+  expect(alertsTabOnly().queryByRole("header", { name: t("youAreOffline") })).toBeNull();
+  expect(alertsTabOnly().getByRole("switch", { name: "Push Alerts" })).toBeTruthy();
+});
+
 test("another community reads its own settings, and the last one's are dropped", async () => {
   server.recent = [{ type: "driver_offer", channel: "push", status: "accepted", at: AT }];
   await open();

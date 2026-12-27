@@ -1,14 +1,13 @@
-import { useCallback, useState } from "react";
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import { ApiError } from "../../api/problem";
 import { CommunitySwitcher } from "../../components/CommunitySwitcher";
 import { StateMessage, StateScreen } from "../../components/StateScreen";
 import { Busy, useColors } from "../../components/ui";
 import { eventWhen, useDashboard } from "../../home/dashboard";
 import { rideWhen } from "../../rides/format";
 import { useSession } from "../../session/SessionProvider";
+import { useCommunityCheck } from "../../session/useCommunityCheck";
 import { t } from "../../strings";
 import { communityColors } from "../../theme";
 
@@ -29,25 +28,6 @@ function Card({ title, lines }: { title: string; lines: (string | null)[] }) {
       )}
     </View>
   );
-}
-
-/** Asks for the session again, for a community joined or left since the app opened. */
-function useCommunityCheck() {
-  const { reload } = useSession();
-  const [checking, setChecking] = useState(false);
-  const [problem, setProblem] = useState<"offline" | "unavailable" | null>(null);
-  const check = useCallback(async () => {
-    setChecking(true);
-    try {
-      await reload();
-      setProblem(null);
-    } catch (error) {
-      setProblem(error instanceof ApiError && error.problem.code === "offline" ? "offline" : "unavailable");
-    } finally {
-      setChecking(false);
-    }
-  }, [reload]);
-  return { checking, problem, check: () => void check() };
 }
 
 export default function Home() {

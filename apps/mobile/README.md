@@ -4,7 +4,7 @@
 
 The native iPhone app for BandWagon, for parents, kids and drivers. Community admin stays on the website.
 
-**Status:** Phase 3. You can sign in with a passkey or with a code sent by email or text. Signed in, there are five tabs. Home shows the next event, your next ride and your open requests, and you can switch communities. Account has your phones, passkeys, trusted adults, the Face ID lock, your data and account deletion, About and Sign Out. On Rides a family asks for a ride and accepts a driver's offer, and on its Drive view a driver offers seats. Tapping a ride opens it, with the ride day buttons and the exact addresses. On Alerts you turn alerts on for this iPhone, send a test, choose what you get and see recent alerts. Ride Pass says it's coming later. There are no screenshots yet, because the app has not run on a real iPhone.
+**Status:** Phase 4. You can sign in with a passkey or with a code sent by email or text. Signed in, there are five tabs. Home shows the next event, your next ride and your open requests, and you can switch communities. Account has your phones, passkeys, trusted adults, the Face ID lock, your data and account deletion, About and Sign Out. On Rides a family asks for a ride and accepts a driver's offer, and on its Drive view a driver offers seats. Tapping a ride opens it, with the ride day buttons and the exact addresses. On Alerts you turn alerts on for this iPhone, send a test, choose what you get and see recent alerts. Ride Pass says it's coming later. There are no screenshots yet, because the app has not run on a real iPhone.
 
 ## Where Things Are
 
@@ -157,6 +157,8 @@ The screens are in `src/app/(app)/account/`, under the iPhone's own header with 
 - **The Settings.** `useAlertSettings()` in `src/alerts/useAlertSettings.ts` reads `GET /api/v1/alert-settings` for the community on screen each time the tab comes to the front, and drops it on a lock, a sign-out or another community. A tap sends only the switch it changed, one at a time, and the screen shows the server's answer. **Send a Test Alert** shows a refusal in the server's words.
 - **Out of Step.** When this iPhone wants alerts and the server says they're off, a load tells the server again once, reads once more, and otherwise says so with **Try Again**. That covers a real iPhone that has no token yet. The tab asks `canRegisterToken()` in `src/alerts/sync.ts` first and never asks Apple for a token itself.
 - **Waiting on Apple.** The tab never stays busy more than 10 seconds for a token.
+- **No Community.** The switch for this iPhone still works, and **Check Again** asks who you're in, as on Home (`src/session/useCommunityCheck.ts`).
+- **Trying It.** Alerts need a real iPhone, an Apple push key and the server settings. The [Phase 4 Test Run](../../docs/mobile/PHASE-4-TEST-RUN.md) goes through all of it.
 - **Recent Alerts.** `src/components/alerts/RecentAlerts.tsx` words each type, channel and status. A test fails when the website's router gains a type without words.
 - **An Alert While the App Is Open.** `src/alerts/incoming.ts` sets the library's handler as the file loads: banner and sound, no badge. `useIncomingAlerts()`, mounted once in `src/app/_layout.tsx`, then reads the rides again for the community on screen. It never moves to another screen or community. Locked or signed out, the banner shows and nothing is read.
 - **A Tap.** Only the alert's type (`t`) and community (`o`) are read, from the notification trigger's `payload`. On iOS, `content.data` is empty for our alerts. The tap is held in memory, the newest one only, until the app is signed in, unlocked and in front, and no screen is holding itself open. Invite a Trusted Adult does that with `useHoldOpen()` from `src/session/holding.ts`, while it sends and until its result is closed. Then the community is switched if need be and the screen opens, once. It's dropped after 5 minutes, on sign-out and when the account changes. Nothing from an alert is saved, logged or reported.
@@ -218,7 +220,7 @@ node --experimental-strip-types -e "import('./src/lib/api-v1/openapi.ts').then(m
 There is no Mac in the loop. Builds run on Expo's build service and land in TestFlight.
 
 - **First build:** follow the [Setup Guide](../../docs/mobile/SETUP-GUIDE.md).
-- **Trying it on staging:** follow the [Phase 2 Test Run](../../docs/mobile/PHASE-2-TEST-RUN.md), then the [Phase 3 Test Run](../../docs/mobile/PHASE-3-TEST-RUN.md) for rides. Both use a `staging` build, installed from TestFlight.
+- **Trying it on staging:** follow the [Phase 2 Test Run](../../docs/mobile/PHASE-2-TEST-RUN.md), then the [Phase 3 Test Run](../../docs/mobile/PHASE-3-TEST-RUN.md) for rides and the [Phase 4 Test Run](../../docs/mobile/PHASE-4-TEST-RUN.md) for alerts. All use a `staging` build, installed from TestFlight.
 - **Every build after that:** on GitHub, open **Actions**, pick **Mobile Build**, then **Run Workflow**. Pick the `production` or `staging` profile.
 
 ## House Rules
