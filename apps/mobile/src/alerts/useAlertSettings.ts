@@ -1,7 +1,7 @@
 // What the Alerts tab reads and changes: what this iPhone says about alerts, and the
 // person's settings on the server. Nothing is kept once the screen closes, and nothing
 // here asks for permission.
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useLoad } from "../account/useLoad";
 import { ApiError } from "../api/problem";
@@ -11,8 +11,8 @@ import { useSession } from "../session/SessionProvider";
 import { t } from "../strings";
 import { getAlertSettings, sendTestAlert, setAlertSettings } from "./api";
 import { alertPermission } from "./permission";
-import { alertsSwitchedOn, serverForgotToken } from "./sync";
-import { deviceToken, pushEnvironment } from "./token";
+import { alertsSwitchedOn, canRegisterToken, serverForgotToken } from "./sync";
+import { pushEnvironment } from "./token";
 
 /** With no network Apple can take forever, and no control may stay busy that long. */
 const APPLE_WAIT_MS = 10_000;
@@ -43,26 +43,23 @@ export async function readPhoneAlerts(): Promise<PhoneAlerts> {
   return { permission, on, canGet: (await pushEnvironment()) !== "unknown" };
 }
 
-/** Why the server still says alerts are off for a phone that wants them. */
-type Trouble = "slow" | "noToken" | "notArriving" | null;
+/** `slow` is true when Apple didn't answer in time while the server was being told again. */
+type Read = AlertSettingsResponse & { slow: boolean };
 
-export type AlertSettingsData = AlertSettingsResponse & { trouble: Trouble };
+/** `turn` says which time the phone's alerts were last turned on this was read after. */
+export type AlertSettingsData = Read & { turn: number };
 
 /**
  * One load. If this iPhone wants alerts and the server says they're off, the server is
  * told again, once, and read once more. So it can never go round in a loop.
  */
-async function read(communityId: string): Promise<AlertSettingsData> {
+async function read(communityId: string): Promise<Read> {
   const first = await getAlertSettings(communityId);
   const phone = await readPhoneAlerts().catch(() => null);
-  const wanted = phone?.permission === "allowed" && phone.on && phone.canGet;
-  if (!wanted || first.thisPhone.alertsOn) return { ...first, trouble: null };
-  if (!(await within(serverForgotToken()))) return { ...first, trouble: "slow" };
-  const again = await getAlertSettings(communityId);
-  if (again.thisPhone.alertsOn) return { ...again, trouble: null };
-  let token: string | null = null;
-  const answered = await within(deviceToken().then((given) => (token = given)));
-  return { ...again, trouble: answered && token === null ? "noToken" : "notArriving" };
+  const wanted = phone?.permission === "allowed" && phone.on && (await canRegisterToken());
+  if (!wanted || first.thisPhone.alertsOn) return { ...first, slow: false };
+  if (!(await within(serverForgotToken()))) return { ...first, slow: true };
+  return { ...(await getAlertSettings(communityId)), slow: false };
 }
 
 /** A refusal in the server's own words, which is also how a test alert says why. */
@@ -75,44 +72,69 @@ const serverWords = (error: unknown) => (error instanceof ApiError ? error.probl
  */
 export function useAlertSettings() {
   const { communityId } = useSession();
-  const source = useMemo(() => (communityId === null ? null : () => read(communityId)), [communityId]);
+  const [words, setWords] = useState<string | null>(null);
+  const [testSent, setTestSent] = useState(false);
+  const [turn, setTurn] = useState(0);
+  const turns = useRef(0);
+  /** Goes up with each write, so a read from before it doesn't take its words away. */
+  const writes = useRef(0);
+
+  /** Forgets what the last write said. */
+  const clear = useCallback(() => {
+    setWords(null);
+    setTestSent(false);
+  }, []);
+
+  const source = useMemo(
+    () =>
+      communityId === null
+        ? null
+        : async (): Promise<AlertSettingsData> => {
+            const asked = { turn: turns.current, writes: writes.current };
+            const answer = await read(communityId);
+            // Words from before an answer that worked are old news.
+            if (asked.writes === writes.current) clear();
+            return { ...answer, turn: asked.turn };
+          },
+    [communityId, clear],
+  );
   const { data, problem, loading, load, put } = useLoad<AlertSettingsData>(source, { onFocus: true });
   const failureWords = useFailureWords();
   const sending = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [words, setWords] = useState<string | null>(null);
-  const [testSent, setTestSent] = useState(false);
+  const drawn = useRef(true);
+  useEffect(() => {
+    drawn.current = true;
+    return () => {
+      drawn.current = false;
+    };
+  }, []);
 
   /** One write at a time, so a double tap sends one. */
   const write = async (call: () => Promise<void>) => {
     if (sending.current) return;
     sending.current = true;
+    writes.current += 1;
     setBusy(true);
-    setWords(null);
-    setTestSent(false);
+    clear();
     try {
       await call();
     } catch (error) {
+      // What the server has may have changed, such as when an answer was lost. Not once
+      // the screen is gone, when this would read for a community nobody is looking at.
+      if (drawn.current) await load();
+      // Said after that read, which would otherwise take the words away.
       setWords(failureWords(error, serverWords));
-      // What the server has may have changed, such as when an answer was lost.
-      await load();
     } finally {
       sending.current = false;
       setBusy(false);
     }
   };
 
-  /** Forgets what the last write said, for when something else has changed since. */
-  const clear = () => {
-    setWords(null);
-    setTestSent(false);
-  };
-
   const change = (patch: AlertSettingsBody) =>
     write(async () => {
-      if (communityId === null) return;
-      const answer = await setAlertSettings(patch, communityId);
-      put({ ...answer, trouble: answer.thisPhone.alertsOn ? null : (data?.trouble ?? null) });
+      if (communityId === null || !data) return;
+      put({ ...(await setAlertSettings(patch, communityId)), slow: data.slow, turn: data.turn });
     });
 
   const test = () =>
@@ -121,7 +143,15 @@ export function useAlertSettings() {
       setTestSent(true);
     });
 
+  /** Call when the phone's alerts have just been turned on, so no earlier answer speaks for them. */
+  const forget = useCallback(() => {
+    turns.current += 1;
+    setTurn(turns.current);
+  }, []);
+
+  /** What the latest answer said of this phone. Null until one has, since it was last turned on. */
+  const serverSaysOn = data && data.turn === turn ? data.thisPhone.alertsOn : null;
   const state = problem ?? (loading ? "loading" : "ready");
   const refresh = useCallback(() => load(), [load]);
-  return { data, state, refresh, change, test, testSent, busy, words, clear };
+  return { data, state, serverSaysOn, refresh, forget, change, test, testSent, busy, words, clear };
 }

@@ -17,8 +17,12 @@ import { useFailureWords } from "../../reporting/useFailureWords";
 import { useSession } from "../../session/SessionProvider";
 import { t } from "../../strings";
 
+const wantsAlerts = (phone: PhoneAlerts | null) => phone?.permission === "allowed" && phone.on;
+
+type Server = Pick<ReturnType<typeof useAlertSettings>, "refresh" | "forget" | "clear">;
+
 /** What this iPhone says, and the two things the person can do about it here. */
-function usePhone(refresh: () => Promise<void>, onAct: () => void) {
+function usePhone({ refresh, forget, clear }: Server) {
   const failureWords = useFailureWords();
   // Held in a ref, so a new function on each draw doesn't start the reading again.
   const explain = useRef(failureWords);
@@ -27,57 +31,86 @@ function usePhone(refresh: () => Promise<void>, onAct: () => void) {
   const [unread, setUnread] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
+  /** True while alerts are being turned on. */
+  const [turningOn, setTurningOn] = useState(false);
+  /** What the last reading said, to notice alerts becoming wanted. */
+  const last = useRef<PhoneAlerts | null>(null);
   const acting = useRef(false);
   const reads = useRef(0);
 
+  /** True when this reading is the first to find alerts wanted again. */
   const look = useCallback(async () => {
     const mine = ++reads.current;
     try {
       const next = await readPhoneAlerts();
-      if (mine !== reads.current) return;
+      if (mine !== reads.current) return false;
+      const became = last.current !== null && !wantsAlerts(last.current) && wantsAlerts(next);
+      last.current = next;
       setPhone(next);
       setUnread(null);
+      return became;
     } catch (error) {
-      if (mine !== reads.current) return;
+      if (mine !== reads.current) return false;
       setPhone(null);
       setUnread(explain.current(error));
+      return false;
     }
   }, []);
 
-  // The person may have been to iOS Settings.
+  // The person may have been to iOS Settings. What was said before they left goes.
   useFocusEffect(
     useCallback(() => {
-      void look();
-      const front = AppState.addEventListener("change", (state) => {
-        if (state !== "active") return;
+      const forgetWords = () => {
         setFailed(null);
-        void look();
+        clear();
+      };
+      const readAgain = async () => {
+        if (await look()) forget();
+        await refresh();
+      };
+      // The settings are loaded on focus already, unless the phone has changed since.
+      void look().then((became) => {
+        if (!became) return;
+        forget();
         void refresh();
       });
-      return () => front.remove();
-    }, [look, refresh]),
+      const front = AppState.addEventListener("change", (state) => {
+        if (state !== "active") return;
+        forgetWords();
+        void readAgain();
+      });
+      return () => {
+        front.remove();
+        forgetWords();
+      };
+    }, [look, refresh, forget, clear]),
   );
 
   const run = async (work: () => Promise<void>) => {
     if (acting.current) return;
     acting.current = true;
+    const wanted = wantsAlerts(last.current);
     setWorking(true);
     setFailed(null);
-    onAct();
+    clear();
     try {
       await work();
     } catch (error) {
       setFailed(explain.current(error));
     }
     await look();
+    // What was read before alerts were turned on says nothing about them now.
+    if (!wanted && wantsAlerts(last.current)) forget();
     // Not waited for, so the controls are free again. It's loading from here on.
     void refresh();
     acting.current = false;
+    setTurningOn(false);
     setWorking(false);
   };
 
   const turnOn = () =>
     run(async () => {
+      setTurningOn(true);
       const answer = await askForAlerts();
       // What the person said shows at once, while Apple is still asked for a token.
       await look();
@@ -87,22 +120,33 @@ function usePhone(refresh: () => Promise<void>, onAct: () => void) {
 
   const flip = (on: boolean) =>
     run(async () => {
-      if (!(await within(switchAlerts(on))) && on) setFailed(t("alertsNotTurnedOn"));
+      setTurningOn(on);
+      const done = within(switchAlerts(on));
+      // Handled below. This only keeps it from counting as unhandled meanwhile.
+      done.catch(() => {});
+      // The switch has moved already, and Apple may take a while yet.
+      await look();
+      if (!(await done) && on) setFailed(t("alertsNotTurnedOn"));
     });
 
-  const tryAgain = () => {
+  const tryAgain = async () => {
     setFailed(null);
-    void look();
-    void refresh();
+    clear();
+    if (await look()) forget();
+    await refresh();
   };
 
-  return { phone, unread, failed, working, turnOn, flip, tryAgain };
+  /** For once the server says alerts are on, when saying they couldn't be is wrong. */
+  const turnedOn = useCallback(() => setFailed((said) => (said === t("alertsNotTurnedOn") ? null : said)), []);
+
+  return { phone, unread, failed, working, turningOn, turnOn, flip, tryAgain, turnedOn };
 }
 
 function AlertsTab() {
   const { communityId } = useSession();
-  const { data, state, refresh, change, test, testSent, busy, words, clear } = useAlertSettings();
-  const { phone, unread, failed, working, turnOn, flip, tryAgain } = usePhone(refresh, clear);
+  const settings = useAlertSettings();
+  const { data, state, serverSaysOn, refresh, change, test, testSent, busy, words } = settings;
+  const { phone, unread, failed, working, turningOn, turnOn, flip, tryAgain, turnedOn } = usePhone(settings);
   const failureWords = useFailureWords();
 
   useEffect(() => {
@@ -112,17 +156,33 @@ function AlertsTab() {
   const openSettings = () => void Linking.openSettings().catch((error) => Alert.alert(failureWords(error)));
 
   const allowed = phone?.permission === "allowed" ? phone : null;
-  const noDevice = Boolean(allowed?.on) && (!allowed?.canGet || data?.trouble === "noToken");
-  // Only once it has settled, or what was read before a change would show for a moment.
-  const notArriving = Boolean(allowed?.on) && !noDevice && !working && state === "ready" && data?.thisPhone.alertsOn === false;
-  const title = !allowed?.on ? "alertsOffTitle" : notArriving ? "alertsNotArriving" : "alertsOnTitle";
+  const noDevice = Boolean(allowed?.on) && !allowed?.canGet;
+  // Only the server can say alerts are on. While they're being turned on, nothing it said counts.
+  const verdict = turningOn ? null : serverSaysOn;
+  const notArriving = Boolean(allowed?.on) && !noDevice && verdict === false;
+  const checking = turningOn || (communityId !== null && state === "loading");
+  // With no answer and none on the way, such as offline, there's nothing to claim.
+  const title = !allowed?.on
+    ? "alertsOffTitle"
+    : verdict === true
+      ? "alertsOnTitle"
+      : verdict === false
+        ? "alertsNotArriving"
+        : checking
+          ? "alertsChecking"
+          : null;
+  useEffect(() => {
+    if (verdict === true) turnedOn();
+  }, [verdict, failed, turnedOn]);
+  const outOfDate = failed === t("alertsNotTurnedOn") && verdict === true;
+  const slow = notArriving && data?.slow && state === "ready";
 
   return (
     <Screen testID="alerts-scroll" top>
       {unread ? (
         <>
           <ErrorText message={unread} />
-          <Button label={t("tryAgain")} onPress={tryAgain} />
+          <Button label={t("tryAgain")} onPress={() => void tryAgain()} />
         </>
       ) : null}
       {/* No spinner for reading the phone: a tab nobody has opened would spin for ever. */}
@@ -136,21 +196,23 @@ function AlertsTab() {
           onOpenSettings={openSettings}
         />
       ) : null}
-      <ErrorText message={failed ?? (notArriving && data?.trouble === "slow" ? t("alertsNotTurnedOn") : null)} />
+      <ErrorText message={(outOfDate ? null : failed) ?? (slow ? t("alertsNotTurnedOn") : null)} />
       {allowed ? (
         <>
           {noDevice ? (
             <Title>{t("alertsNoDevice")}</Title>
           ) : (
             <>
-              <Title>{t(title)}</Title>
+              {title ? <Title>{t(title)}</Title> : null}
               <SwitchRow
                 label={t("alertsThisPhone")}
                 on={allowed.on}
                 onPress={() => void flip(!allowed.on)}
                 disabled={working}
               />
-              {notArriving ? <Button label={t("tryAgain")} onPress={tryAgain} disabled={working} /> : null}
+              {notArriving ? (
+                <Button label={t("tryAgain")} onPress={() => void tryAgain()} disabled={working || state === "loading"} />
+              ) : null}
               {allowed.on && data?.serverReady ? (
                 <Button label={t("sendTestAlert")} onPress={() => void test()} disabled={busy || working} />
               ) : null}
@@ -160,7 +222,7 @@ function AlertsTab() {
           <ErrorText message={words} />
           {communityId === null ? <StateMessage kind="empty" /> : null}
           {state === "offline" || state === "unavailable" ? (
-            <StateMessage kind={state} onRetry={() => void refresh()} />
+            <StateMessage kind={state} onRetry={() => void tryAgain()} />
           ) : (
             <Busy busy={communityId !== null && state === "loading"} />
           )}

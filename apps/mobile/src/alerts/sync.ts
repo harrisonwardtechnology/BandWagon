@@ -97,6 +97,18 @@ async function check(given?: string): Promise<void> {
 export const syncAlerts = () => check();
 
 /**
+ * Whether this phone could register a token right now, under the same guards as a check:
+ * signed in and not locked, the sign-in not ending, and a build Apple can reach. It asks
+ * Apple for nothing, so it never makes iOS take alerts again.
+ */
+export async function canRegisterToken(): Promise<boolean> {
+  const about = session;
+  if (!sessionUsable() || about.signingOut) return false;
+  const environment = await pushEnvironment();
+  return environment !== "unknown" && about === session && !about.signingOut;
+}
+
+/**
  * Call when the server says alerts are off for this phone and the app thought they were
  * on, for example because Apple called the token dead. Forgets what was last sent and
  * checks again. Once for each answer from the server, never in a loop.

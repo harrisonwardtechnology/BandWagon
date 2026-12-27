@@ -423,6 +423,16 @@ test("Alerts on a device that can't have them", async () => {
   sweep();
 });
 
+test("Alerts while the settings are still loading", async () => {
+  iphone.permission = "granted";
+  const answering = global.fetch;
+  global.fetch = jest.fn((url: string, init?: RequestInit) =>
+    url.endsWith("/api/v1/alert-settings") ? new Promise<Response>(() => {}) : answering(url, init),
+  ) as unknown as typeof fetch;
+  await alertsTab(t("alertsChecking"));
+  sweep();
+});
+
 test.each([
   ["youAreOffline", offline],
   ["notAvailable", unavailable],

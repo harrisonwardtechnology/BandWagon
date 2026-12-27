@@ -7,6 +7,7 @@ import { AccessibilityInfo, Alert, AppState, Linking } from "react-native";
 
 import type { AlertSettingsResponse } from "../src/api/types";
 import { alertChannelWords, alertStatusWords, alertTypeWords } from "../src/components/alerts/RecentAlerts";
+import { canRegisterToken, turnOffAlertsForSignOut } from "../src/alerts/sync";
 import { dateAndTime } from "../src/rides/format";
 import { t } from "../src/strings";
 import { application, iphone, notifications, TOKEN } from "../test-support/notifications";
@@ -336,10 +337,8 @@ test("Alerts on This iPhone off forgets the token, and on registers it again", a
 });
 
 test("switching on with an Apple that never answers gives up after 10 seconds", async () => {
-  mockStore.set(ALERTS_OFF, "yes");
   await open();
-  // A sign-in clears the switch, so switch it off here.
-  if (checked("Alerts on This iPhone")) await flip("Alerts on This iPhone");
+  await flip("Alerts on This iPhone");
   notifications.getDevicePushTokenAsync.mockImplementation(tokenHang);
   await flip("Alerts on This iPhone");
   await after(10_100);
@@ -441,11 +440,34 @@ test("a simulator says alerts aren't available, with the settings still there", 
   expect(made("PUT", PUSH_TOKEN)).toEqual([]);
 });
 
-test("a phone Apple gives no token says the same", async () => {
-  iphone.tokenError = new Error("no entitlement");
+test("a real iPhone with no token yet keeps its switch and offers Try Again", async () => {
+  iphone.tokenError = new Error("Apple is having a moment");
   await open();
-  expect(header("Alerts Are Not Available on This Device")).toBeTruthy();
-  expect(screen.getByRole("switch", { name: "Push Alerts" })).toBeTruthy();
+  expect(header("This iPhone Is Not Getting Alerts Yet")).toBeTruthy();
+  expect(header("Alerts Are Not Available on This Device")).toBeNull();
+  expect(screen.getByRole("switch", { name: "Alerts on This iPhone" })).toBeTruthy();
+  iphone.tokenError = null;
+  await press("Try Again");
+  expect(header("Alerts Are On for This iPhone")).toBeTruthy();
+});
+
+test("whether a token can be registered follows the sync's guards, and asks Apple for nothing", async () => {
+  await open();
+  notifications.getDevicePushTokenAsync.mockClear();
+  expect(await canRegisterToken()).toBe(true);
+  iphone.environment = null;
+  iphone.releaseType = application.ApplicationReleaseType.SIMULATOR;
+  expect(await canRegisterToken()).toBe(false);
+  iphone.environment = "production";
+  await act(async () => void turnOffAlertsForSignOut());
+  expect(await canRegisterToken()).toBe(false);
+  expect(notifications.getDevicePushTokenAsync).not.toHaveBeenCalled();
+});
+
+test("the tab never asks Apple for a token itself", () => {
+  for (const file of ["../src/alerts/useAlertSettings.ts", "../src/app/(app)/alerts.tsx"]) {
+    expect(readFileSync(join(__dirname, file), "utf8")).not.toMatch(/\bdeviceToken\b/);
+  }
 });
 
 // ---- The Phone and the Server Disagree ----
@@ -487,6 +509,210 @@ test("telling it again gives up after 10 seconds when Apple never answers", asyn
   await after(10_100);
   expect(words("Alerts Could Not Be Turned On. Try Again.")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Try Again" }).props.accessibilityState.disabled).toBe(false);
+});
+
+// ---- What the Title May Claim ----
+
+const ON = "Alerts Are On for This iPhone";
+const CHECKING = "Checking Alerts on This iPhone";
+const NOT_YET = "This iPhone Is Not Getting Alerts Yet";
+const NOT_TURNED_ON = "Alerts Could Not Be Turned On. Try Again.";
+
+/** Holds every read of the settings until it's let go. */
+function holdReads() {
+  const held: (() => void)[] = [];
+  routes[`GET ${SETTINGS}`] = () => new Promise<Reply>((resolve) => held.push(() => resolve(settingsAnswer())));
+  return async () => {
+    delete routes[`GET ${SETTINGS}`];
+    await act(async () => held.splice(0).forEach((letGo) => letGo()));
+    await settle();
+  };
+}
+
+test("until the first answer the title is neutral", async () => {
+  const letGo = holdReads();
+  await open();
+  expect(header(CHECKING)).toBeTruthy();
+  expect(header(ON)).toBeNull();
+  await letGo();
+  expect(header(ON)).toBeTruthy();
+  expect(header(CHECKING)).toBeNull();
+});
+
+test("Try Again never shows On while the answer is still off", async () => {
+  server.keepsTokens = false;
+  await open();
+  const letGo = holdReads();
+  await press("Try Again");
+  expect(header(NOT_YET)).toBeTruthy();
+  expect(header(ON)).toBeNull();
+  await letGo();
+  expect(header(NOT_YET)).toBeTruthy();
+  expect(header(ON)).toBeNull();
+});
+
+test("a reload after On keeps the title", async () => {
+  await open();
+  const letGo = holdReads();
+  await change("active");
+  await settle();
+  expect(header(ON)).toBeTruthy();
+  await letGo();
+});
+
+test("after Turn On Alerts the title is neutral until the server says on", async () => {
+  iphone.permission = "undetermined";
+  notifications.getDevicePushTokenAsync.mockImplementation(tokenHang);
+  await open();
+  await press("Turn On Alerts");
+  expect(header(CHECKING)).toBeTruthy();
+  expect(header(ON)).toBeNull();
+  await after(10_100);
+  // The load that follows is still asking Apple.
+  expect(header(CHECKING)).toBeTruthy();
+  expect(header(ON)).toBeNull();
+  await after(10_100);
+  expect(header(NOT_YET)).toBeTruthy();
+  expect(header(ON)).toBeNull();
+});
+
+test("switching on shows a neutral title until the server says on", async () => {
+  await open();
+  await flip("Alerts on This iPhone");
+  const letGo = holdReads();
+  await flip("Alerts on This iPhone");
+  expect(header(CHECKING)).toBeTruthy();
+  expect(header(ON)).toBeNull();
+  expect(header(NOT_YET)).toBeNull();
+  await letGo();
+  expect(header(ON)).toBeTruthy();
+});
+
+test("switching on with Apple slow is neutral while it waits", async () => {
+  await open();
+  await flip("Alerts on This iPhone");
+  notifications.getDevicePushTokenAsync.mockImplementation(tokenHang);
+  await flip("Alerts on This iPhone");
+  expect(header(CHECKING)).toBeTruthy();
+  expect(header(ON)).toBeNull();
+});
+
+test("Could Not Be Turned On goes once alerts did turn on", async () => {
+  iphone.permission = "undetermined";
+  // Apple answers 12 seconds after the first time it's asked.
+  let apple: Promise<void> | undefined;
+  notifications.getDevicePushTokenAsync.mockImplementation(async () => {
+    apple ??= new Promise((resolve) => setTimeout(resolve, 12_000));
+    await apple;
+    return appleToken();
+  });
+  await open();
+  await press("Turn On Alerts");
+  await after(10_100);
+  expect(words(NOT_TURNED_ON)).toBeTruthy();
+  await after(3_000);
+  expect(header(ON)).toBeTruthy();
+  expect(words(NOT_TURNED_ON)).toBeNull();
+});
+
+// ---- Old Words ----
+
+const SENT = "Sent. It Should Arrive in a Moment.";
+const REFUSAL = "Too Many Changes. Wait a Minute.";
+const leaveAndReturn = async () => {
+  await act(async () => router.navigate("/home" as never));
+  await settle();
+  await act(async () => router.navigate("/alerts" as never));
+  await settle();
+};
+const foreground = async () => {
+  await change("active");
+  await settle();
+};
+
+test.each([
+  ["another tab", leaveAndReturn],
+  ["the background", foreground],
+])("what was said goes after %s", async (_name, away) => {
+  await open();
+  await press("Send a Test Alert");
+  expect(words(SENT)).toBeTruthy();
+  await away();
+  expect(words(SENT)).toBeNull();
+  routes[`PUT ${SETTINGS}`] = () => problem(429, "too_many_requests", REFUSAL);
+  await flip("Email");
+  expect(words(REFUSAL)).toBeTruthy();
+  await away();
+  expect(words(REFUSAL)).toBeNull();
+});
+
+test("an old refusal goes once a load works", async () => {
+  await open();
+  routes[`PUT ${SETTINGS}`] = () => problem(503, "unavailable", REFUSAL);
+  routes[`GET ${SETTINGS}`] = () => problem(503, "unavailable", "Not open.");
+  await flip("Email");
+  expect(words(REFUSAL)).toBeTruthy();
+  delete routes[`GET ${SETTINGS}`];
+  await press("Try Again");
+  expect(words(REFUSAL)).toBeNull();
+});
+
+// ---- A Write That's Still Out ----
+
+/** Holds one write, to answer it with a refusal later. */
+function holdWrite(route: string) {
+  let letGo = () => {};
+  routes[route] = () => new Promise<Reply>((resolve) => (letGo = () => resolve(problem(403, "not_allowed", "Too Late."))));
+  return async () => {
+    delete routes[route];
+    await act(async () => letGo());
+    await settle();
+  };
+}
+
+const WRITES = [
+  ["a switch", `PUT ${SETTINGS}`, () => flip("Email")],
+  ["a test alert", `POST ${TEST}`, () => press("Send a Test Alert")],
+] as const;
+
+test.each(WRITES)("another community hears nothing of %s still out for the last one", async (_name, route, start) => {
+  await open();
+  const answer = holdWrite(route);
+  await start();
+  await act(async () => router.navigate("/home" as never));
+  await press("North Band");
+  await press("South Team");
+  await act(async () => router.navigate("/alerts" as never));
+  await settle();
+  await answer();
+  expect(screen.queryByText("Too Late.", { includeHiddenElements: true })).toBeNull();
+  expect(words(SENT)).toBeNull();
+  expect(screen.getByRole("switch", { name: "Email" }).props.accessibilityState.disabled).toBe(false);
+  expect(made("GET", SETTINGS).at(-1)!.community).toBe("south");
+});
+
+test.each(WRITES)("after a lock, nothing is said of %s that was still out", async (_name, route, start) => {
+  mockStore.set("bandwagon.faceIdLock", "on");
+  const { authenticateAsync } = jest.requireMock("expo-local-authentication");
+  let now = 1_000_000;
+  const app = await renderRouter("./src/app");
+  await settle();
+  await act(async () => router.navigate("/alerts" as never));
+  await settle();
+  jest.spyOn(Date, "now").mockImplementation(() => now);
+  const answer = holdWrite(route);
+  await start();
+  authenticateAsync.mockResolvedValueOnce({ success: false });
+  await change("background");
+  now += 61_000;
+  await change("active");
+  await settle();
+  await press(t("tryAgain"));
+  await answer();
+  expect(screen.queryByText("Too Late.", { includeHiddenElements: true })).toBeNull();
+  expect(words(SENT)).toBeNull();
+  expect(screen.getByRole("switch", { name: "Email" }).props.accessibilityState.disabled).toBe(false);
+  await app.unmount();
 });
 
 // ---- Recent Alerts ----
@@ -551,7 +777,9 @@ test("a list that can't load offers Try Again", async () => {
 test("with no community the phone's own switch still works", async () => {
   communities = [];
   await open();
-  expect(header("Alerts Are On for This iPhone")).toBeTruthy();
+  expect(checked("Alerts on This iPhone")).toBe(true);
+  expect(header("Alerts Are On for This iPhone")).toBeNull();
+  expect(header("Checking Alerts on This iPhone")).toBeNull();
   const tab = within(screen.getByTestId("alerts-scroll"));
   expect(tab.getByRole("header", { name: t("noCommunities") })).toBeTruthy();
   expect(made("GET", SETTINGS)).toEqual([]);

@@ -240,6 +240,7 @@ export const strings = {
   openSettings: "Open Settings",
   alertsOnTitle: "Alerts Are On for This iPhone",
   alertsOffTitle: "Alerts Are Off for This iPhone",
+  alertsChecking: "Checking Alerts on This iPhone",
   alertsNotArriving: "This iPhone Is Not Getting Alerts Yet",
   alertsNoDevice: "Alerts Are Not Available on This Device",
   alertsThisPhone: "Alerts on This iPhone",
