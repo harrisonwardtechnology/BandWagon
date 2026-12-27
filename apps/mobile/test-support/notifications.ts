@@ -29,6 +29,8 @@ const start = {
   environment: "production" as Application.PushNotificationServiceEnvironment,
   /** Application.ApplicationReleaseType: 1 is a simulator, 5 is TestFlight or the App Store. */
   releaseType: 5 as number,
+  /** Whether iOS takes alerts from Apple for this app. Asking for the token turns it on. */
+  registered: false,
   /** The tap that opened the app, for a cold start. */
   lastResponse: null as Notifications.NotificationResponse | null,
 };
@@ -81,9 +83,13 @@ export const notifications = {
   // Like the real one, every answer from Apple also goes to the listeners.
   getDevicePushTokenAsync: jest.fn(async () => {
     if (iphone.tokenError) throw iphone.tokenError;
+    iphone.registered = true;
     const token = { type: "ios" as const, data: iphone.token as string };
     queueMicrotask(() => listeners.token.forEach((listener) => listener(token)));
     return token;
+  }),
+  unregisterForNotificationsAsync: jest.fn(async () => {
+    iphone.registered = false;
   }),
   addPushTokenListener: jest.fn(listen(listeners.token)),
   addNotificationReceivedListener: jest.fn(listen(listeners.received)),

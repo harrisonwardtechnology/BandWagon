@@ -4,6 +4,8 @@ import { AppState } from "react-native";
 
 import { removeExport } from "../account/export";
 import { turnOffAlertsForSignOut } from "../alerts/sync";
+import { stopAlertsHere } from "../alerts/token";
+import { request } from "../api/client";
 import { ApiError } from "../api/problem";
 import type { Account, Community, SessionResponse } from "../api/types";
 import { clearIfFreshInstall } from "./freshInstall";
@@ -70,6 +72,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const leftAt = useRef<number | null>(null);
 
   const showSignedOut = useCallback(() => {
+    // Every way a sign-in ends on this phone comes through here, some with nothing said to the server.
+    void stopAlertsHere();
     latest.current += 1;
     setSessionUsable(false);
     endSessionPass();
@@ -175,11 +179,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const signOut = async () => {
     const mine = ++latest.current;
-    const token = await readToken().catch(() => null);
+    const token = await readToken().catch(readToken).catch(() => null);
     // While the token still works. It takes 5 seconds at most and never fails.
     await turnOffAlertsForSignOut();
     // The phone signs out whether or not the server hears about it.
-    await sessionRequest("/api/v1/session", { method: "DELETE" }).catch(() => {});
+    // It names the token read above, because somebody else may have signed in by now.
+    if (token) await request("/api/v1/session", { method: "DELETE", token }).catch(() => {});
 
     let cleared = true;
     let failure: unknown = null;

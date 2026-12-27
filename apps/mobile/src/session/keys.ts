@@ -4,6 +4,7 @@ export const KEYS = {
   sessionToken: "bandwagon.sessionToken",
   lastCommunity: "bandwagon.lastCommunityId",
   faceIdLock: "bandwagon.faceIdLock",
+  alertsOff: "bandwagon.alertsOff",
   pendingCode: "bandwagon.pendingCode",
   attestKey: "bandwagon.attestKeyId",
   attestPendingKey: "bandwagon.attestPendingKeyId",

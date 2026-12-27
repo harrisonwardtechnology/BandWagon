@@ -1,4 +1,5 @@
-// What the phone keeps about a sign-in (the token and the last community picked),
+// What the phone keeps about a sign-in (the token, the last community picked and
+// whether alerts are switched off here),
 // and the one way to make a signed-in request.
 import * as SecureStore from "expo-secure-store";
 
@@ -22,10 +23,30 @@ const save = (name: KeychainKey, value: string) =>
   );
 
 /**
+ * The switch goes with the sign-in it was set in, so the next person starts with alerts
+ * on. If the Keychain keeps it, the next sign-in tries again. Call inside inTurn().
+ */
+async function forgetAlertsOff() {
+  try {
+    if ((await SecureStore.getItemAsync(KEYS.alertsOff)) !== null) await SecureStore.deleteItemAsync(KEYS.alertsOff);
+  } catch {
+    // Never in the way of signing in or out.
+  }
+}
+
+/**
  * Removes the token, trying the delete twice and then blanking it, which reads as
  * no token. Throws only if the Keychain refuses all three. Call inside inTurn().
  */
 async function removeToken() {
+  try {
+    await removeTokenItself();
+  } finally {
+    await forgetAlertsOff();
+  }
+}
+
+async function removeTokenItself() {
   const remove = () => SecureStore.deleteItemAsync(KEYS.sessionToken);
   await remove()
     .catch(remove)
@@ -34,7 +55,10 @@ async function removeToken() {
     );
 }
 
-export const saveToken = (token: string) => save(KEYS.sessionToken, token);
+export const saveToken = (token: string) => {
+  void inTurn(forgetAlertsOff);
+  return save(KEYS.sessionToken, token);
+};
 export const readToken = () => inTurn(() => SecureStore.getItemAsync(KEYS.sessionToken));
 export const clearToken = () => inTurn(removeToken);
 
@@ -49,6 +73,11 @@ export function clearTokenIfCurrent(token: string): Promise<boolean> {
 
 export const saveLastCommunity = (id: string) => save(KEYS.lastCommunity, id);
 export const readLastCommunity = () => inTurn(() => SecureStore.getItemAsync(KEYS.lastCommunity));
+
+/** Whether the person switched alerts off on this iPhone. Kept until the sign-in ends. */
+export const readAlertsOff = () => inTurn(async () => (await SecureStore.getItemAsync(KEYS.alertsOff)) !== null);
+export const saveAlertsOff = (off: boolean) =>
+  off ? save(KEYS.alertsOff, "yes") : inTurn(() => SecureStore.deleteItemAsync(KEYS.alertsOff));
 
 let passesEnded = 0;
 

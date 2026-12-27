@@ -28,6 +28,18 @@ export async function deviceToken(): Promise<string | null> {
 }
 
 /**
+ * Tells iOS to take no more alerts from Apple for this app, whatever the server still
+ * has. It needs no network and never rejects. The next deviceToken() starts them again.
+ */
+export async function stopAlertsHere(): Promise<void> {
+  try {
+    await Notifications.unregisterForNotificationsAsync();
+  } catch {
+    // Nothing more the phone can do, and signing out goes on.
+  }
+}
+
+/**
  * Calls `listener` with each token Apple hands over, which includes the answer to every
  * deviceToken(). So never call deviceToken() in it. Returns how to stop.
  */

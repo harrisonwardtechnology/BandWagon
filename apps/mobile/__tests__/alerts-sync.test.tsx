@@ -6,11 +6,12 @@ import type { ReactNode } from "react";
 import { AppState } from "react-native";
 
 import { alertPermission, askForAlerts } from "../src/alerts/permission";
-import { alertsSwitchedOn, switchAlerts, useAlertSync } from "../src/alerts/sync";
+import { alertsSwitchedOn, serverForgotToken, switchAlerts, syncAlerts, useAlertSync } from "../src/alerts/sync";
 import { deviceToken, pushEnvironment } from "../src/alerts/token";
 import RootLayout from "../src/app/_layout";
 import { SessionProvider, useSession } from "../src/session/SessionProvider";
 import openapi from "./fixtures/openapi.json";
+import { setSessionUsable } from "../src/session/store";
 import { application, iphone, notifications, OTHER_TOKEN, TOKEN } from "../test-support/notifications";
 
 const mockStore = new Map<string, string>();
@@ -36,16 +37,23 @@ jest.mock("@expo/app-integrity", () => ({ isSupported: true }));
 jest.mock("../src/reporting/report", () => ({ report: jest.fn() }));
 
 const report = jest.requireMock("../src/reporting/report").report as jest.Mock;
-const secureStore = jest.requireMock("expo-secure-store") as { setItemAsync: jest.Mock };
+const secureStore = jest.requireMock("expo-secure-store") as {
+  getItemAsync: jest.Mock;
+  setItemAsync: jest.Mock;
+  deleteItemAsync: jest.Mock;
+};
 
 const PUSH_TOKEN = "/api/v1/devices/current/push-token";
 const SESSION_TOKEN = "bandwagon.sessionToken";
+const ALERTS_OFF = "bandwagon.alertsOff";
 
 type Sent = { method: string; path: string; body: unknown; bearer: string };
 type Reply = { status: number; body: unknown };
 let sent: Sent[] = [];
 /** The server's answer about the push token. */
 let answer: (call: Sent) => Reply | Promise<Reply>;
+/** The server's answer about everything else. */
+let other: (call: Sent) => Reply | Promise<Reply>;
 let listeners: Set<(state: string) => void>;
 let now: number;
 
@@ -63,6 +71,8 @@ const SESSION = {
 };
 const done = (): Reply => ({ status: 200, body: { device: {} } });
 const failed = (): Reply => ({ status: 503, body: { error: { code: "unavailable", message: "Not open." } } });
+const refused = (): Reply => ({ status: 401, body: { error: { code: "not_signed_in", message: "Sign in to keep going." } } });
+const noNetwork = () => Promise.reject(new TypeError("Network request failed"));
 const forever = () => new Promise<Reply>(() => {});
 
 const consoleSpies = () =>
@@ -78,6 +88,7 @@ beforeEach(() => {
   mockStore.set(SESSION_TOKEN, "session-1");
   sent = [];
   answer = done;
+  other = () => ({ status: 200, body: SESSION });
   now = 1_000_000;
   jest.spyOn(Date, "now").mockImplementation(() => now);
   listeners = new Set();
@@ -93,7 +104,7 @@ beforeEach(() => {
       bearer: init.headers.authorization,
     };
     sent.push(call);
-    const reply = call.path === PUSH_TOKEN ? await answer(call) : { status: 200, body: SESSION };
+    const reply = call.path === PUSH_TOKEN ? await answer(call) : await other(call);
     return {
       ok: reply.status < 400,
       status: reply.status,
@@ -304,14 +315,94 @@ test("a permission changed before a lock reaches the server after the unlock", a
 
 test("switched off here, the server has no token until it's switched on again", async () => {
   await app();
-  expect(alertsSwitchedOn()).toBe(true);
+  expect(await alertsSwitchedOn()).toBe(true);
   await act(async () => switchAlerts(false));
-  expect(alertsSwitchedOn()).toBe(false);
+  expect(await alertsSwitchedOn()).toBe(false);
   await comeBack();
   await act(async () => iphone.newToken(OTHER_TOKEN));
   expect(told()).toEqual([on(), "DELETE"]);
   await act(async () => switchAlerts(true));
   expect(told()).toEqual([on(), "DELETE", on(OTHER_TOKEN)]);
+});
+
+test("switched off here, it's still off after the app starts again, and no token is sent", async () => {
+  const first = await app();
+  await act(async () => switchAlerts(false));
+  // One word, and nothing about the person or the phone.
+  expect(mockStore.get(ALERTS_OFF)).toBe("yes");
+  await first.unmount();
+  sent = [];
+
+  // Every module as it is at a new start. Only the Keychain is kept.
+  const fetchNow = global.fetch;
+  let store!: typeof import("../src/session/store");
+  let sync!: typeof import("../src/alerts/sync");
+  let phone!: typeof import("../test-support/notifications");
+  jest.isolateModules(() => {
+    phone = require("../test-support/notifications");
+    store = require("../src/session/store");
+    sync = require("../src/alerts/sync");
+  });
+  global.fetch = fetchNow;
+  phone.iphone.permission = "granted";
+  store.setSessionUsable(true);
+  await sync.syncAlerts();
+  expect(told()).toEqual(["DELETE"]);
+  expect(await sync.alertsSwitchedOn()).toBe(false);
+  expect(phone.notifications.getDevicePushTokenAsync).not.toHaveBeenCalled();
+  await sync.switchAlerts(true);
+  expect(mockStore.has(ALERTS_OFF)).toBe(false);
+  expect(told()).toEqual(["DELETE", on()]);
+});
+
+test("the session loading at a start leaves the switch off", async () => {
+  mockStore.set(ALERTS_OFF, "yes");
+  await app();
+  await comeBack();
+  expect(told()).toEqual(["DELETE"]);
+  expect(mockStore.get(ALERTS_OFF)).toBe("yes");
+});
+
+/** Holds or fails the Keychain's answer about the switch. */
+const readingSwitch = (read: () => Promise<string | null>) =>
+  secureStore.getItemAsync.mockImplementation(async (key: string) => (key === ALERTS_OFF ? read() : (mockStore.get(key) ?? null)));
+afterEach(() => secureStore.getItemAsync.mockImplementation(async (key: string) => mockStore.get(key) ?? null));
+
+test("nothing is sent before the switch has been read", async () => {
+  let read!: (value: string | null) => void;
+  readingSwitch(() => new Promise((resolve) => (read = resolve)));
+  await app();
+  expect(told()).toEqual([]);
+  await act(async () => read("yes"));
+  expect(told()).toEqual(["DELETE"]);
+});
+
+test("a switch that can't be read sends nothing, and is read again on coming back", async () => {
+  readingSwitch(() => Promise.reject(new Error("keychain")));
+  await app();
+  expect(told()).toEqual([]);
+  readingSwitch(async () => null);
+  await comeBack();
+  expect(told()).toEqual([on()]);
+});
+
+test("a switch that can't be saved still works for now, and says so", async () => {
+  await app();
+  secureStore.setItemAsync.mockRejectedValueOnce(new Error("keychain"));
+  await act(async () => {
+    await expect(switchAlerts(false)).rejects.toThrow("keychain");
+  });
+  await settle();
+  expect(told()).toEqual([on(), "DELETE"]);
+});
+
+test("a token the server forgot is sent again when the app is told", async () => {
+  await app();
+  await act(async () => syncAlerts());
+  expect(told()).toEqual([on()]);
+  await act(async () => serverForgotToken());
+  await comeBack();
+  expect(told()).toEqual([on(), on()]);
 });
 
 // ---- Signing Out ----
@@ -393,9 +484,11 @@ test("the next sign-in starts afresh: the token is sent again, and the switch is
   const { session } = await app();
   await act(async () => switchAlerts(false));
   await act(async () => session().signOut());
+  expect(mockStore.has(ALERTS_OFF)).toBe(false);
   sent = [];
   await act(async () => session().signIn("session-2"));
   await settle();
+  expect(await alertsSwitchedOn()).toBe(true);
   expect(told()).toEqual([on()]);
   expect(sent.at(-1)!.bearer).toBe("Bearer session-2");
 });
@@ -411,6 +504,155 @@ test("an answer for the last session doesn't count for the next", async () => {
   await settle();
   const puts = sent.filter((call) => call.method === "PUT");
   expect(puts.map((call) => call.bearer)).toEqual(["Bearer session-1", "Bearer session-2"]);
+});
+
+test("a switch the Keychain kept at sign-out is gone by the next sign-in", async () => {
+  const { session } = await app();
+  await act(async () => switchAlerts(false));
+  secureStore.deleteItemAsync.mockImplementation(async (key: string) => {
+    if (key === ALERTS_OFF) throw new Error("keychain");
+    mockStore.delete(key);
+  });
+  await act(async () => session().signOut());
+  expect(session().status).toBe("signedOut");
+  secureStore.deleteItemAsync.mockImplementation(async (key: string) => void mockStore.delete(key));
+  sent = [];
+  await act(async () => session().signIn("session-2"));
+  await settle();
+  expect(told()).toEqual([on()]);
+});
+
+test.each([
+  ["with no network", noNetwork],
+  ["with a server that refuses", failed],
+])("signing out %s stops iOS taking alerts, and the next sign-in starts them again", async (_why, failure) => {
+  const { session } = await app();
+  expect(iphone.registered).toBe(true);
+  answer = other = failure;
+  await act(async () => session().signOut());
+  expect(session().status).toBe("signedOut");
+  expect(iphone.registered).toBe(false);
+
+  answer = done;
+  other = () => ({ status: 200, body: SESSION });
+  sent = [];
+  await act(async () => session().signIn("session-2"));
+  await settle();
+  expect(iphone.registered).toBe(true);
+  expect(told()).toEqual([on()]);
+});
+
+test("signing out stops alerts at once, without waiting for the server", async () => {
+  const { session } = await app();
+  let finish!: (reply: Reply) => void;
+  answer = () => new Promise((resolve) => (finish = resolve));
+  let leaving!: Promise<void>;
+  await act(async () => {
+    leaving = session().signOut();
+  });
+  expect(session().status).toBe("signedIn");
+  expect(iphone.registered).toBe(false);
+  await act(async () => {
+    finish(done());
+    await leaving;
+  });
+});
+
+test.each([
+  ["fails", () => Promise.reject(new Error("iOS"))],
+  ["throws", () => { throw new Error("iOS"); }],
+  ["never answers", () => new Promise<void>(() => {})],
+])("sign-out goes on when stopping alerts on the phone %s", async (_why, stop) => {
+  const { session } = await app();
+  notifications.unregisterForNotificationsAsync.mockImplementationOnce(stop).mockImplementationOnce(stop);
+  await act(async () => session().signOut());
+  expect(session().status).toBe("signedOut");
+  expect(mockStore.has(SESSION_TOKEN)).toBe(false);
+});
+
+test("a check still under way at sign-out doesn't start alerts again", async () => {
+  const { session } = await app();
+  let say!: (environment: "production") => void;
+  application.getIosPushNotificationServiceEnvironmentAsync.mockImplementationOnce(() => new Promise((resolve) => (say = resolve)));
+  await comeBack();
+  await act(async () => session().signOut());
+  await act(async () => say("production"));
+  expect(iphone.registered).toBe(false);
+});
+
+test("a start that only loads the session doesn't stop alerts", async () => {
+  await app();
+  expect(notifications.unregisterForNotificationsAsync).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["the token", "PUT"],
+  ["another request", "GET"],
+])("a 401 on %s stops alerts, and the next person's token is the only one sent", async (_name, method) => {
+  // Alerts switched off by the first person must not carry over either.
+  if (method === "PUT") answer = refused;
+  else mockStore.set(ALERTS_OFF, "yes");
+  const { session } = await app(method === "PUT" ? "signedOut" : "signedIn");
+  if (method === "GET") {
+    other = refused;
+    await act(async () => {
+      await expect(session().reload()).rejects.toMatchObject({ problem: { code: "not_signed_in" } });
+    });
+  }
+  expect(session().status).toBe("signedOut");
+  expect(iphone.registered).toBe(false);
+  expect(mockStore.has(ALERTS_OFF)).toBe(false);
+
+  answer = done;
+  other = () => ({ status: 200, body: SESSION });
+  sent = [];
+  await act(async () => session().signIn("session-2"));
+  await settle();
+  expect(told()).toEqual([on()]);
+  expect(new Set(sent.map((call) => call.bearer))).toEqual(new Set(["Bearer session-2"]));
+  expect(iphone.registered).toBe(true);
+});
+
+test("a token that comes while signed out isn't kept, and the next sign-in still sends it", async () => {
+  mockStore.clear();
+  const { session } = await app("signedOut");
+  await act(async () => iphone.newToken(TOKEN));
+  expect(sent).toEqual([]);
+  // Opened with no account change in between, as an unlock does.
+  await act(async () => {
+    mockStore.set(SESSION_TOKEN, "session-1");
+    iphone.tokenError = new Error("no network");
+    setSessionUsable(true);
+  });
+  await act(async () => iphone.newToken(TOKEN));
+  expect(told()).toEqual([on()]);
+  expect(session().status).toBe("signedOut");
+});
+
+test("a slow sign-out can't end the session of someone who signed in meanwhile", async () => {
+  const { session } = await app();
+  let finish!: (reply: Reply) => void;
+  answer = (call) => (call.method === "DELETE" ? new Promise((resolve) => (finish = resolve)) : done());
+  let leaving!: Promise<void>;
+  await act(async () => {
+    leaving = session().signOut();
+  });
+  // Another request finds out first that the session has ended, and someone else signs in.
+  other = refused;
+  await act(async () => void (await session().reload().catch(() => {})));
+  expect(session().status).toBe("signedOut");
+  other = () => ({ status: 200, body: SESSION });
+  await act(async () => session().signIn("session-2"));
+  sent = [];
+  await act(async () => {
+    finish(done());
+    await leaving;
+  });
+  const ended = sent.filter((call) => call.method === "DELETE" && call.path === "/api/v1/session");
+  expect(ended.map((call) => call.bearer)).toEqual(["Bearer session-1"]);
+  expect(session().status).toBe("signedIn");
+  expect(mockStore.get(SESSION_TOKEN)).toBe("session-2");
+  expect(iphone.registered).toBe(true);
 });
 
 // ---- Where the Token May Go ----

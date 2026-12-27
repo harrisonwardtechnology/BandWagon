@@ -74,7 +74,7 @@ Make signed-in requests with `authedRequest()` from `src/session/store.ts`. It a
 
 Before something slow or left waiting, such as a download or an alert with a destructive button, take `sessionPass()` from the same file, and check it before going on. It turns false once the app locks or signs out.
 
-The Keychain holds the token, the ID of the last community picked and whether the Face ID lock is on (plus a pending sign-in code's challenge, below, and the App Attest key's ID). `src/session/keys.ts` lists every key, and a test fails when one is used that isn't listed.
+The Keychain holds the token, the ID of the last community picked and whether the Face ID lock is on, and whether alerts are switched off here (plus a pending sign-in code's challenge, below, and the App Attest key's ID). `src/session/keys.ts` lists every key, and a test fails when one is used that isn't listed.
 
 The Keychain outlives deleting the app. `clearIfFreshInstall()` in `src/session/freshInstall.ts` wipes every listed key on the first start after an install, which it knows by a missing empty file in the documents folder. Await it before reading the Keychain at start. If that file can't be read or written, nothing is wiped.
 
@@ -148,10 +148,11 @@ The screens are in `src/app/(app)/account/`, under the iPhone's own header with 
 
 - **In Step.** `useAlertSync()` in `src/alerts/sync.ts` is mounted once in `src/app/_layout.tsx`. It checks after a sign-in or an unlock, each time the app comes to the front, and when Apple hands over a token. Allowed in iOS and switched on, the server gets the phone's token. Turned off in iOS Settings or switched off here, the server is told to forget it. Never asked for, nothing is sent. A failed send waits for the next check.
 - **Asking.** `askForAlerts()` in `src/alerts/permission.ts` is the only code that can make iOS show its prompt, and a test fails if any other file could. Nothing calls it yet. Never call it at launch or sign-in.
-- **The Switch for This iPhone.** `switchAlerts(on)` and `alertsSwitchedOn()` in `src/alerts/sync.ts`. The choice is in memory only, so for now it's back on after a sign-out or when the app starts again. `syncAlerts()` checks again right away, for after the prompt.
+- **The Switch for This iPhone.** `switchAlerts(on)` and `alertsSwitchedOn()` in `src/alerts/sync.ts`. "Off" is one word in the Keychain (`alertsOff`), so it's still off when the app starts again. It goes whenever the sign-in token goes, and a new sign-in clears it too. Until it has been read, nothing is sent. `syncAlerts()` checks again right away, for after the prompt.
+- **When the Server Forgot.** `serverForgotToken()` sends the token again. Call it once when the server says alerts are off for this phone and the app thought they were on.
 - **The Token.** It comes straight from Apple. `getExpoPushTokenAsync()` is never called, so Expo's push service never hears of the phone. The token is only in memory and only sent to `/api/v1/devices/current/push-token`. Never log, report, save or show it. `__tests__/strings.test.ts` holds `src/alerts/` to the same rule as ride data.
 - **Which Apple Service.** `pushEnvironment()` in `src/alerts/token.ts` reads it from the running build's provisioning profile. Apple takes the profile out of TestFlight and App Store builds, and those always use production. When it can't tell, such as on a simulator, no token is sent.
-- **Signing Out.** `signOut()` first asks the server to forget the token, waits 5 seconds at most, and goes on whatever happens.
+- **Signing Out.** `signOut()` first has iOS stop taking alerts for the app, which needs no network, and asks the server to forget the token. It waits 5 seconds at most and goes on whatever happens. A sign-out the server forced stops alerts on the phone too. The next sign-in starts them again.
 - **The Build.** The plugin in `app.config.ts` adds one entitlement, `aps-environment`, set to `production`. There is no background mode.
 - **In Tests.** `test-support/notifications.ts` is a made-up iPhone: set its permission and token, hand over a new token, or have an alert arrive or be tapped.
 
