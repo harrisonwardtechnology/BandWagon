@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { test, expect, request, type APIRequestContext } from "@playwright/test";
+import { test, expect, request, type APIRequestContext, type APIResponse } from "@playwright/test";
 import pg from "pg";
 import { requestOtp } from "../src/lib/auth-service";
 import { encryptSensitive } from "../src/lib/data-security";
@@ -107,18 +107,33 @@ const lastAudit = async (student: Person) =>
 const untilWaiting = (query: string) =>
   expect.poll(async () => (await pool.query("select 1 from pg_stat_activity where datname=current_database() and wait_event_type='Lock' and pid<>pg_backend_pid() and query ~ $1", [query])).rowCount, { timeout: 20_000 }).toBeGreaterThan(0);
 
-/** Starts an email change and keeps it open, just before it ends the student's sessions. */
-async function holdEmailChange(token: string, student: Person) {
+/** Runs a test's own transaction and always lets go of it, even when the test fails partway. */
+async function inTransaction(run: (client: pg.PoolClient) => Promise<void>) {
   const client = await pool.connect();
-  await client.query("begin");
-  await client.query("select 1 from auth_sessions where user_account_id=$1 for share", [student.accountId]);
-  const saving = setSignIn(token, student, newEmail());
-  await untilWaiting("^update auth_sessions set revoked_at");
-  return async () => {
-    await client.query("commit");
+  try {
+    await client.query("begin");
+    await run(client);
+  } finally {
+    await client.query("rollback").catch(() => undefined);
     client.release();
+  }
+}
+
+/** Starts a guardian's change and keeps it open, just before it ends the student's sessions, while the test runs. */
+const whileChangeIsOpen = (student: Person, change: () => Promise<void>, run: () => Promise<void>) =>
+  inTransaction(async (client) => {
+    await client.query("select 1 from auth_sessions where user_account_id=$1 for share", [student.accountId]);
+    const saving = change();
+    saving.catch(() => undefined);
+    await untilWaiting("^update auth_sessions set revoked_at");
+    await run();
+    await client.query("commit");
     await saving;
-  };
+  });
+
+async function setConsent(token: string, student: Person, guardianConsentGranted: boolean) {
+  const res = await post("/api/onboarding", token, { action: "update_student_settings", studentPersonId: student.personId, studentApprovalRequired: true, requireVerifiedPickup: false, guardianConsentGranted });
+  expect(res.status(), await res.text()).toBe(200);
 }
 
 // Passkeys work on the site's own address. A production server refuses them on a local one.
@@ -251,18 +266,15 @@ test("the earlier email can't start a student's sign-in", async () => {
 
 test("a sign-in that is finishing while the email changes is ended too", async () => {
   const { student, parentToken } = await seedStudentSignIn();
-  const client = await pool.connect();
-  try {
-    await client.query("begin");
+  await inTransaction(async (client) => {
     await client.query("select 1 from people where id=$1 for key share", [student.personId]);
     await signIn(student, "web", client);
     const saving = setSignIn(parentToken, student, newEmail());
+    saving.catch(() => undefined);
     await untilWaiting("from people p\\s+where p.id=\\$1 and p.person_type='minor'");
     await client.query("commit");
     await saving;
-  } finally {
-    client.release();
-  }
+  });
   expect(await openSessions(student)).toBe(0);
 });
 
@@ -270,43 +282,50 @@ test("a code checked while the email change is being saved waits for it, then is
   const { student, parentToken, email } = await seedStudentSignIn();
   await signIn(student);
   const sent = await seedCode(student, email);
-  // The code is already being checked, so the change leaves it alone.
-  const client = await pool.connect();
-  await client.query("begin");
-  await client.query("select 1 from auth_otp_challenges where id=$1 for update", [sent.challengeId]);
-  const finishChange = await holdEmailChange(parentToken, student);
-  const checking = useCode(sent);
-  await untilWaiting("^select \\* from auth_otp_challenges where id=\\$1 for update");
-  await client.query("commit");
-  client.release();
-  // Reached the student's row, which the change holds.
-  await untilWaiting("^select 1 from people where id=\\$1 for key share|^insert into auth_events");
-  await finishChange();
-  expect((await checking).status()).toBe(400);
+  let checking: Promise<APIResponse> | undefined;
+  await inTransaction(async (client) => {
+    // The code is already being checked, so the change leaves it alone.
+    await client.query("select 1 from auth_otp_challenges where id=$1 for update", [sent.challengeId]);
+    await whileChangeIsOpen(student, () => setSignIn(parentToken, student, newEmail()), async () => {
+      checking = useCode(sent);
+      await untilWaiting("^select \\* from auth_otp_challenges where id=\\$1 for update");
+      await client.query("commit");
+      // Reached the student's row, which the change holds.
+      await untilWaiting("^select 1 from people where id=\\$1 for key share|^insert into auth_events");
+    });
+  });
+  expect((await checking!).status()).toBe(400);
   expect(await openSessions(student)).toBe(0);
 });
 
-test("a student can add a passkey while signed in", async () => {
-  const { student } = await seedStudentSignIn();
-  const token = await signIn(student);
-  const res = await passkeys(token, { action: "register_verify", response: await startPasskey(token) });
-  expect(res.status(), await res.text()).toBe(200);
-  expect(await savedPasskeys(student)).toBe(1);
+test("a parent and a student can each add a passkey while signed in", async () => {
+  const { parent, student, parentToken } = await seedStudentSignIn();
+  for (const [person, token] of [[parent, parentToken], [student, await signIn(student)]] as const) {
+    const res = await passkeys(token, { action: "register_verify", response: await startPasskey(token) });
+    expect(res.status(), await res.text()).toBe(200);
+    expect(await savedPasskeys(person)).toBe(1);
+  }
 });
 
-test("a passkey added while the email change is being saved is refused", async () => {
-  const { student, parentToken } = await seedStudentSignIn();
-  const token = await signIn(student);
-  const response = await startPasskey(token);
-  const finishChange = await holdEmailChange(parentToken, student);
-  const adding = passkeys(token, { action: "register_verify", response });
-  await untilWaiting("from managed_student_account_access msa[^;]*for update of msa");
-  await finishChange();
-  const res = await adding;
-  expect(await savedPasskeys(student)).toBe(0);
-  expect(res.status()).toBe(403);
-  expect((await res.json()).code).toBe("recent_sign_in_required");
-});
+for (const [name, change] of [
+  ["the email change", (token: string, student: Person) => setSignIn(token, student, newEmail())],
+  ["the end of the last consent", (token: string, student: Person) => setConsent(token, student, false)],
+] as const) {
+  test(`a passkey added while ${name} is being saved is refused`, async () => {
+    const { student, parentToken } = await seedStudentSignIn();
+    const token = await signIn(student);
+    const response = await startPasskey(token);
+    let adding: Promise<APIResponse> | undefined;
+    await whileChangeIsOpen(student, () => change(parentToken, student), async () => {
+      adding = passkeys(token, { action: "register_verify", response });
+      await untilWaiting("^select 1 from people where id=\\$1 for key share|for update of msa|^insert into webauthn_credentials");
+    });
+    const res = await adding!;
+    expect(await savedPasskeys(student)).toBe(0);
+    expect(res.status()).toBe(403);
+    expect((await res.json()).code).toBe("recent_sign_in_required");
+  });
+}
 
 type Blocker = { key: string; message: string; count?: number; items?: string[] };
 async function blockersFor(token: string) {
@@ -333,8 +352,7 @@ test("a parent who gave the only consent can't delete until another guardian tur
   const page = await (await api.get("/api/onboarding", { headers: { cookie: `bw_session=${otherToken}` } })).json();
   expect(page.context.household.can_manage_household).toBe(true);
   expect(page.context.members.find((member: { id: string }) => member.id === student.personId).guardian_consent_status).toBe("not_granted");
-  const saved = await post("/api/onboarding", otherToken, { action: "update_student_settings", studentPersonId: student.personId, studentApprovalRequired: true, requireVerifiedPickup: false, guardianConsentGranted: true });
-  expect(saved.status()).toBe(200);
+  await setConsent(otherToken, student, true);
   expect(await blockersFor(parentToken)).toEqual([]);
 
   // Consent from someone whose own account isn't active doesn't count.
@@ -346,8 +364,7 @@ test("a parent who turns their own consent off is no longer held by it, and the 
   const { student, parentToken } = await seedFamily();
   await signIn(student);
   expect(soleConsent(await blockersFor(parentToken))).toBeDefined();
-  const saved = await post("/api/onboarding", parentToken, { action: "update_student_settings", studentPersonId: student.personId, studentApprovalRequired: true, requireVerifiedPickup: false, guardianConsentGranted: false });
-  expect(saved.status()).toBe(200);
+  await setConsent(parentToken, student, false);
   expect(await blockersFor(parentToken)).toEqual([]);
   expect(await openSessions(student)).toBe(0);
 });
@@ -371,8 +388,7 @@ test("the deletion job stops while the person holds the only consent", async () 
   await consent(other, student);
   // Scheduled while both parents had given consent. The other one takes theirs back before it runs.
   const scheduled = await pool.query("insert into privacy_requests(request_type,person_id,user_account_id,status,scheduled_for) values('delete_account',$1,$2,'scheduled',now()-interval '1 year') returning id", [parent.personId, parent.accountId]);
-  const saved = await post("/api/onboarding", otherToken, { action: "update_student_settings", studentPersonId: student.personId, studentApprovalRequired: true, requireVerifiedPickup: false, guardianConsentGranted: false });
-  expect(saved.status()).toBe(200);
+  await setConsent(otherToken, student, false);
 
   await api.post("/api/cron/privacy-maintenance", { headers: { authorization: `Bearer ${cronSecret}` } });
   const row = (await pool.query("select status,blockers from privacy_requests where id=$1", [scheduled.rows[0].id])).rows[0];

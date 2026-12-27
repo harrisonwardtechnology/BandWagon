@@ -343,9 +343,10 @@ export async function finishPasskeyRegistration(
   let credentialRowId: string;
   try {
     await client.query("BEGIN");
+    // Wait for a guardian's change that's being saved, because it can end this
+    // session. The person's row comes first, the same order those changes use.
+    await client.query(`select 1 from people where id=$1 for key share`, [identity.personId]);
     const loginEmailId = await managedStudentLoginEmailId(client, identity.personId);
-    // The line above waits for a sign-in email change that's being saved, and
-    // that change ends this session.
     await assertRecentSignIn(identity, client);
     const inserted = await client.query(
       `insert into webauthn_credentials
