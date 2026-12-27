@@ -283,7 +283,7 @@ export type TrustedAdultInviteResponse = Flat<
 /** POST /api/v1/locations/{id}/view. Show the address when asked, and don't store or log it. */
 export type LocationViewResponse = { location: { label: string | null; address: string } };
 
-/** GET /api/v1/rides/{id}/passes. A code or its picture gets a rider checked in, so show it and don't store or log it. */
+/** GET /api/v1/rides/{id}/passes. A code or its picture gets a rider checked in, so show it and don't store or log it. Read it once, then watch RidePassesStatusResponse. */
 export type RidePassesResponse = {
   ride: {
     id: string;
@@ -310,6 +310,12 @@ export type RidePassesResponse = {
   }[];
   /** Whether the server can make a pass for Apple Wallet. */
   walletReady: boolean;
+};
+
+/** GET /api/v1/rides/{id}/passes/status: who is in, for the same riders as RidePassesResponse in the same order. This is the one to read again while a pass is on screen. */
+export type RidePassesStatusResponse = {
+  ride: { id: string; status: RideStatus };
+  passes: { personId: string; checkedInAt: string | null }[];
 };
 
 /** POST /api/v1/rides/{id}/passes/{personId}/wallet-link. Whoever opens `url` gets the pass, once, so open it at once and don't store or log it. */

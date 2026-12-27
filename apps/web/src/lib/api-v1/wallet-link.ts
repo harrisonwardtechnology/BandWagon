@@ -6,6 +6,7 @@
 import crypto from "node:crypto";
 import type { z } from "zod";
 import { TooManyRequestsError } from "../auth-policy.ts";
+import { getDb } from "../db.ts";
 import { privateHmac } from "../private-hash.ts";
 import { withRedisTimeout } from "../redis.ts";
 import { codeUrl } from "../ride-pass-policy.ts";
@@ -49,8 +50,24 @@ async function keep(ticket: string, bytes: Buffer) {
   }
 }
 
-/** Makes a link to the pass the library found. `origin` is the main site, which also serves the link. */
-export async function walletLink(work: ReturnType<typeof getRidePassFor>, config: WalletConfig, origin: string): Promise<z.infer<typeof walletLinkResponse>> {
+type LinkMade = { actorPersonId: string; organizationId: string; rideId: string; riderPersonId: string };
+
+/** Notes who made a link and for which rider, and nothing that's in the link or the pass. A failure is reported and the link still goes out. */
+export async function recordWalletLink({ actorPersonId, organizationId, rideId, riderPersonId }: LinkMade, report: (error: unknown) => Promise<void>) {
+  try {
+    const db = getDb();
+    if (!db) throw new Error("Database is not configured");
+    await db.query(
+      `insert into audit_events(organization_id,actor_person_id,action,target_type,target_id,metadata) values($1,$2,'wallet_pass.link_created','ride',$3,$4::jsonb)`,
+      [organizationId, actorPersonId, rideId, JSON.stringify({ riderPersonId })],
+    );
+  } catch (error) {
+    await report(error);
+  }
+}
+
+/** Makes a link to the pass the library found, and calls `made` once it works. `origin` is the main site, which also serves the link. */
+export async function walletLink(work: ReturnType<typeof getRidePassFor>, config: WalletConfig, origin: string, made: () => Promise<void>): Promise<z.infer<typeof walletLinkResponse>> {
   try {
     const { pass, closesAt, riderNumber, riderCount, ...times } = await work;
     if (!pass) throw new V1Problem("not_allowed", "This Pass Has Been Used or Its Ride Is Over");
@@ -67,6 +84,7 @@ export async function walletLink(work: ReturnType<typeof getRidePassFor>, config
     const ticket = crypto.randomBytes(32).toString("base64url");
     const expiresAt = new Date(Date.now() + KEEP_SECONDS * 1000).toISOString();
     await keep(ticket, bytes);
+    await made();
     return { url: `${origin}/api/wallet-pass/${ticket}`, expiresAt };
   } catch (error) {
     throw rideFailure(error);

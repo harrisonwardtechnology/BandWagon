@@ -13061,6 +13061,142 @@
         }
       }
     },
+    "/api/v1/rides/{id}/passes/status": {
+      "get": {
+        "operationId": "getRidePassesStatus",
+        "summary": "Who is in, for the passes the person may show for a ride",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-BandWagon-Organization",
+            "in": "header",
+            "required": true,
+            "description": "The ID of a community the person belongs to.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "It worked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ride": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "confirmed",
+                            "driver_en_route",
+                            "arrived",
+                            "picked_up",
+                            "completed",
+                            "cancelled",
+                            "no_show"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "status"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "passes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "personId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "checkedInAt": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Null until the rider is in."
+                          }
+                        },
+                        "required": [
+                          "personId",
+                          "checkedInAt"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "The same riders as the passes answer, in the same order."
+                    }
+                  },
+                  "required": [
+                    "ride",
+                    "passes"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests.",
+            "headers": {
+              "retry-after": {
+                "description": "How many seconds to wait.",
+                "required": true,
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem. The code says what kind.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/rides/{id}/passes/{personId}/wallet-link": {
       "post": {
         "operationId": "createWalletLink",

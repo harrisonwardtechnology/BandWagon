@@ -7,14 +7,16 @@
 import QRCode from "qrcode";
 import type { z } from "zod";
 import { TooManyRequestsError } from "../auth-policy.ts";
-import { codeUrl } from "../ride-pass-policy.ts";
-import type { getDriverRoster, getRidePasses, ScanResult } from "../ride-passes.ts";
+import { getDb } from "../db.ts";
+import { codeUrl, REFUSAL_TEXT } from "../ride-pass-policy.ts";
+import type { getDriverRoster, getRidePasses, getRidePassesStatus, ScanResult } from "../ride-passes.ts";
 import { walletMode } from "../wallet/config.ts";
 import { createAccountLimit } from "./rate-limit.ts";
 import { rideFailure } from "./ride-errors.ts";
-import type { rideCheckInResponse, ridePassesResponse, ridePassRidersResponse } from "./schemas.ts";
+import type { rideCheckInResponse, ridePassesResponse, ridePassesStatusResponse, ridePassRidersResponse } from "./schemas.ts";
 
 type FoundPasses = Awaited<ReturnType<typeof getRidePasses>>;
+type FoundStatus = Awaited<ReturnType<typeof getRidePassesStatus>>;
 type FoundRiders = Awaited<ReturnType<typeof getDriverRoster>>;
 
 const CHECK_INS_PER_MINUTE = 60;
@@ -56,6 +58,12 @@ export async function passesToShow(found: FoundPasses, origin: string): Promise<
   };
 }
 
+/** Which of those passes have been used. */
+export const passesStatus = (found: FoundStatus): z.infer<typeof ridePassesStatusResponse> => ({
+  ride: { id: found.rideId, status: found.status },
+  passes: found.passes.map((pass) => ({ personId: pass.personId, checkedInAt: time(pass.checkedInAt) })),
+});
+
 export function driverRiders(found: FoundRiders): z.infer<typeof ridePassRidersResponse> {
   return {
     rides: found.map((ride) => ({
@@ -74,6 +82,16 @@ export function checkInAnswer(found: ScanResult): z.infer<typeof rideCheckInResp
   if (result !== "checked_in" && result !== "already") return { result, message };
   return { result, message, riderName: found.riderName, rideId: found.rideId, ridersLeft: found.ridersLeft, checkedInAt: time(found.checkedInAt) ?? undefined };
 }
+
+/** Whether this person is the ride's driver, in this community. The library decides the rest. */
+export async function drivesRide(personId: string, rideId: string, organizationId: string): Promise<boolean> {
+  const db = getDb();
+  if (!db) throw new Error("Database is not configured");
+  return Boolean((await db.query("select 1 from rides where id=$1 and driver_person_id=$2 and organization_id=$3", [rideId, personId, organizationId])).rowCount);
+}
+
+/** The library's own refusal for a ride that isn't the caller's. */
+export const notTheirRide = () => checkInAnswer({ result: "refused", message: REFUSAL_TEXT.wrong_ride });
 
 /** What a scan or a check-in by name answers. An error from the library gets the ride routes' words. */
 export async function checkInFromLibrary(work: Promise<ScanResult>) {

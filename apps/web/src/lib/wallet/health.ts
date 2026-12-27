@@ -11,8 +11,10 @@ export function walletHealth(env: WalletEnv = process.env, now = Date.now()) {
   const base = { key: "wallet_passes", label: "Wallet Passes", type: "service", troubleshoot: "/admin/health" };
   if (mode.toLowerCase() === "off") return { ...base, configured: false, status: "healthy", detail: "Wallet passes are intentionally off" };
 
-  const on = walletMode(env, now) === "on";
+  const redis = Boolean(env.REDIS_URL);
+  const on = redis && walletMode(env, now) === "on";
   const problems = walletProblems(env, now);
+  if (!redis) problems.push("REDIS_URL is not set. A Wallet pass link needs it.");
   return {
     ...base,
     configured: on,

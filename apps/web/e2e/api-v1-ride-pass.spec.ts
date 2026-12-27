@@ -3,9 +3,11 @@ import { test, expect, request, type APIRequestContext } from "@playwright/test"
 import QRCode from "qrcode";
 import { POST as scanRoute } from "../src/app/api/v1/ride-passes/scan/route";
 import { GET as passesRoute } from "../src/app/api/v1/rides/[id]/passes/route";
+import { GET as passesStatusRoute } from "../src/app/api/v1/rides/[id]/passes/status/route";
 import { POST as walletLinkRoute } from "../src/app/api/v1/rides/[id]/passes/[personId]/wallet-link/route";
-import { pickupCheckConfirmResponse, pickupCheckResponse, rideCheckInResponse, ridePassesResponse, ridePassRidersResponse, walletLinkResponse } from "../src/lib/api-v1/schemas";
+import { pickupCheckConfirmResponse, pickupCheckResponse, rideCheckInResponse, ridePassesResponse, ridePassesStatusResponse, ridePassRidersResponse, walletLinkResponse } from "../src/lib/api-v1/schemas";
 import type { SessionIdentity } from "../src/lib/auth";
+import { getDb } from "../src/lib/db";
 import { getRidePassFor } from "../src/lib/ride-passes";
 import { connectedRedis } from "../src/lib/api-v1/rate-limit";
 import { makeWalletChain, noWalletTools, unzipWithPython } from "../tests/fixtures/wallet-chain";
@@ -112,6 +114,20 @@ async function passes(person: Person, rideId: string) {
   expect(ridePassesResponse.parse(body)).toEqual(body);
   return body as { ride: Record<string, unknown>; passes: Pass[]; walletReady: boolean };
 }
+
+async function getPassesStatus(person: Person, rideId: string, organizationId = org) {
+  const res = await api.get(`/api/v1/rides/${rideId}/passes/status`, { headers: inCommunity(person, organizationId) });
+  return { status: res.status(), text: await res.text(), headers: res.headers() };
+}
+
+/** Which of this person's passes have been used, checked against the pinned answer. */
+async function passesStatus(person: Person, rideId: string) {
+  const res = await getPassesStatus(person, rideId);
+  expect(res.status, res.text).toBe(200);
+  const body = JSON.parse(res.text);
+  expect(ridePassesStatusResponse.parse(body)).toEqual(body);
+  return body as { ride: { id: string; status: string }; passes: { personId: string; checkedInAt: string | null }[] };
+}
 const codeOf = async (person: Person, rideId: string) => (await passes(person, rideId)).passes[0].code!;
 
 async function answerOf(res: { status(): number; json(): Promise<any> }) {
@@ -204,20 +220,22 @@ test("someone who may not see a pass gets the answer of a ride that doesn't exis
   // In both communities, so only the header is wrong.
   await pool.query("insert into memberships(organization_id,person_id,role,status,membership_source) values($1,$2,'member','active','e2e') on conflict do nothing", [otherOrg, parent.id]);
   const noDetails = await seedTrustedAdult("No Details", parent, false);
-  const madeUp = await getPasses(parent, crypto.randomUUID());
-  expect([madeUp.status, madeUp.text]).toEqual([404, NOT_FOUND]);
-  const tries = {
-    driver: await getPasses(driver, id),
-    "another driver": await getPasses(otherDriver, id),
-    "another family": await getPasses(neighbor, id),
-    "a trusted adult without ride details": await getPasses(noDetails, id),
-    "a member of another community": await getPasses(outsider, id, otherOrg),
-    "the wrong community header": await getPasses(parent, id, otherOrg),
-    "an ID that isn't one": await getPasses(parent, "nope"),
-  };
-  for (const [who, answer] of Object.entries(tries)) expect([answer.status, answer.text], who).toEqual([404, NOT_FOUND]);
-  // Someone who isn't in the community never reaches the ride.
-  expect((await getPasses(outsider, id)).status).toBe(403);
+  for (const [what, get] of [["passes", getPasses], ["status", getPassesStatus]] as const) {
+    const madeUp = await get(parent, crypto.randomUUID());
+    expect([madeUp.status, madeUp.text], what).toEqual([404, NOT_FOUND]);
+    const tries = {
+      driver: await get(driver, id),
+      "another driver": await get(otherDriver, id),
+      "another family": await get(neighbor, id),
+      "a trusted adult without ride details": await get(noDetails, id),
+      "a member of another community": await get(outsider, id, otherOrg),
+      "the wrong community header": await get(parent, id, otherOrg),
+      "an ID that isn't one": await get(parent, "nope"),
+    };
+    for (const [who, answer] of Object.entries(tries)) expect([answer.status, answer.text], `${what}, ${who}`).toEqual([404, NOT_FOUND]);
+    // Someone who isn't in the community never reaches the ride.
+    expect((await get(outsider, id)).status, what).toBe(403);
+  }
   expect((await pool.query("select 1 from ride_passes where ride_id=$1", [id])).rowCount).toBe(0);
 });
 
@@ -225,9 +243,9 @@ test("a trusted adult who may see rides shows the pass until they're removed", a
   const aunt = await seedTrustedAdult("Aunt", parent, true);
   const id = await seedRide([{ person: kid, requester: parent }]);
   expect((await passes(aunt, id)).passes.map((p) => p.personId)).toEqual([kid]);
+  expect((await passesStatus(aunt, id)).passes.map((p) => p.personId)).toEqual([kid]);
   await pool.query("update household_delegates set status='revoked',revoked_at=now() where id=$1", [aunt.grant]);
-  const after = await getPasses(aunt, id);
-  expect([after.status, after.text]).toEqual([404, NOT_FOUND]);
+  for (const after of [await getPasses(aunt, id), await getPassesStatus(aunt, id)]) expect([after.status, after.text]).toEqual([404, NOT_FOUND]);
 });
 
 test("a person who left the community can't open a pass there", async () => {
@@ -253,6 +271,48 @@ test("a pass has no code left once it's used or the ride is over", async () => {
 
   const over = await seedRide([{ person: kid, requester: parent }], { status: "cancelled" });
   expect((await passes(parent, over)).passes).toEqual([{ personId: kid, name: name("Kid"), code: null, qr: null, checkedInAt: null }]);
+});
+
+test("the status answer says who is in, for the riders the passes answer lists, and flips after the scan", async () => {
+  const second = await seedChild("Sibling", parent);
+  const id = await seedRide([{ person: kid, requester: parent }, { person: second, requester: parent }, { person: neighborKid, requester: neighbor }]);
+  const shown = await passes(parent, id);
+  const waiting = await passesStatus(parent, id.toUpperCase());
+  expect(waiting).toEqual({ ride: { id, status: "driver_en_route" }, passes: shown.passes.map(({ personId }) => ({ personId, checkedInAt: null })) });
+  expect(waiting.passes).toHaveLength(2);
+
+  const first = shown.passes[0];
+  const scanned = await scan(driver, first.code);
+  expect(scanned.body.result).toBe("checked_in");
+  const res = await getPassesStatus(parent, id);
+  expect(JSON.parse(res.text)).toEqual({ ride: { id, status: "arrived" }, passes: [{ personId: first.personId, checkedInAt: scanned.body.checkedInAt }, { personId: shown.passes[1].personId, checkedInAt: null }] });
+  expect(res.headers["cache-control"]).toBe("no-store, private");
+});
+
+test("reading the status makes no pass, changes none and draws no picture", async () => {
+  const id = await seedRide([{ person: kid, requester: parent }]);
+  const rows = async () => (await pool.query("select *,xmin::text as version from ride_passes where ride_id=$1", [id])).rows;
+  await passesStatus(parent, id);
+  expect(await rows()).toEqual([]);
+  await passes(parent, id);
+  // Showing the pass would write this hash again.
+  await pool.query("update ride_passes set code_hash=$2 where ride_id=$1", [id, `old-${id}`]);
+  const before = await rows();
+  expect(before).toHaveLength(1);
+
+  // In this process, so the drawing can be counted.
+  const draw = QRCode.toDataURL;
+  let drawn = 0;
+  (QRCode as { toDataURL: unknown }).toDataURL = (...args: unknown[]) => { drawn++; return (draw as (...args: unknown[]) => unknown).apply(QRCode, args); };
+  const ask = async (route: typeof passesRoute, path: string) =>
+    (await route(new Request(`${baseURL}/api/v1/rides/${id}/${path}`, { headers: inCommunity(parent) }), { params: Promise.resolve({ id }) })).status;
+  try {
+    expect([await ask(passesStatusRoute, "passes/status"), drawn]).toEqual([200, 0]);
+    expect(await rows()).toEqual(before);
+    expect([await ask(passesRoute, "passes"), drawn]).toEqual([200, 1]);
+  } finally {
+    (QRCode as { toDataURL: unknown }).toDataURL = draw;
+  }
 });
 
 /** An all-day event on today's UTC date, stored as midnight UTC like every one of them. */
@@ -324,15 +384,34 @@ test("scans at the same moment check a rider in once and tell the family once", 
   expect((await events(id)).filter((event) => event.event_type === "rider_checked_in")).toHaveLength(1);
 });
 
-test("the wrong driver, or the right one under another community, learns nothing", async () => {
-  await pool.query("insert into memberships(organization_id,person_id,role,status,membership_source) values($1,$2,'member','active','e2e') on conflict do nothing", [otherOrg, driver.id]);
+test("the wrong driver learns nothing", async () => {
   const id = await seedRide([{ person: kid, requester: parent }]);
   const code = await codeOf(parent, id);
   expect((await scan(otherDriver, code)).body).toEqual(refused("wrong_ride"));
   expect((await scan(parent, code)).body).toEqual(refused("wrong_ride"));
-  expect((await scan(driver, code, otherOrg)).body).toEqual(refused("wrong_ride"));
-  expect((await events(id)).map((event) => event.event_type)).toEqual(["check_in_refused", "check_in_refused", "check_in_refused"]);
+  expect((await events(id)).map((event) => event.event_type)).toEqual(["check_in_refused", "check_in_refused"]);
   expect(await statusOf(id)).toBe("driver_en_route");
+});
+
+test("a pass scans for its ride's driver whichever of their communities the header names", async () => {
+  await pool.query("insert into memberships(organization_id,person_id,role,status,membership_source) values($1,$2,'member','active','e2e') on conflict do nothing", [otherOrg, driver.id]);
+  const id = await seedRide([{ person: kid, requester: parent }]);
+  const code = await codeOf(parent, id);
+  expect((await scan(otherDriver, code)).body).toEqual(refused("wrong_ride"));
+  expect((await scan(driver, code, otherOrg)).body).toMatchObject({ result: "checked_in", riderName: name("Kid"), rideId: id });
+  expect(await statusOf(id)).toBe("picked_up");
+});
+
+test("a driver who has left the ride's community can't scan for it under another one", async () => {
+  await pool.query("insert into memberships(organization_id,person_id,role,status,membership_source) values($1,$2,'member','active','e2e') on conflict do nothing", [otherOrg, driver.id]);
+  const id = await seedRide([{ person: kid, requester: parent }]);
+  const code = await codeOf(parent, id);
+  await pool.query("update memberships set status='removed' where organization_id=$1 and person_id=$2", [org, driver.id]);
+  try {
+    expect((await scan(driver, code, otherOrg)).body).toEqual(refused("wrong_ride"));
+  } finally {
+    await pool.query("update memberships set status='active' where organization_id=$1 and person_id=$2", [org, driver.id]);
+  }
 });
 
 test("a pass outside its window or for a ride that's over is refused, without the ride's ID", async () => {
@@ -370,7 +449,7 @@ test("a printed badge checks a rider in, unless their family needs Verified Pick
   expect((await scan(driver, badge)).body).toMatchObject({ result: "checked_in", riderName: name("Kid"), rideId: id });
 });
 
-test("a badge checks a child in on the ride in the header's community, not their ride in another", async () => {
+test("a badge checks a child in on whichever of the driver's rides comes first, in any of their communities", async () => {
   for (const personId of [driver.id, parent.id, kid]) {
     await pool.query("insert into memberships(organization_id,person_id,role,status,membership_source) values($1,$2,'member','active','e2e') on conflict do nothing", [otherOrg, personId]);
   }
@@ -378,12 +457,11 @@ test("a badge checks a child in on the ride in the header's community, not their
   const cookie = `bw_session=${(await seedWebSession(parent.account)).token}`;
   const made = await (await api.post("/api/rider-badge", { headers: { cookie }, data: { action: "create", personId: kid } })).json();
   const badge = `#b=${made.result.badge.token}`;
-  // The earlier ride is the one the scan would try first.
   const elsewhere = await seedRide([{ person: kid, requester: parent }], { pickup: "now()-interval '1 hour'", organizationId: otherOrg });
   const here = await seedRide([{ person: kid, requester: parent }]);
+  expect((await scan(driver, badge)).body).toMatchObject({ result: "checked_in", rideId: elsewhere });
+  expect([await statusOf(here), await events(here)]).toEqual(["driver_en_route", []]);
   expect((await scan(driver, badge)).body).toMatchObject({ result: "checked_in", rideId: here });
-  expect([await statusOf(elsewhere), await events(elsewhere)]).toEqual(["driver_en_route", []]);
-  expect((await scan(driver, badge, otherOrg)).body).toMatchObject({ result: "checked_in", rideId: elsewhere });
 });
 
 // ---- The driver's riders, and checking in by name ----
@@ -443,13 +521,37 @@ test("check-in by name gives one answer for a rider, ride, driver or community t
   }
 });
 
+test("check-in by name for a ride the caller doesn't drive gets the refusal's exact bytes and writes nothing", async () => {
+  await pool.query("insert into memberships(organization_id,person_id,role,status,membership_source) values($1,$2,'member','active','e2e') on conflict do nothing", [otherOrg, driver.id]);
+  const id = await seedRide([{ person: kid, requester: parent }]);
+  const send = async (person: Person, personId: string, organizationId = org) => {
+    const res = await api.post(`/api/v1/rides/${id}/riders/${personId}/check-in`, { headers: inCommunity(person, organizationId) });
+    return [res.status(), await res.text()];
+  };
+  const expected = [200, JSON.stringify(refused("wrong_ride"))];
+  for (const person of [neighbor, parent, otherDriver]) expect(await send(person, kid)).toEqual(expected);
+  expect(await send(driver, kid, otherOrg)).toEqual(expected);
+  expect(await events(id)).toEqual([]);
+  // The driver's own ride goes to the library, which saves its refusals.
+  expect(await send(driver, neighborKid)).toEqual(expected);
+  expect((await events(id)).map((event) => event.event_type)).toEqual(["check_in_refused"]);
+  expect((await checkOff(driver, id, kid)).body).toMatchObject({ result: "checked_in", rideId: id });
+});
+
+test("check-in by name on the driver's own ride says when it's over or on another day", async () => {
+  const later = await seedRide([{ person: kid, requester: parent }], { pickup: "now()+interval '2 days'" });
+  expect((await checkOff(driver, later, kid)).body).toEqual(refused("wrong_day"));
+  const over = await seedRide([{ person: kid, requester: parent }], { status: "completed" });
+  expect((await checkOff(driver, over, kid)).body).toEqual(refused("ride_over"));
+});
+
 // ---- Who may call, and how often ----
 
-test("the four routes need an app session and a community", async () => {
+test("the five routes need an app session and a community", async () => {
   const id = await seedRide([{ person: kid, requester: parent }]);
   const cookie = `bw_session=${(await seedWebSession(parent.account)).token}`;
   const web = (await seedWebSession(parent.account)).token;
-  for (const [method, path] of [["GET", `/api/v1/rides/${id}/passes`], ["GET", "/api/v1/ride-passes/riders"], ["POST", "/api/v1/ride-passes/scan"], ["POST", `/api/v1/rides/${id}/riders/${kid}/check-in`]]) {
+  for (const [method, path] of [["GET", `/api/v1/rides/${id}/passes`], ["GET", `/api/v1/rides/${id}/passes/status`], ["GET", "/api/v1/ride-passes/riders"], ["POST", "/api/v1/ride-passes/scan"], ["POST", `/api/v1/rides/${id}/riders/${kid}/check-in`]]) {
     const call = (headers: Record<string, string>) => api.fetch(path, { method, headers });
     for (const headers of [{}, { cookie }, bearer(web)] as Record<string, string>[]) expect((await call({ ...headers, "x-bandwagon-organization": org })).status(), `${method} ${path}`).toBe(401);
     expect((await call(bearer(parent.token))).status(), `${method} ${path}`).toBe(400);
@@ -688,7 +790,7 @@ test("a ride that isn't the caller's to check answers like one that doesn't exis
   const aunt = await seedTrustedAdult("Watching Aunt", parent, true);
   const removed = await seedTrustedAdult("Removed Aunt", parent, true);
   const id = await seedRide([{ person: kid, requester: parent }, { person: neighborKid, requester: neighbor }]);
-  // Asked for by a trusted adult who has been removed since. The library alone would still let them.
+  // Asked for by a trusted adult who has been removed since.
   const asked = await seedRide([{ person: kid, requester: removed }]);
   await pool.query("update household_delegates set status='revoked',revoked_at=now() where id=$1", [removed.grant]);
   await startCheck(driver, id);
@@ -810,10 +912,10 @@ test("a start after pickup says when a check works", async () => {
   }
 });
 
-/** Fails in words when the calls wait on each other for good, as they do with every database connection taken. */
+/** Every answer, or an error in words when 15 seconds aren't enough. */
 async function allAnswer<T>(calls: Promise<T>[]): Promise<T[]> {
   let timer: NodeJS.Timeout | undefined;
-  const stuck = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("The confirms never all answered")), 15_000); });
+  const stuck = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("Not every confirm answered within 15 seconds")), 15_000); });
   try {
     return await Promise.race([Promise.all(calls), stuck]);
   } finally {
@@ -821,7 +923,7 @@ async function allAnswer<T>(calls: Promise<T>[]): Promise<T[]> {
   }
 }
 
-// Called in this process, so the calls overlap for sure and share one pool of 10 connections.
+// Called in this process, so the calls overlap and share one pool of connections.
 for (const [checks, each] of [[1, 12], [4, 4]] as const) {
   test(`${checks * each} confirms at once on ${checks} ${checks === 1 ? "check" : "checks"} all answer, and each check is verified once`, async () => {
     const actor = (person: Person) => ({ personId: person.id }) as Parameters<typeof confirmPickupHandshake>[0];
@@ -1015,6 +1117,54 @@ test.describe("Wallet passes", () => {
     await expect(getRidePassFor(support, id, kid, org)).rejects.toThrow("Support View cannot open or use ride passes");
   });
 
+  /** The audit rows for links made to this ride's passes. */
+  const linkRecords = async (rideId: string) =>
+    (await pool.query("select * from audit_events where action='wallet_pass.link_created' and target_id=$1", [rideId])).rows;
+
+  test("a link that's made leaves one audit row with the caller, the ride and the rider, and nothing secret", async () => {
+    // Their own links, because the hour's 20 are counted for each account.
+    const rider = await seedPerson("Link Maker");
+    const id = await seedRide([{ person: rider.id, requester: rider }]);
+    expect((await askForLink(neighbor, id, rider.id)).status).toBe(404);
+    expect((await askForLink(driver, id, rider.id)).status).toBe(404);
+    expect(await linkRecords(id)).toEqual([]);
+    const { ticket, path } = await linkFor(rider, id.toUpperCase(), rider.id.toUpperCase());
+    const records = await linkRecords(id);
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ organization_id: org, actor_person_id: rider.id, on_behalf_of_person_id: null, action: "wallet_pass.link_created", target_type: "ride", target_id: id, metadata: { riderPersonId: rider.id } });
+    expect(Object.keys(records[0].metadata)).toEqual(["riderPersonId"]);
+    const { serialNumber } = JSON.parse(unzipWithPython(await (await api.get(path)).body())["pass.json"].toString("utf8"));
+    const row = (await pool.query("select code_hash from ride_passes where ride_id=$1", [id])).rows[0];
+    for (const secret of [ticket, keptAs(ticket), serialNumber, row.code_hash, (await codeOf(rider, id)).split("#p=")[1], name("Link Maker")]) expect(JSON.stringify(records)).not.toContain(secret);
+
+    // No link, no row.
+    await scan(driver, await codeOf(rider, id));
+    expect((await askForLink(rider, id, rider.id)).status).toBe(403);
+    expect(await linkRecords(id)).toHaveLength(1);
+  });
+
+  test("a link still comes when its audit row can't be written, and the failure is reported", async () => {
+    const rider = await seedPerson("Link Keeper");
+    const id = await seedRide([{ person: rider.id, requester: rider }]);
+    const route = "/api/v1/rides/[id]/passes/[personId]/wallet-link";
+    const db = getDb()!;
+    const realQuery = db.query;
+    db.query = ((sql: string, values: unknown[]) =>
+      String(sql).includes("wallet_pass.link_created")
+        ? Promise.reject(new Error("The audit row wasn't saved"))
+        : (realQuery as (sql: string, values: unknown[]) => unknown).call(db, sql, values)) as unknown as typeof db.query;
+    let link: Awaited<ReturnType<typeof linkFor>>;
+    try {
+      link = await linkFor(rider, id, rider.id);
+    } finally {
+      db.query = realQuery;
+    }
+    expect((await api.get(link.path)).status()).toBe(200);
+    expect(await linkRecords(id)).toEqual([]);
+    const reports = (await pool.query("delete from application_errors where route_path=$1 returning message", [route])).rows;
+    expect(reports.map((row) => row.message)).toEqual(["The audit row wasn't saved"]);
+  });
+
   test("a used pass or one for a ride that's over has no link", async () => {
     const id = await seedRide([{ person: kid, requester: parent }, { person: neighborKid, requester: neighbor }]);
     expect((await checkOff(driver, id, kid)).body.result).toBe("checked_in");
@@ -1060,6 +1210,7 @@ test.describe("Wallet passes", () => {
     }
     expect([answer.status, answer.body]).toEqual([500, { error: { code: "server_problem", message: "Something went wrong. Try again." } }]);
     expect(tried).toHaveLength(1);
+    expect(await linkRecords(id)).toEqual([]);
     const reports = (await pool.query("select message,last_stack,route_path from application_errors where route_path=$1", ["/api/v1/rides/[id]/passes/[personId]/wallet-link"])).rows;
     expect(reports.map((row) => row.message)).toEqual(["The Wallet pass couldn't be kept for its link"]);
     expect(JSON.stringify(reports)).not.toMatch(/wallet-pass:|#p=|PK\\u0003|pass\.json/);

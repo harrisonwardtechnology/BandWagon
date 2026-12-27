@@ -164,6 +164,16 @@ export async function getRidePasses(identity: SessionIdentity, rideId: string, s
   };
 }
 
+/** Who is in, for the riders getRidePasses lists and in its order. It only reads: no pass row is made or changed, and no code is worked out. */
+export async function getRidePassesStatus(identity: SessionIdentity, rideId: string, scope?: Scope) {
+  const { ride, riders } = await passesToShowFor(identity, rideId, scope);
+  return {
+    rideId: ride.id as string,
+    status: ride.status,
+    passes: riders.map(({ personId, checkedInAt }) => ({ personId, checkedInAt })),
+  };
+}
+
 /**
  * One rider's pass, to keep somewhere other than the passes page, such as Apple
  * Wallet. It names no one. `pass` is null once it's used or the ride is over, and

@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test from "node:test";
 import jsQR from "jsqr";
+import QRCode from "qrcode";
 import { problemFromError } from "../src/lib/api-v1/policy.ts";
-import { checkInAnswer, checkInFromLibrary, driverRiders, passQr, passesToShow } from "../src/lib/api-v1/ride-pass.ts";
-import { rideCheckInResponse, ridePassesResponse, ridePassRidersResponse, rideScanRequest } from "../src/lib/api-v1/schemas.ts";
+import { checkInAnswer, checkInFromLibrary, driverRiders, passesStatus, passQr, passesToShow } from "../src/lib/api-v1/ride-pass.ts";
+import { rideCheckInResponse, ridePassesResponse, ridePassesStatusResponse, ridePassRidersResponse, rideScanRequest } from "../src/lib/api-v1/schemas.ts";
 import { codeUrl, parseRideCode } from "../src/lib/ride-pass-policy.ts";
 
 // The PNG reader the qrcode package itself uses.
@@ -43,6 +44,21 @@ test("the passes answer picks every field by name", async () => {
   assert.deepEqual(ridePassesResponse.parse(answer), answer);
   assert.deepEqual(parseRideCode(answer.passes[0].code), { kind: "pass", token: TOKEN });
   assert.equal(JSON.stringify(answer).includes("private"), false);
+});
+
+test("the status answer is the ride, its status and who is in, and draws nothing", async (t) => {
+  const draw = t.mock.method(QRCode, "toDataURL");
+  const answer = passesStatus(found());
+  assert.deepEqual(answer, {
+    ride: { id: RIDE_ID, status: "arrived" },
+    passes: [{ personId: RIDER_ID, checkedInAt: null }, { personId: RIDE_ID, checkedInAt: at(40).toISOString() }],
+  });
+  assert.deepEqual(ridePassesStatusResponse.parse(answer), answer);
+  assert.equal(ridePassesStatusResponse.safeParse({ ...answer, walletReady: false }).success, false);
+  assert.equal(draw.mock.callCount(), 0);
+  // The passes answer draws one for each code, so the count works.
+  await passesToShow(found(), ORIGIN);
+  assert.equal(draw.mock.callCount(), 1);
 });
 
 test("a pickup time is one somebody set or a timed event's start, and never an all-day event's", async () => {

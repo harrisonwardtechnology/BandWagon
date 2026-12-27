@@ -447,6 +447,15 @@ export const ridePassesResponse = z.object({
   walletReady: z.boolean().describe("Whether this server can make a pass for Apple Wallet."),
 }).strict();
 
+/** What to watch while a pass is on screen. It has no code, picture or name. */
+export const ridePassesStatusResponse = z.object({
+  ride: z.object({ id, status: rideStatus }).strict(),
+  passes: z.array(z.object({
+    personId: id,
+    checkedInAt: moment.nullable().describe("Null until the rider is in."),
+  }).strict()).describe("The same riders as the passes answer, in the same order."),
+}).strict();
+
 /** Where to get one pass for Apple Wallet, once. wallet-link.ts fills it in. */
 export const walletLinkResponse = z.object({
   url: z.string().url().describe("Open this in the phone's browser, which shows Apple's add sheet. It works once, and whoever opens it gets the pass, so don't store, log or share it."),

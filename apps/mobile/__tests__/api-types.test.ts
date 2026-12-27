@@ -56,6 +56,7 @@ const answers = [
   ["TrustedAdultsResponse", "/api/v1/trusted-adults", "get"],
   ["TrustedAdultInviteResponse", "/api/v1/trusted-adults", "post"],
   ["RidePassesResponse", "/api/v1/rides/{id}/passes", "get"],
+  ["RidePassesStatusResponse", "/api/v1/rides/{id}/passes/status", "get"],
   ["WalletLinkResponse", "/api/v1/rides/{id}/passes/{personId}/wallet-link", "post"],
   ["RidePassRidersResponse", "/api/v1/ride-passes/riders", "get"],
   ["RideCheckInResponse", "/api/v1/ride-passes/scan", "post"],

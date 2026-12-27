@@ -13,8 +13,7 @@ function secret(){const value=process.env.AUTH_SECRET||process.env.DATA_ENCRYPTI
 function hash(value:string){return crypto.createHmac("sha256",secret()).update(value).digest("hex");}
 function randomItem<T>(values:readonly T[]):T{return values[crypto.randomInt(values.length)];}
 
-// Inside a transaction, hand these the client that holds it. A second connection
-// from the pool would be waited for forever once every one is held that way.
+// Inside a transaction, hand these the client that holds it.
 type Queryable=Pick<PoolClient,"query">;
 
 async function loadRide(rideId:string,db:Queryable=dbRequired()){

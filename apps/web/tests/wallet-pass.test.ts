@@ -39,6 +39,7 @@ const needsTools = { skip: noWalletTools };
 const DAY = 86_400_000;
 const CODE = `https://rides.example.org/app/rides/scan#p=${"Ab3_-".repeat(9).slice(0, 43)}`;
 const PICKUP = new Date("2027-01-02T23:30:15.250Z");
+const REDIS_URL = "redis://redis.example.org:6379";
 const CLOSES = new Date("2027-01-03T11:30:15.250Z");
 
 let made: ReturnType<typeof makeWalletChain> | undefined;
@@ -322,18 +323,35 @@ test("a link answer is an address and a time, and nothing else", () => {
 // ---- Platform Health ----
 
 test("the Wallet Passes line names what's wrong, and isn't there until WALLET_MODE is set", needsTools, () => {
-  const { settings } = chain();
+  const settings = { ...chain().settings, REDIS_URL };
   for (const mode of [undefined, "", " "]) assert.equal(walletHealth(withSetting({ WALLET_MODE: mode, WALLET_PASS_KEY: "bad" })), null);
   assert.deepEqual([walletHealth(settings)?.status, walletHealth(settings)?.configured], ["healthy", true]);
   assert.deepEqual([walletHealth({ WALLET_MODE: "off" })?.status, walletHealth({ WALLET_MODE: "off" })?.configured], ["healthy", false]);
   const mismatched = walletHealth(withSetting({ WALLET_PASS_TYPE_ID: "pass.org.example.other" }));
   assert.deepEqual([mismatched?.status, mismatched?.configured], ["failed", false]);
   assert.match(mismatched!.detail, /WALLET_PASS_CERT is not for the pass type in WALLET_PASS_TYPE_ID/);
-  assertNoSecrets(mismatched, { ...settings, WALLET_PASS_TYPE_ID: "pass.org.example.other", WALLET_MODE: "" });
+  assertNoSecrets(mismatched, { ...chain().settings, WALLET_PASS_TYPE_ID: "pass.org.example.other", WALLET_MODE: "" });
   const ends = Date.parse(new crypto.X509Certificate(settings.WALLET_PASS_CERT).validTo);
   const warned = walletHealth(settings, ends - 5.5 * DAY);
   assert.deepEqual([warned?.status, warned?.configured], ["degraded", true]);
   assert.match(warned!.detail, /expires in 5 days/);
+});
+
+test("the Wallet Passes line says when there's no Redis, which a link needs", needsTools, () => {
+  const words = "REDIS_URL is not set. A Wallet pass link needs it.";
+  const { settings } = chain();
+  for (const missing of [undefined, ""]) {
+    const line = walletHealth({ ...settings, REDIS_URL: missing });
+    assert.deepEqual([line?.status, line?.configured, line?.detail], ["failed", false, `No Wallet pass can be made. ${words}`]);
+  }
+  const both = walletHealth({ WALLET_MODE: "on" })!;
+  assert.ok(both.detail.includes("WALLET_PASS_KEY is missing.") && both.detail.endsWith(words));
+  const line = walletHealth({ ...settings, REDIS_URL })!;
+  assert.deepEqual([line.status, line.detail], ["healthy", "Settings are in place."]);
+  assertNoSecrets(walletHealth({ WALLET_MODE: "on", REDIS_URL }), { REDIS_URL });
+  // Turned off on purpose, or never set up, it isn't a problem.
+  assert.equal(walletHealth({ WALLET_MODE: "off" })?.status, "healthy");
+  assert.equal(walletHealth({}), null);
 });
 
 test("Platform Health lists it for platform administrators only, and counts it", needsTools, async (t) => {
