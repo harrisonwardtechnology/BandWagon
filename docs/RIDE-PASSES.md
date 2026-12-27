@@ -35,6 +35,8 @@ The normal phone camera works too. No pass to scan? Tap **Check Off** next to th
 4. Tap **Print Badge**.
 5. Clip it inside a backpack.
 
+A badge scanned on a community's own address looks only at rides in that community.
+
 The badge has no name, school or phone number on it. Lost it? Tap **Replace Badge**. The old one stops working right away.
 
 ## Rules
@@ -61,7 +63,7 @@ As before, the Verified Pickup requirement is enforced for the ride's primary ri
 - Camera frames are read on the phone. Nothing is uploaded.
 - Only `/app/rides/scan` may use the camera. Every other page still blocks it.
 - Family alerts say "Your rider is checked in with their driver." No names, since alerts show on locked screens.
-- Check-ins and refused scans are saved in `ride_status_events`. Badge changes are saved in `audit_events`.
+- Check-ins and refused scans are saved in `ride_status_events`. Badge changes and each Apple Wallet link made are saved in `audit_events`, never with a code.
 - Support View can't open or use passes or badges.
 - Location is never read.
 

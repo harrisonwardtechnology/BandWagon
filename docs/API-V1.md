@@ -225,10 +225,14 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 | POST | `/api/v1/waitlist-entries/{id}/standby` | Yes | Yes | Takes or passes on a seat that opened |
 | POST | `/api/v1/locations/{id}/view` | Yes | Yes | Shows one exact address, and records it |
 | GET | `/api/v1/rides/{id}/passes` | Yes | Yes | The passes the person may show for a ride |
+| GET | `/api/v1/rides/{id}/passes/status` | Yes | Yes | Who is in, for the same riders. The one to read again while a pass is on screen |
 | POST | `/api/v1/rides/{id}/passes/{personId}/wallet-link` | Yes | Yes | Makes a link that adds one rider's pass to Apple Wallet, once |
 | GET | `/api/v1/ride-passes/riders` | Yes | Yes | The riders on a driver's own rides that are happening now |
 | POST | `/api/v1/ride-passes/scan` | Yes | Yes | Checks in the rider whose pass or badge was scanned |
 | POST | `/api/v1/rides/{id}/riders/{personId}/check-in` | Yes | Yes | Checks in a rider by name, when they don't need a pass |
+| GET | `/api/v1/rides/{id}/pickup-check` | Yes | Yes | The two-sided pickup check for a ride |
+| POST | `/api/v1/rides/{id}/pickup-check` | Yes | Yes | Starts a pickup check, or gets the open or verified one |
+| POST | `/api/v1/rides/{id}/pickup-check/confirm` | Yes | Yes | Confirms the person's side of the open pickup check |
 | GET | `/api/v1/trusted-adults` | Yes | Yes | Lists the household's trusted adults and invitations, and the families the person helps |
 | POST | `/api/v1/trusted-adults` | Yes | Yes | Invites a trusted adult |
 | POST | `/api/v1/trusted-adults/{id}/status` | Yes | Yes | Pauses, resumes or removes a trusted adult |
@@ -328,26 +332,29 @@ The app has the website's own [Ride Passes](RIDE-PASSES.md). The rider shows a Q
 | Route | What It Does | What It Answers | Limit for Each Account |
 | --- | --- | --- | --- |
 | `GET /api/v1/rides/{id}/passes` | The passes the person may show | `{ "ride", "passes", "walletReady" }` | The 120 requests a minute every signed-in route shares |
+| `GET /api/v1/rides/{id}/passes/status` | Who is in, for the same riders | `{ "ride", "passes" }` | The shared 120 a minute |
 | `POST /api/v1/rides/{id}/passes/{personId}/wallet-link` | A link that adds one pass to Apple Wallet | `{ "url", "expiresAt" }` | 20 an hour |
 | `GET /api/v1/ride-passes/riders` | The riders on the person's own drives | `{ "rides" }` | The shared 120 a minute |
 | `POST /api/v1/ride-passes/scan` | Checks in by a scanned code | A [check-in answer](#check-in-answers) | 60 a minute, shared with check-in by name |
 | `POST /api/v1/rides/{id}/riders/{personId}/check-in` | Checks in by name | A [check-in answer](#check-in-answers) | 60 a minute, shared with scans |
 
-All five need the [community header](#the-community-header), count toward the shared 120 a minute too, and follow [Limits](#limits). None takes an `Idempotency-Key`.
+All six need the [community header](#the-community-header), count toward the shared 120 a minute too, and follow [Limits](#limits). None takes an `Idempotency-Key`.
 
 **Showing a Pass.** `GET /api/v1/rides/{id}/passes` answers `{ "ride", "passes", "walletReady" }`.
 
 - **What's in a Pass.** `code` is the exact text inside the QR, and `qr` is a 600 pixel PNG of it in a data URL, dark on white with its quiet zone, a few kilobytes in size.
-- **Who Gets One.** The rider, a guardian, a trusted adult who can see ride details, or the adult who asked for another adult's ride. Everyone else, and anyone sending another community's header, gets the same `not_found` as a ride that doesn't exist.
+- **Who Gets One.** The rider, a guardian, a trusted adult who can see ride details, or the adult who asked for another adult's ride. Everyone else gets the same `not_found` as a ride that doesn't exist, and so does someone sending the header of another community they belong to. Someone who isn't a member of the header's community gets `not_allowed` before any ride is read.
 - **Where the Code Leads.** The code is a link to the scan page on the main BandWagon site (the first name in `PLATFORM_HOSTNAMES`), for every community. The website puts its own address there. A scan reads only the part after the `#`, so either one works in the app and on the website.
 - **Keep It Secret.** Whoever holds a code can be checked in with it. Show it, and don't store or log it. The server keeps only a hash.
 - **Wallet.** `walletReady` says whether this server can make a pass for [Apple Wallet](#a-pass-in-apple-wallet). When it's false, don't show the button.
 
+**Watching for the Check-In.** Show the pass from one read of `/passes`, then read `GET /api/v1/rides/{id}/passes/status` every few seconds until `checkedInAt` is set. Read `/passes` once, because it draws the pictures and sends the codes. The status answer is `{ "ride": { "id", "status" }, "passes": [{ "personId", "checkedInAt" }] }`, with the same riders in the same order and the same `not_found`. It never has a code, a picture or a name, and reading it changes nothing.
+
 **The Driver's Riders.** `GET /api/v1/ride-passes/riders` lists the rides this person drives that are happening now, with each rider's name, `checkedInAt` and `needsPass`.
 
-**Checking In.** `POST /api/v1/ride-passes/scan` takes `{ "code": "..." }`, the text the camera read, at most 400 characters. A badge's code works too. `POST /api/v1/rides/{id}/riders/{personId}/check-in` takes no body and is the website's Check Off, for a rider with no pass to scan.
+**Checking In.** `POST /api/v1/ride-passes/scan` takes `{ "code": "..." }`, the text the camera read, at most 400 characters. A badge's code works too. A driver's scan works for any ride they drive, whichever of their communities the header names. `POST /api/v1/rides/{id}/riders/{personId}/check-in` takes no body and is the website's Check Off, for a rider with no pass to scan. It works only for a ride the person drives in the header's community.
 
-**Times.** Both `GET` routes say `pickupAt`, `eventStartsAt` and `eventAllDay` for a ride. `pickupAt` is the time somebody set, or the event's start when nobody did. It's null when nobody set a time and there is no event or the event is all day. When `eventAllDay` is true, `eventStartsAt` is midnight UTC, so show its UTC date and no time. `opensAt` is always a real time, or null when the ride has none.
+**Times.** `/passes` and `/ride-passes/riders` say `pickupAt`, `eventStartsAt` and `eventAllDay` for a ride. `pickupAt` is the time somebody set, or the event's start when nobody did. It's null when nobody set a time and there is no event or the event is all day. When `eventAllDay` is true, `eventStartsAt` is midnight UTC, so show its UTC date and no time. `opensAt` is always a real time, or null when the ride has none.
 
 ### Check-In Answers
 
@@ -362,7 +369,7 @@ Both check-in routes answer the same way:
 - **Safe to Repeat.** After a lost answer, send the same call again. For a pass or a check-in by name that already worked, it answers `already` and changes nothing until the ride is over, and `refused` after that. One exception: if a driver has two rides underway for the same child, scanning that child's badge again can check them in on the other ride.
 - **A Refusal Is a 200.** It isn't a problem, because the driver has to see the words. A code that's too long, or anything but `code` in the body, is `bad_request`.
 - **What a Refusal Says.** One of the library's sentences: tap On My Way first, the ride is finished or cancelled, the pass is for a different day or time, the rider needs Verified Pickup, the code isn't a BandWagon pass, or the rider isn't on your ride.
-- **Someone Else's Ride.** A ride that doesn't exist, another driver's ride, a rider who isn't on it and a ride in another community all get the same refusal.
+- **Someone Else's Ride.** A ride that doesn't exist, another driver's ride, a rider who isn't on it and, for a check-in by name, a ride in another community all get the same refusal.
 
 ### What Is Never Returned
 
@@ -376,14 +383,14 @@ Both check-in routes answer the same way:
 
 `POST /api/v1/rides/{id}/passes/{personId}/wallet-link` takes no body and answers `{ "url", "expiresAt" }`. Open `url` in Safari and the iPhone shows Apple's add sheet.
 
-- **Off Until It's Set Up.** See [Before Wallet Passes Are Turned On](#before-wallet-passes-are-turned-on). Without `WALLET_MODE=on`, `WALLET_PASS_TYPE_ID`, `WALLET_PASS_CERT`, `WALLET_PASS_KEY`, `WALLET_WWDR_CERT` and `APPLE_TEAM_ID`, all well formed and belonging together, and with a `WALLET_SIGNATURE_DIGEST` that's blank, `sha256` or `sha1`, the answer is `not_allowed` with "Wallet Passes Are Not Turned On for This Server Yet", and every other route works. Once `WALLET_MODE` is set to something, Platform Health names each setting that's wrong and warns 30 days before a certificate runs out. It never shows a value, and the health routes anyone can open don't mention it.
+- **Off Until It's Set Up.** See [Before Wallet Passes Are Turned On](#before-wallet-passes-are-turned-on). Without `WALLET_MODE=on`, `WALLET_PASS_TYPE_ID`, `WALLET_PASS_CERT`, `WALLET_PASS_KEY`, `WALLET_WWDR_CERT` and `APPLE_TEAM_ID`, all well formed and belonging together, and with a `WALLET_SIGNATURE_DIGEST` that's blank, `sha256` or `sha1`, the answer is `not_allowed` with "Wallet Passes Are Not Turned On for This Server Yet", and every other route works. Once `WALLET_MODE` is set to something, Platform Health names each setting that's wrong, says when `REDIS_URL` isn't set, and warns 30 days before a certificate runs out. It never shows a value, and the health routes anyone can open don't mention it.
 - **Who Can Make One.** Whoever may show that rider's pass, checked again for every link. Anyone else gets the same `not_found` as for a ride that doesn't exist.
 - **A Pass That's No Use.** Once the rider is in or the ride is over, the answer is `not_allowed` with "This Pass Has Been Used or Its Ride Is Over". A pass already on a phone stays there. After check-in a scan of it answers `already` until the ride is over, and `refused` after that.
 - **The Same Code as the Screen.** A pass already added to Wallet is the same code as the pass on the screen. It keeps working for its ride until it is used or the ride's window closes, whoever holds the phone. Only the ride's assigned driver's scan counts.
 - **Once, for a Minute.** The link leads to `GET /api/wallet-pass/{ticket}` on the main site. That address isn't part of `/api/v1`: it needs no sign-in and reads no cookie or token, because the ticket is the permission. The first `GET` gets the pass and uses the ticket up. After that, after 60 seconds, or for a ticket that was made up, it's an empty 404. `HEAD` doesn't use the ticket up.
 - **Each Call Is a New Link.** Adding the same pass again replaces the one in Wallet.
 - **What's in It.** The code, a serial number that says nothing, the pickup time if there is one, when the code stops working and fixed words. With more than one rider in the family it says "Rider 1 of 2", in the order `passes` lists them. It never has a name, an address, a community, an event, a driver or a car.
-- **What's Kept.** The finished pass is in Redis for 60 seconds under a hash of the ticket, so this needs Redis. If Redis is down, the answer is `server_problem`.
+- **What's Kept.** Each link that's made leaves one `audit_events` row, `wallet_pass.link_created`, with who made it, the ride and the rider's ID, and never the code or the link. The finished pass is in Redis for 60 seconds under a hash of the ticket, so this needs Redis. If Redis is down, the answer is `server_problem`.
 - **When iOS Suggests It.** The pickup time is in `relevantDates`, which iOS 18 and later read. Apple has deprecated the older `relevantDate`.
 
 `src/lib/wallet/` builds and signs the pass with Node's own `crypto`, and `src/lib/api-v1/wallet-link.ts` makes and serves the link.
@@ -526,7 +533,7 @@ Ride routes are made with `rideRoute(...)` in `src/lib/api-v1/ride-route.ts`, wh
 
 A request to the API can hold anything, so each v1 ride route makes these checks itself, on the server, before it calls the ride library. Each one matches what a page of the website offers, so the app and the website stay in step. When one of those pages changes, change its row here and the check behind it.
 
-First, **your own IDs only**: every ride route apart from the [ride pass](#ride-passes) ones, whose library makes this check itself, finds the ID it was sent in the caller's own overview for the header's community, and the trusted adult routes find theirs in the caller's own household or grants. Anything else is `not_found` before the library is called. After that, each of these keeps v1 to what one page of the website offers:
+First, **your own IDs only**: every ride route apart from the [ride pass](#ride-passes) ones, which check that the ride is the caller's to show or to drive, finds the ID it was sent in the caller's own overview for the header's community, and the trusted adult routes find theirs in the caller's own household or grants. Anything else is `not_found` before the library is called. After that, each of these keeps v1 to what one page of the website offers:
 
 | Check | The Website Page It Mirrors |
 | --- | --- |
@@ -652,7 +659,7 @@ Wallet passes are off until these are done, in this order. The steps are for a W
   - In the Apple Developer account, open Certificates, Identifiers & Profiles.
   - Open Identifiers, click the plus button and pick Pass Type IDs.
   - Type a description and an identifier that starts with `pass.`, then register it. `pass.club.bandwagon.ridepass` shows the shape only. Pick your own.
-- [ ] **Make a private key and a certificate request.** Use a new, empty folder that no cloud service syncs. Run the first line by itself. If it says the folder is already there, stop and use another name, so an older key isn't written over.
+- [ ] **Make a private key and a certificate request.** Use a new, empty folder that no cloud service syncs or backs up. If it's easy, make it somewhere your backup and sync tools don't cover. If not, do every step through **Put the key away** in one sitting. Run the first line by itself. If it says the folder is already there, stop and use another name, so an older key isn't written over.
 
   ```powershell
   New-Item -ItemType Directory "$HOME\bandwagon-wallet"
@@ -698,7 +705,7 @@ Wallet passes are off until these are done, in this order. The steps are for a W
   - Have the ride's driver tap On My Way, then scan the pass from Wallet.
   - If the phone says the pass cannot be added, set `WALLET_SIGNATURE_DIGEST=sha1`, deploy and try again.
   - Write down which digest worked.
-- [ ] **Set up production,** once a pass has been added and scanned on staging. Set the same six settings in the production app in Coolify from the files kept in your password manager (turn the `.cer` into PEM again, and download the WWDR certificate again), with `WALLET_SIGNATURE_DIGEST` set only if staging needed it. Then deploy, check Platform Health and put the key away as above.
+- [ ] **Set up production,** once a pass has been added and scanned on staging. Set the same six settings (`WALLET_MODE`, `WALLET_PASS_TYPE_ID`, `WALLET_PASS_CERT`, `WALLET_PASS_KEY`, `WALLET_WWDR_CERT` and `APPLE_TEAM_ID`) in the production app in Coolify from the files kept in your password manager (turn the `.cer` into PEM again, and download the WWDR certificate again), with `WALLET_SIGNATURE_DIGEST` set only if staging needed it. Then deploy, check Platform Health and put the key away as above.
 
 **Each Year.** The certificate lasts about a year. Platform Health warns when fewer than 30 days are left. Once it has expired, no new pass can be made. To renew:
 

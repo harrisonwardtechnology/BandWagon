@@ -176,8 +176,10 @@ A script signed in as a family member reads a pass for a confirmed ride; signed 
 Where these differ from the text above, these are what was built.
 
 - The passes and riders answers carry `eventStartsAt` and `eventAllDay`, and `pickupAt` is null for an untimed all-day event.
-- A badge scan looks only at rides in the header's community.
-- The pickup check is offered only to the driver, the ride's first rider, that rider's guardian and a trusted adult who can currently see that rider's ride details.
+- `GET /api/v1/rides/{id}/passes/status` says who is in, with no code and no picture. An app shows the pass from one read of `/passes` and watches for the check-in with this one.
+- A scan isn't limited to the header's community. A pass or badge works for any ride the caller drives, as on the main website.
+- Check-in by name goes to the library only for a ride the caller drives in the header's community. Any other ride gets the library's "not on your ride" refusal.
+- The pickup check is offered only to the driver, the ride's first rider, that rider's guardian and a trusted adult who asked for the ride and can currently see that rider's ride details.
 - `GET` and start answer `{ pickupCheck }`.
 - Confirming an already verified check answers 200 and writes nothing.
 - A start after a verified check answers that check.
