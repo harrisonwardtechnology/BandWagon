@@ -25,16 +25,20 @@ jest.mock("@expo/app-integrity", () => ({ isSupported: true }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
 jest.mock("../src/reporting/report", () => ({ ...jest.requireActual("../src/reporting/report"), report: jest.fn() }));
 
-/** `broken` makes every switch of community do nothing. `signIn` is the app's own. */
-const mockSession = { broken: false, signIn: (_token: string): Promise<void> => Promise.reject(new Error("not drawn")) };
+/** `broken` makes every switch of community do nothing. `afterPick` runs right after one is asked for. `signIn` is the app's own. */
+const mockSession = { broken: false, signIn: (_token: string): Promise<void> => Promise.reject(new Error("not drawn")), afterPick: () => {} };
 jest.mock("../src/session/SessionProvider", () => {
   const real = jest.requireActual("../src/session/SessionProvider");
+  const pickThen = (pick: (id: string) => void) => (id: string) => {
+    pick(id);
+    mockSession.afterPick();
+  };
   return {
     ...real,
     useSession: () => {
       const session = real.useSession();
       mockSession.signIn = session.signIn;
-      return mockSession.broken ? { ...session, pickCommunity: () => {} } : session;
+      return mockSession.broken ? { ...session, pickCommunity: () => {} } : { ...session, pickCommunity: pickThen(session.pickCommunity) };
     },
   };
 });
@@ -59,8 +63,12 @@ const ok = (body: unknown): Reply => ({ status: 200, body });
 const refused = (): Reply => ({ status: 401, body: { error: { code: "not_signed_in", message: "Sign in to keep going." } } });
 const unavailable = (): Reply => ({ status: 503, body: { error: { code: "unavailable", message: "Not open." } } });
 
+const working = () => ok({ dashboard: overview({ events: [event("Band Practice", new Date(now + 86_400_000).toISOString())] }) });
+
 let sessions: () => Reply | Promise<Reply>;
-let dashboards: () => Reply;
+let dashboards: () => Reply | Promise<Reply>;
+/** The answer to Invite a Trusted Adult. */
+let invites: () => Reply | Promise<Reply>;
 /** The community of each ride overview asked for, in order. */
 let asked: string[];
 let listeners: Set<(state: string) => void>;
@@ -76,6 +84,8 @@ beforeEach(() => {
   mockStore.clear();
   mockStore.set("bandwagon.sessionToken", "token-1");
   mockSession.broken = false;
+  mockSession.afterPick = () => {};
+  invites = unavailable;
   asked = [];
   now = Date.now();
   listeners = new Set();
@@ -91,14 +101,15 @@ beforeEach(() => {
       householdId: null,
       communities: [community(NORTH, "North Band"), community(SOUTH, "South Team")],
     });
-  dashboards = () => ok({ dashboard: overview({ events: [event("Band Practice", new Date(now + 86_400_000).toISOString())] }) });
+  dashboards = working;
   global.fetch = jest.fn(async (url: string, init: { method: string; headers: Record<string, string> }) => {
     const path = url.replace("https://bandwagon.club", "");
     let reply: Reply;
     if (path === "/api/v1/dashboard") {
       asked.push(init.headers["x-bandwagon-organization"]);
-      reply = dashboards();
+      reply = await dashboards();
     } else if (init.method === "DELETE") reply = ok({ ok: true });
+    else if (init.method === "POST") reply = await invites();
     else reply = path === "/api/v1/session" ? await sessions() : unavailable();
     return { ok: reply.status < 400, status: reply.status, headers: { get: () => null }, text: async () => JSON.stringify(reply.body) };
   }) as unknown as typeof fetch;
@@ -267,6 +278,36 @@ describe("a tap while signed in and unlocked", () => {
     expect(mockStore.get("bandwagon.lastCommunityId")).toBe(SOUTH);
   });
 
+  test("a second tap that comes before the first one's switch is drawn is the one that opens", async () => {
+    await startOnHome();
+    let once = true;
+    mockSession.afterPick = () => {
+      if (once) iphone.tap(tapOn(alertFromApple({ t: "household_delegate_activity", o: NORTH })));
+      once = false;
+    };
+    await tap({ t: "ride_matched", o: SOUTH });
+    expect(once).toBe(false);
+    expect(path()).toBe("/account/trusted-adults");
+    expect(mockStore.get("bandwagon.lastCommunityId")).toBe(NORTH);
+    await go("/home");
+    expect(inCommunity("North Band")).toBe(true);
+  });
+
+  test.each([
+    ["opens another tab", { t: "ride_matched", o: NORTH }, "/rides"],
+    ["only changes the community", { t: "safety_alert", o: SOUTH }, "/home"],
+  ])("the open list of communities closes when a tap %s, and stays closed", async (_what, fields, route) => {
+    await startOnHome();
+    const sheet = () => screen.queryByTestId("community-sheet-scroll", { includeHiddenElements: true });
+    await press("North Band");
+    expect(sheet()).not.toBeNull();
+    await tap(fields);
+    expect(path()).toBe(route);
+    expect(sheet()).toBeNull();
+    await go("/home");
+    expect(sheet()).toBeNull();
+  });
+
   test("a switch that doesn't happen opens Home in the community on screen", async () => {
     await startOnHome();
     mockSession.broken = true;
@@ -353,6 +394,55 @@ describe("Back after a tap", () => {
   });
 });
 
+describe("a tap while an invitation is being sent", () => {
+  const invited = () => ok({ canManage: true, trustedAdults: [], invitations: [], familiesHelped: [], emailSent: true, invitationId: "i" });
+
+  /** Sends one, and returns how to answer it. */
+  async function sending() {
+    await startOnHome();
+    await go("/account/trusted-adults");
+    await act(async () => router.push("/account/invite-trusted-adult"));
+    let answer!: (reply: Reply) => void;
+    invites = () => new Promise((done) => (answer = done));
+    await fireEvent.changeText(screen.getByLabelText(t("theirEmail")), "gran@example.test");
+    await fireEvent.press(screen.getByRole("switch", { name: t("mayRequestRides") }));
+    await press(t("allChildrenChoice"));
+    await press(t("sendInvitation"));
+    return (reply: Reply) => act(async () => answer(reply));
+  }
+
+  test.each([
+    ["sent", invited],
+    ["refused", unavailable],
+  ])("waits where it is until the invitation is %s, and then opens", async (_how, reply) => {
+    const answer = await sending();
+    await tap({ t: "ride_matched", o: SOUTH });
+    expect(path()).toBe("/account/invite-trusted-adult");
+    expect(mockStore.has("bandwagon.lastCommunityId")).toBe(false);
+    await answer(reply());
+    expect(path()).toBe("/rides");
+    expect(mockStore.get("bandwagon.lastCommunityId")).toBe(SOUTH);
+  });
+
+  test("is dropped if that takes longer than a tap lasts", async () => {
+    const answer = await sending();
+    await tap({ t: "ride_matched", o: NORTH });
+    now += TAP_LASTS_MS + 1;
+    await answer(invited());
+    expect(path()).toBe("/account/invite-trusted-adult");
+  });
+
+  test("a lock that closes the form doesn't hold taps for good", async () => {
+    mockStore.set("bandwagon.faceIdLock", "on");
+    await sending();
+    lockOn();
+    await away(60_000);
+    await tap({ t: "ride_matched", o: NORTH });
+    await unlock();
+    expect(path()).toBe("/rides");
+  });
+});
+
 describe("a tap while locked", () => {
   test("waits, asks for nothing, and opens once after the unlock", async () => {
     await startAndLock();
@@ -410,6 +500,24 @@ describe("a tap while locked", () => {
     now += wait;
     await unlock();
     expect(path()).toBe(route);
+  });
+
+  test("a 401 that lands behind the lock drops it", async () => {
+    mockStore.set("bandwagon.faceIdLock", "on");
+    await startOnHome();
+    // Asked for before the lock, and answered after it.
+    let answer!: (reply: Reply) => void;
+    dashboards = () => new Promise((done) => (answer = done));
+    await receive({ t: "ride_matched", o: NORTH });
+    lockOn();
+    await away(60_000);
+    expect(locked()).toBe(true);
+    await tap({ t: "ride_matched", o: NORTH });
+    await act(async () => answer(refused()));
+    await screen.findByRole("button", { name: t("passkeyButton") });
+    dashboards = working;
+    await signInAgain();
+    expect(path()).toBe("/home");
   });
 
   test("signing out from the lock drops it, so it isn't there for the next person", async () => {
@@ -483,6 +591,18 @@ describe("a tap that starts the app", () => {
     sessions = good;
     await press(t("tryAgain"));
     await waitFor(() => expect(path()).toBe("/rides"));
+  });
+
+  test("is dropped when the check only works after it's too old", async () => {
+    const good = sessions;
+    sessions = unavailable;
+    await startWith({ t: "ride_matched", o: NORTH });
+    sessions = good;
+    now += TAP_LASTS_MS + 1;
+    await press(t("tryAgain"));
+    await screen.findByText("Band Practice");
+    await settle();
+    expect(path()).toBe("/home");
   });
 
   test("a signed-out app drops it", async () => {

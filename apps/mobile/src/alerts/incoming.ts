@@ -7,6 +7,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 
 import { refreshRides } from "../rides/store";
+import { useHeldOpen } from "../session/holding";
 import { useSession } from "../session/SessionProvider";
 import { sessionUsable } from "../session/store";
 import { destinationFor } from "./destination";
@@ -97,6 +98,8 @@ export function useIncomingAlerts() {
   const front = useSyncExternalStore(watchFront, inFront);
   // The first screen after a sign-in goes to Home by itself, so a tap opens after that.
   const inTabs = useSegments()[0] === "(app)";
+  // Such as an invitation being sent: what came of it would be lost.
+  const held = useHeldOpen();
   /** The number of the tap that a switch of community was last asked for. */
   const [switchedFor, setSwitchedFor] = useState(0);
   const personId = account?.id ?? null;
@@ -126,7 +129,9 @@ export function useIncomingAlerts() {
   useEffect(() => {
     if (!tap || tap !== waiting) return;
     if (status === "signedOut") return hold(null);
-    if (status !== "signedIn" || !sessionUsable() || !front || !inTabs) return;
+    // sessionUsable() goes false the moment the app locks, before the status here does. If
+    // the app being in front were ever drawn before the lock, only this would stop the tap.
+    if (status !== "signedIn" || !sessionUsable() || !front || !inTabs || held) return;
     const waited = Date.now() - tap.at;
     // A clock set back while it waited counts as too long.
     if (waited < 0 || waited > TAP_LASTS_MS) return hold(null);
@@ -137,5 +142,5 @@ export function useIncomingAlerts() {
     // Both show in the same drawing, and this runs again after it.
     setSwitchedFor(tap.number);
     pickCommunity(named);
-  }, [tap, status, front, inTabs, communities, communityId, switchedFor, pickCommunity]);
+  }, [tap, status, front, inTabs, held, communities, communityId, switchedFor, pickCommunity]);
 }

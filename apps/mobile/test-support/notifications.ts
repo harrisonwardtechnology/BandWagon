@@ -58,6 +58,8 @@ const start = {
   releaseType: 5 as number,
   /** Whether iOS takes alerts from Apple for this app. Asking for the token turns it on. */
   registered: false,
+  /** This app's alerts still in the iPhone's list. */
+  delivered: [] as Notifications.Notification[],
   /** The tap that opened the app, for a cold start. */
   lastResponse: null as Notifications.NotificationResponse | null,
 };
@@ -78,6 +80,7 @@ export const iphone = {
   },
   /** An alert arrives while the app is open. Answers with what iOS is told to do with it. */
   async receive(alert: Notifications.Notification) {
+    iphone.delivered = [...iphone.delivered, alert];
     listeners.received.forEach((listener) => listener(alert));
     return handler?.handleNotification(alert);
   },
@@ -124,6 +127,9 @@ export const notifications = {
   }),
   unregisterForNotificationsAsync: jest.fn(async () => {
     iphone.registered = false;
+  }),
+  dismissAllNotificationsAsync: jest.fn(async () => {
+    iphone.delivered = [];
   }),
   addPushTokenListener: jest.fn(listen(listeners.token)),
   addNotificationReceivedListener: jest.fn(listen(listeners.received)),

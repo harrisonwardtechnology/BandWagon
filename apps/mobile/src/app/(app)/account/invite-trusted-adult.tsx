@@ -14,6 +14,7 @@ import { cancelInvitation, inviteTrustedAdult, type InviteTrustedAdultInput } fr
 import { dateAndTime } from "../../../rides/format";
 import { useRides } from "../../../rides/store";
 import { useTrustedAction } from "../../../rides/useTrustedAction";
+import { useHoldOpen } from "../../../session/holding";
 import { useSession } from "../../../session/SessionProvider";
 import { t } from "../../../strings";
 
@@ -49,6 +50,7 @@ function InviteForm() {
   const [cancelled, setCancelled] = useState(false);
   /** The invitation itself is out. Leaving now would lose what came of it. */
   const [sending, setSending] = useState(false);
+  useHoldOpen(sending);
   const end = usePickupTime(inAMonth, { mustBeLater: true });
 
   // Their own children, never one they only help with.
@@ -99,7 +101,7 @@ function InviteForm() {
       setCancelled(true);
     });
 
-  // Both ways back are held while it's sent, which is 30 seconds at most.
+  // Both ways back, and a tapped alert, are held while it's sent, which is 30 seconds at most.
   const header = <Stack.Screen options={{ headerBackVisible: !sending, gestureEnabled: !sending }} />;
 
   if (result) {

@@ -27,16 +27,25 @@ export async function deviceToken(): Promise<string | null> {
   }
 }
 
-/**
- * Tells iOS to take no more alerts from Apple for this app, whatever the server still
- * has. It needs no network and never rejects. The next deviceToken() starts them again.
- */
-export async function stopAlertsHere(): Promise<void> {
+async function quietly(work: () => Promise<void>): Promise<void> {
   try {
-    await Notifications.unregisterForNotificationsAsync();
+    await work();
   } catch {
     // Nothing more the phone can do, and signing out goes on.
   }
+}
+
+/**
+ * For when a sign-in ends. Tells iOS to take no more alerts from Apple for this app,
+ * whatever the server still has, and takes this app's alerts off the iPhone, so the next
+ * person can't see or tap them. Neither waits for the other. It needs no network, asks
+ * the person nothing and never rejects. The next deviceToken() starts alerts again.
+ */
+export async function stopAlertsHere(): Promise<void> {
+  await Promise.all([
+    quietly(() => Notifications.unregisterForNotificationsAsync()),
+    quietly(() => Notifications.dismissAllNotificationsAsync()),
+  ]);
 }
 
 /**

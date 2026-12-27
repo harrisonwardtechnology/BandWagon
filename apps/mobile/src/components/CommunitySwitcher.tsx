@@ -1,6 +1,7 @@
 // The header button naming the community on screen, and the sheet of the others.
+import { useFocusEffect } from "expo-router";
 import { SymbolView } from "expo-symbols";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Modal, Pressable, StyleSheet, Text } from "react-native";
 
 import { useSession } from "../session/SessionProvider";
@@ -11,9 +12,12 @@ import { Button, Screen, Title } from "./ui";
 export function CommunitySwitcher({ color }: { color: string }) {
   const { communities, communityId, pickCommunity } = useSession();
   const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  // A tapped alert can change the community or open another tab, and the sheet would hide it.
+  useFocusEffect(useCallback(() => close, [close]));
+  useEffect(close, [communityId, close]);
   const current = communities.find((community) => community.id === communityId);
   if (!current || communities.length < 2) return null;
-  const close = () => setOpen(false);
 
   return (
     <>

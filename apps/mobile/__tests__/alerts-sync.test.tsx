@@ -12,7 +12,7 @@ import RootLayout from "../src/app/_layout";
 import { SessionProvider, useSession } from "../src/session/SessionProvider";
 import openapi from "./fixtures/openapi.json";
 import { setSessionUsable } from "../src/session/store";
-import { application, iphone, notifications, OTHER_TOKEN, TOKEN } from "../test-support/notifications";
+import { alertFromApple, application, iphone, notifications, OTHER_TOKEN, TOKEN } from "../test-support/notifications";
 
 const mockStore = new Map<string, string>();
 jest.mock("expo-secure-store", () => ({
@@ -578,6 +578,82 @@ test("a check still under way at sign-out doesn't start alerts again", async () 
   await act(async () => session().signOut());
   await act(async () => say("production"));
   expect(iphone.registered).toBe(false);
+});
+
+// ---- Alerts Already on the iPhone ----
+
+const leaveOne = () => (iphone.delivered = [alertFromApple({ t: "ride_matched", o: null })]);
+
+test("a tapped sign-out takes this app's alerts off the iPhone at once, and any that came while the server answered", async () => {
+  const { session } = await app();
+  leaveOne();
+  let finish!: (reply: Reply) => void;
+  answer = () => new Promise((resolve) => (finish = resolve));
+  let leaving!: Promise<void>;
+  await act(async () => {
+    leaving = session().signOut();
+  });
+  expect(session().status).toBe("signedIn");
+  expect(iphone.delivered).toEqual([]);
+  leaveOne();
+  await act(async () => {
+    finish(done());
+    await leaving;
+  });
+  expect(iphone.delivered).toEqual([]);
+});
+
+test("a 401 takes them off too", async () => {
+  const { session } = await app();
+  leaveOne();
+  other = refused;
+  await act(async () => void (await session().reload().catch(() => {})));
+  expect(session().status).toBe("signedOut");
+  expect(iphone.delivered).toEqual([]);
+});
+
+test("a start with no sign-in takes off what the last one left", async () => {
+  mockStore.clear();
+  leaveOne();
+  await app("signedOut");
+  expect(iphone.delivered).toEqual([]);
+});
+
+const troubles = [
+  ["fails", () => Promise.reject(new Error("iOS"))],
+  ["throws", () => { throw new Error("iOS"); }],
+  ["never answers", () => new Promise<void>(() => {})],
+] as const;
+
+test.each(troubles)("sign-out goes on, and iOS stops taking alerts, when taking them off %s", async (_why, trouble) => {
+  const { session } = await app();
+  notifications.dismissAllNotificationsAsync.mockImplementationOnce(trouble).mockImplementationOnce(trouble);
+  await act(async () => session().signOut());
+  expect(session().status).toBe("signedOut");
+  expect(iphone.registered).toBe(false);
+  expect(report).not.toHaveBeenCalled();
+});
+
+test.each(troubles)("they're taken off even when stopping new ones %s", async (_why, trouble) => {
+  const { session } = await app();
+  leaveOne();
+  notifications.unregisterForNotificationsAsync.mockImplementationOnce(trouble).mockImplementationOnce(trouble);
+  await act(async () => session().signOut());
+  expect(iphone.delivered).toEqual([]);
+});
+
+test("a lock, another community and the switch going off leave them there", async () => {
+  mockStore.set("bandwagon.faceIdLock", "on");
+  const { session } = await app("locked");
+  await act(async () => void (await session().unlock()));
+  leaveOne();
+  await comeBack(120_000);
+  expect(session().status).toBe("locked");
+  await act(async () => void (await session().unlock()));
+  await act(async () => session().pickCommunity("south"));
+  await act(async () => switchAlerts(false));
+  expect(iphone.delivered).toHaveLength(1);
+  expect(notifications.dismissAllNotificationsAsync).not.toHaveBeenCalled();
 });
 
 test("a start that only loads the session doesn't stop alerts", async () => {
