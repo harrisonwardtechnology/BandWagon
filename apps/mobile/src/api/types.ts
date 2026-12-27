@@ -342,6 +342,31 @@ export type RideCheckInResponse = {
   checkedInAt?: string;
 };
 
+/** The two-sided pickup check of one ride. Both phones show the same color, word and icon, and each side confirms. */
+export type PickupCheck = {
+  required: boolean;
+  mode: "off" | "optional" | "recommended" | "required";
+  /** The ride's newest check. Null when none was ever started. */
+  check: {
+    id: string;
+    color: string;
+    word: string;
+    icon: string;
+    status: "pending" | "driver_confirmed" | "passenger_confirmed" | "verified" | "expired";
+    expiresAt: string;
+    /** The side the caller confirms for. */
+    myRole: "driver" | "rider";
+    iConfirmed: boolean;
+    theyConfirmed: boolean;
+  } | null;
+};
+
+/** GET and POST /api/v1/rides/{id}/pickup-check */
+export type PickupCheckResponse = { pickupCheck: PickupCheck };
+
+/** POST /api/v1/rides/{id}/pickup-check/confirm. A verified check can move the ride, so the overview comes too. */
+export type PickupCheckConfirmResponse = { pickupCheck: PickupCheck; dashboard: DashboardResponse["dashboard"] };
+
 /** GET /api/v1/account */
 export type AccountResponse = {
   requests: {

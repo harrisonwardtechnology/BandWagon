@@ -16,7 +16,7 @@ const OURS = new Set(["Database is not configured", "AUTH_SECRET or DATA_ENCRYPT
 
 /** Library files whose refusals a ride route can meet. A new message in one needs a row in the table. */
 const LIBRARY = [
-  "product", "ride-lifecycle", "ride-waitlists", "household-delegates", "child-access", "driver-eligibility", "matching", "ride-passes",
+  "product", "ride-lifecycle", "ride-waitlists", "household-delegates", "child-access", "driver-eligibility", "matching", "ride-passes", "pickup-handshake",
   // What those call for the same actions.
   "rides", "ride-policy", "location-privacy",
 ];
@@ -245,6 +245,11 @@ test("an ID that belongs to someone else answers like one that doesn't exist", (
     "Support View cannot open or use ride passes",
     // Covers another household's invitation too.
     "This invitation is no longer open",
+    // The pickup check's ways of saying that a ride or a check isn't the caller's.
+    "You are not authorized for this ride",
+    "You are not authorized for this pickup verification",
+    "This pickup verification is for another ride",
+    "Pickup verification not found",
   ]) assert.deepEqual(answer(message), missing, message);
 });
 
@@ -257,6 +262,12 @@ test("known refusals say what to do in plain words", () => {
     "Driver is not eligible for this organization", // from the database's own check
     "Driver is not eligible for this organization: Insurance is not verified; Driver license is expired",
   ]) assert.deepEqual(answer(message), { code: "not_allowed", message: "Finish Your Driver Setup on the Website First" }, message);
+  for (const [message, words] of [
+    ["Pickup verification becomes available when the driver is en route or has arrived", "The Pickup Check Starts Once the Driver Is On My Way"],
+    ["Pickup verification is disabled for this organization", "This Community Doesn't Use Pickup Checks"],
+    ["Pickup verification has expired", "That Pickup Check Ran Out. Start a New One."],
+    ["No active pickup verification", "There Is No Pickup Check to Confirm. Start One First."],
+  ]) assert.deepEqual(answer(message), { code: "not_allowed", message: words }, message);
   assert.equal(answer("Invalid ride transition: confirmed -> completed")?.code, "bad_request");
   assert.equal(answer("This carpool already has 3 seats taken or offered")?.code, "bad_request");
 });

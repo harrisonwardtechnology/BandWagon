@@ -472,6 +472,27 @@ export const rideCheckInResponse = z.object({
   checkedInAt: moment.optional(),
 }).strict();
 
+const pickupCheck = z.object({
+  required: z.boolean().describe("Whether this rider can only be marked picked up after a check or a scan of their pass."),
+  mode: z.enum(["off", "optional", "recommended", "required"]).describe("The community's setting."),
+  check: z.object({
+    id,
+    color: z.string(),
+    word: z.string(),
+    icon: z.string().describe("An emoji. Both phones show the same color, word and icon."),
+    status: z.enum(["pending", "driver_confirmed", "passenger_confirmed", "verified", "expired"]),
+    expiresAt: moment,
+    myRole: z.enum(["driver", "rider"]).describe("The side the caller confirms for."),
+    iConfirmed: z.boolean(),
+    theyConfirmed: z.boolean(),
+  }).strict().nullable().describe("The ride's newest check. Null when none was ever started."),
+}).strict();
+
+/** The two-sided pickup check for one ride. pickup-check.ts fills it in. */
+export const pickupCheckResponse = z.object({ pickupCheck }).strict();
+
+export const pickupCheckConfirmResponse = z.object({ pickupCheck, dashboard: rideOverviewSchema }).strict();
+
 export const openApiResponse = z.record(z.unknown());
 
 export const problem = z.object({

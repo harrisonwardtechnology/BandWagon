@@ -344,6 +344,33 @@ The app has the website's own [Ride Passes](RIDE-PASSES.md). The rider shows a Q
 - **Someone Else's Ride.** A ride that doesn't exist, another driver's ride, a rider who isn't on it and a ride in another community all get the same refusal.
 - **Times.** Both `GET` routes say `pickupAt`, `eventStartsAt` and `eventAllDay` for a ride. `pickupAt` is the time somebody set, or the event's start when nobody did. It's null when nobody set a time and there is no event or the event is all day. When `eventAllDay` is true, `eventStartsAt` is midnight UTC, so show its UTC date and no time. `opensAt` is always a real time, or null when the ride has none.
 
+## Pickup Check
+
+The website's older two-sided check: both phones show the same color, word and icon, and each side confirms. It's the backup when Verified Pickup is required and a child has no phone. `src/lib/pickup-handshake.ts` decides who may act, when a check can start and when it's verified.
+
+| Route | What It Does | What It Answers |
+| --- | --- | --- |
+| `GET /api/v1/rides/{id}/pickup-check` | Reads the ride's newest check | `{ "pickupCheck" }` |
+| `POST /api/v1/rides/{id}/pickup-check` | Starts a check, or returns the one already open | `{ "pickupCheck" }` |
+| `POST /api/v1/rides/{id}/pickup-check/confirm` | Confirms the caller's side of the open check | `{ "pickupCheck", "dashboard" }` |
+
+No route takes a body. `pickupCheck` is `{ "required", "mode", "check" }`, and `check` is null or has these fields:
+
+| Field | What It Holds |
+| --- | --- |
+| `id` | The check. A new one means a new color, word and icon |
+| `color`, `word`, `icon` | What both people compare |
+| `status` | `pending`, `driver_confirmed`, `passenger_confirmed`, `verified` or `expired` |
+| `expiresAt` | A check lasts 10 minutes |
+| `myRole` | `driver` or `rider`, the side the caller confirms for |
+| `iConfirmed`, `theyConfirmed` | Which sides have confirmed |
+
+- **No Codes.** The website also makes a QR link and a four digit code for each check. These routes never send them: the app opens the check from the ride.
+- **Who May Use It.** The driver, the ride's first rider, that rider's guardian, and whoever asked for the ride, as long as the ride is in their overview. Everyone else gets the same `not_found` as a ride that doesn't exist. That includes another family sharing a carpool and a trusted adult who didn't ask for the ride.
+- **Starting.** Only once the driver is On My Way or has arrived, and only where the community uses pickup checks or a guardian requires one. Otherwise the answer is `not_allowed` with words to show.
+- **Confirming.** When both sides have confirmed, the check is `verified`, and a ride that was Arrived becomes Picked Up in `dashboard`. With no open check the answer is `not_allowed`: "There Is No Pickup Check to Confirm. Start One First."
+- **Safe to Repeat.** Starting twice returns the same check, and confirming twice changes nothing. Confirming a check that's already `verified` answers it again.
+
 ## Waitlists
 
 All three routes use what the website's waitlist buttons use, and answer with the new overview.

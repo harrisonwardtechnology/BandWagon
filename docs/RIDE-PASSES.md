@@ -49,7 +49,7 @@ The badge has no name, school or phone number on it. Lost it? Tap **Replace Badg
 | The ride moves to Picked Up when every rider is in | Carpool riders check in one at a time. The driver can still tap **Picked Up** |
 | Passes follow the organization's pickup verification setting | **Off** hides them, unless a guardian requires verified pickup |
 
-The older two-sided check (color, word and icon) still works. It's the backup when a child has no phone and the family requires Verified Pickup.
+The older two-sided check (color, word and icon) still works. It's the backup when a child has no phone and the family requires Verified Pickup. The iPhone app can run it too (`docs/API-V1.md`).
 
 As before, the Verified Pickup requirement is enforced for the ride's primary rider. Other carpool riders with the setting can only be checked in by pass, but the driver's **Picked Up** button isn't blocked by them.
 

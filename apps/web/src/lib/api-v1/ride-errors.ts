@@ -19,6 +19,9 @@ const DRIVER_SETUP: Answer = ["not_allowed", "Finish Your Driver Setup on the We
 /** For a route that turns away a driver who isn't cleared before the library sees them. */
 export const driverSetupNeeded = () => new V1Problem(...DRIVER_SETUP);
 const PICKUP_CHECK: Answer = ["not_allowed", "This Pickup Needs to Be Checked First"];
+const NO_PICKUP_CHECK: Answer = ["not_allowed", "There Is No Pickup Check to Confirm. Start One First."];
+/** For a confirm when the ride has no open check. */
+export const noPickupCheck = () => new V1Problem(...NO_PICKUP_CHECK);
 const DRIVER_ONLY: Answer = ["not_allowed", "Only the Driver Can Do That"];
 /** For a rider who presses a driver's button on a ride of their own. */
 export const driverOnly = () => new V1Problem(...DRIVER_ONLY);
@@ -101,6 +104,12 @@ const ANSWERS = new Map<string, Answer>(Object.entries({
   "Ride location is owned by another account": NOT_FOUND,
   // An app session can't carry Support View. If one ever does, it isn't told whether a pass exists.
   "Support View cannot open or use ride passes": NOT_FOUND,
+  // The pickup check acts for fewer people than see a ride, such as not for a second family in a carpool.
+  "You are not authorized for this ride": NOT_FOUND,
+  "You are not authorized for this pickup verification": NOT_FOUND,
+  "Pickup verification not found": NOT_FOUND,
+  // Only the website looks a check up by its token, so no v1 route meets this or the two "code" messages below.
+  "This pickup verification is for another ride": NOT_FOUND,
   // Another community's event, or another request's offer.
   "Event is not available for ride coordination": NOT_FOUND,
   "Offer is not available": NOT_FOUND,
@@ -130,6 +139,14 @@ const ANSWERS = new Map<string, Answer>(Object.entries({
   "Only the assigned driver can perform this ride update": DRIVER_ONLY,
   "This is a pooled ride. Record no-show for the individual passenger instead of ending the entire carpool.": ["bad_request", "This Carpool Has More Than One Rider, So It Can't End as a No Show"],
   "Ride has no active passenger assignment": ["bad_request", "This Ride Has No Riders"],
+
+  // ---- The two-sided pickup check ----
+  "Pickup verification becomes available when the driver is en route or has arrived": ["not_allowed", "The Pickup Check Starts Once the Driver Is On My Way"],
+  "Pickup verification is disabled for this organization": ["not_allowed", "This Community Doesn't Use Pickup Checks"],
+  "Pickup verification has expired": ["not_allowed", "That Pickup Check Ran Out. Start a New One."],
+  "No active pickup verification": NO_PICKUP_CHECK,
+  "Pickup verification code is invalid": NOT_FOUND,
+  "Pickup verification code does not match": ["bad_request", "That Code Doesn't Match"],
 
   // ---- Asking and approving ----
   "Active guardian consent is required before coordinating rides for this student": ["not_allowed", "A Parent or Guardian Needs to Give Consent on the Website First"],
