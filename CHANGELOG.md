@@ -5,7 +5,8 @@
 ### Student Sign-In and Guardian Consent
 
 - **Changing a Student's Sign-In Email Signs the Student Out Everywhere.** Website and app sessions end when the new email is saved, and only codes sent to the new email work. Turning sign-in on for the first time or saving the same email signs nobody out. The audit row counts the sessions ended.
-- **Deleting an Account Checks Who Gave Consent.** A person who gave the only active guardian consent for a student sees that student listed (`sole_consent`) until another parent or guardian turns on Guardian Consent on their Household page. Checked when deletion is asked for and again when it runs.
+- **Deleting an Account Checks Who Gave Consent.** A person who gave the only active guardian consent for a student sees that student listed (`sole_consent`) until another adult who manages the household turns on Guardian Consent on the Household page, or the person turns their own off there. Turning it off signs the student out, and the student can't use rides until another guardian turns theirs on. Checked when deletion is asked for and again when it runs.
+- **Adding a Passkey Checks the Session Again.** The session must still be signed in at the moment the passkey is saved.
 - **Tests.** `e2e/account-rules.spec.ts`.
 
 ### Ride Passes

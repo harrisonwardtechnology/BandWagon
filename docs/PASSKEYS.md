@@ -36,7 +36,7 @@ The base domain comes from `TENANT_BASE_DOMAIN` (default `bandwagon.club`). Chan
 ## Challenges
 
 - Stored in Redis (`bandwagon:webauthn:<flow>`, 5 minute TTL, read and deleted in one `MULTI`) when `REDIS_URL` is set. If Redis is unset or unavailable, the `webauthn_challenges` table is used (`DELETE ... RETURNING`, expiry checked).
-- Registration challenges are bound to the signed-in session and the user account.
+- Registration challenges are bound to the signed-in session and the user account. The session is checked again in the transaction that saves the passkey.
 - Sign-in challenges are bound to a random flow ID in an httpOnly, `SameSite=Strict` cookie (`bw_passkey_flow`, path `/api/auth/passkey`, 5 minutes).
 - Every challenge is single use.
 

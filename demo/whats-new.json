@@ -4,7 +4,7 @@
     "title": "Safer Student Accounts",
     "items": [
       "Changing a student's sign-in email signs the student out everywhere. They sign in again with the new email.",
-      "Deleting your account now checks who gave Guardian Consent. If yours is the only one for a student, another parent or guardian turns theirs on first, on their Household page."
+      "Deleting your account now checks who gave Guardian Consent. If yours is the only one for a student, ask another adult who manages your household to turn theirs on, on the Household page. Or turn yours off there. The student is then signed out and can't use rides until another guardian turns theirs on."
     ]
   },
   {
