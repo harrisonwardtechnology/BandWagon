@@ -124,7 +124,7 @@ Once Claude says the Apple ID from Bag 4 is in the repo, later builds do not nee
 ## Things Only Harrison Can Do Later
 
 - **The Apple Push Key.** Alerts need one more Apple key, made once by the Account Holder or an Admin. Do [Bag 1 of the Phase 4 Test Run](PHASE-4-TEST-RUN.md#bag-1-create-the-apple-push-key) to create it and save it in Bitwarden.
-- **Its Settings in Coolify.** Do [Bag 2 of the Phase 4 Test Run](PHASE-4-TEST-RUN.md#bag-2-turn-apple-push-on-in-staging). The key goes into Coolify and nowhere else. Never put it in the repo, in an issue or in a chat.
+- **Its Settings in Coolify.** Do [Bag 2 of the Phase 4 Test Run](PHASE-4-TEST-RUN.md#bag-2-turn-apple-push-on-in-staging). Bitwarden holds the downloaded file as the safe copy, and Coolify is the only place the key is used. Besides Bitwarden, it goes nowhere else. Never put it in the repo, in an issue or in a chat.
 
 ## If Something Goes Sideways
 

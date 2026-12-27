@@ -1,8 +1,8 @@
 # BandWagon for iPhone: Phase 4 Test Run
 
-Twenty-two bags. Open one bag at a time, finish its steps in order, then do the check before you open the next one. The last line of each bag says what it proves about alerts that could not be proven without a real iPhone, a real Apple push key and a new build.
+Twenty-three bags. Open one bag at a time, finish its steps in order, then do the check before you open the next one. The last line of each bag says what it proves about alerts that could not be proven without a real iPhone, a real Apple push key and a new build.
 
-This run uses the staging server and made-up data. Nothing here touches bandwagon.club. If a check does not match what you see, write it down for Bag 22 and keep going.
+This run uses the staging server and made-up data. Nothing here touches bandwagon.club. If a check does not match what you see, write it down for Bag 23 and keep going.
 
 Menu names on Apple, Expo, Coolify and iOS move around. If a name here does not match what you see, pick the closest one.
 
@@ -11,14 +11,15 @@ This guide follows the server's own checklist, [Before Apple Push Is Turned On](
 ## What You Need
 
 - Your Windows PC
-- Your iPhone, with Face ID and a passcode set up. A second iPhone is helpful. Only Bag 17 cannot be done without it.
+- Your iPhone, with Face ID and a passcode set up. A second iPhone is helpful. Only Bag 18 cannot be done without it.
 - Your Apple Developer sign-in, with the **Account Holder** or **Admin** role
 - Bitwarden, for the new key file
+- Your own mobile number, if it is already on the Family account, for the text in Bag 12
 - All five bags of the [Setup Guide](SETUP-GUIDE.md)
 - Your [Phase 3 Test Run](PHASE-3-TEST-RUN.md) setup: the two test addresses, the two test communities, **Sam Sample** and a driver who is set up
 - Access to Coolify, and a platform administrator sign-in on staging
 - The Phase 4 app and server code merged
-- About two sittings, plus one next morning. Bag 21 is optional and takes a few days.
+- About two sittings, plus one next morning. Bag 22 is optional and takes a few days.
 
 ## Who Is Who
 
@@ -31,6 +32,17 @@ This guide follows the server's own checklist, [Before Apple Push Is Turned On](
 - **With a second iPhone,** sign the Driver in on it.
 - **On your PC,** keep two browser windows open on `https://staging.bandwagon.club`: a normal one signed in as the Family, and an InPrivate one signed in as the Driver.
 - **First community** and **second community** mean the same two as in Phase 3.
+
+## Before You Start
+
+Some bags also check that an email or a text takes over from an alert. Find out now which of those staging can do.
+
+1. Sign in to staging as a platform administrator and open `https://staging.bandwagon.club/admin/health`.
+2. Read **Email Delivery**. "Configuration present" means staging is set up to email. "Email provider is not configured" means it is not.
+3. Read **Twilio Messaging**. A **failed** label means staging is not set up to text. **healthy** or **degraded** means it is.
+4. Write both down.
+
+If staging cannot email or text, that is a staging setup gap, not an app fault. Without texting, mark Bag 12 **Not Tested**. Without email, mark Bag 22 **Not Tested**, and in the other bags do the alert steps and write "email not tested".
 
 ## Cause an Alert From Your PC
 
@@ -63,7 +75,7 @@ Apple's screen may word this differently.
 
 **What This Proves:** You have the key that lets BandWagon send alerts straight to Apple.
 
-Never put the key file, the key or the Team ID in git, in an issue or in a chat. The only other place the key goes is Coolify.
+Never put the key file, the key, the Key ID or the Team ID in git, in an issue or in a chat. Do not screenshot the Apple key page or the Coolify variables. Bitwarden keeps the downloaded file as the safe copy, and Coolify is the only place the key is used.
 
 ## Bag 2: Turn Apple Push On in Staging
 
@@ -79,9 +91,9 @@ Never put the key file, the key or the Team ID in git, in an issue or in a chat.
 10. On your PC, clear the clipboard: **Settings**, **System**, **Clipboard**, **Clear**. Delete the `.p8` file from **Downloads**, and empty the Recycle Bin. Bitwarden keeps the copy.
 11. Deploy staging with the Phase 4 code. The database changes run by themselves.
 12. Sign in to staging as a platform administrator and open `https://staging.bandwagon.club/admin/health`.
-13. Find **Apple Push (iPhone Alerts)**. Also look at **Email Delivery**, which later bags need.
+13. Find **Apple Push (iPhone Alerts)**.
 
-**Check:** The deploy finished with no error. The Apple Push line is healthy and says **Settings are in place.** Email Delivery is shown as set up.
+**Check:** The deploy finished with no error. The Apple Push line is healthy and says **Settings are in place.**
 
 **What This Proves:** Staging can read the key and will send to Apple. Platform Health names a wrong setting and never shows its value.
 
@@ -90,6 +102,8 @@ If the Apple Push line names a problem, or there is no such line, see **If Somet
 ## Bag 3: Build and Install the New App
 
 Your old TestFlight build will not do. This phase added a native part (`expo-notifications`). This first build is run from your PC, because Apple has to add **Push Notifications** to the app, and that can need your Apple sign-in.
+
+Do this once first, if you have not already: [Bag 4: First Build](SETUP-GUIDE.md#bag-4-first-build) in the Setup Guide. It gives the app its Expo project and its App Store Connect Apple ID.
 
 1. Open **PowerShell** and go to the folder where you cloned BandWagon.
 2. Type these, pressing Enter after each:
@@ -108,8 +122,8 @@ Your old TestFlight build will not do. This phase added a native part (`expo-not
    eas build --platform ios --profile staging --auto-submit
    ```
 
-5. Sign in with your Apple Developer account when it asks. Let Expo update the provisioning profile.
-6. If it offers to set up a **Push Notifications key**, answer **No**. BandWagon sends its own alerts, and its key stays in Coolify.
+5. Sign in with your Apple Developer account when it asks. If it asks whether to update the provisioning profile, answer yes.
+6. If it asks whether to set up push notifications or a push key, answer **No**. BandWagon sends its own alerts, and its key stays in Coolify.
 7. Wait for the build to finish. 15 to 30 minutes is normal.
 8. In App Store Connect, open BandWagon, then **TestFlight**, and wait for the build to finish processing.
 9. On your iPhone, open **TestFlight** and tap **Update** beside BandWagon. Write down the build number. Do the same on the second iPhone if you use one.
@@ -128,7 +142,7 @@ Alerts in a web browser also hold back emails, so turn them off for both test ac
 4. Under **Household**, check that **Sam Sample** still has **Guardian Consent Active**, and that **Approve Every Ride Request** is not ticked.
 5. Driver window: open **Driver** and check the Driver is still willing to drive in the first community.
 6. On the Family iPhone, sign in as the Family and choose the first community. Open **Account** and turn on **Face ID Lock**.
-7. On the second iPhone, sign in as the Driver.
+7. If you use a second iPhone, sign it in as the Driver.
 
 **Check:** Both test accounts have browser notifications off, and the Family iPhone has Face ID Lock on.
 
@@ -141,9 +155,9 @@ Alerts in a web browser also hold back emails, so turn them off for both test ac
 3. Turn on VoiceOver (**Settings**, **Accessibility**, **VoiceOver**), swipe through this screen, then turn VoiceOver off. You see this screen only once, so do it now.
 4. Tap **Turn On Alerts**, then **Allow** when iOS asks.
 5. Watch the title. It may say **Checking Alerts on This iPhone** for a moment.
-6. Do steps 1, 2, 4 and 5 on the second iPhone too.
+6. If you use a second iPhone, do steps 1, 2, 4 and 5 on it too.
 
-**Check:** iOS asked only after **Turn On Alerts**. The title ends at **Alerts Are On for This iPhone**, the switch **Alerts on This iPhone** is on, and there is a **Send a Test Alert** button.
+**Check:** iOS asked only after **Turn On Alerts**. The title ends at **Alerts Are On for This iPhone**, the switch **Alerts on This iPhone** is on, and there is a **Send a Test Alert** button. In step 3 VoiceOver spoke the heading, the words under it and **Turn On Alerts** as a button.
 
 **What This Proves:** A TestFlight build gets a token from Apple's Production service, and the server takes it.
 
@@ -216,22 +230,32 @@ You may also get a text. Critical ride news is texted to people who agreed to te
 1. On the Family iPhone, open **Alerts** and turn off **Alerts on This iPhone**. The title should say **Alerts Are Off for This iPhone**.
 2. On your PC, **send an offer**. Watch the iPhone and your first test address for two minutes.
 3. Swipe BandWagon away, open it again and go to **Alerts**.
-4. For a text too (the server's checklist asks for this once): in the Family window, open **Settings**, **Notifications**, set **Organization** to the first community, untick **SMS Only For Critical Events**. It saves by itself. Then **accept** the offer. This needs staging to send texts and your number on `SANDBOX_ALLOWED_PHONES`.
-5. Tick **SMS Only For Critical Events** again.
-6. On the iPhone, turn **Alerts on This iPhone** back on.
+4. Turn **Alerts on This iPhone** back on.
 
-What to expect with alerts off:
+An offer is emailed and never texted.
 
-| What Happened | Email | Text |
-| --- | --- | --- |
-| Ride Offer | Yes, "A driver offered a ride" | No. Offers are never texted. |
-| Ride Matched | Yes | Only if you agreed to texts and unticked **SMS Only For Critical Events** |
+**Check:** No alert arrived while it was off. The email "A driver offered a ride" came. After step 3 the switch was still off. After step 4 the title said **Alerts Are On for This iPhone** again.
 
-**Check:** No alert arrived while it was off. The offer email came. After step 3 the switch was still off. After step 6 the title said **Alerts Are On for This iPhone** again.
+**What This Proves:** Turning alerts off here keeps your email coming, and the choice lasts.
 
-**What This Proves:** Turning alerts off here keeps your other messages coming, and the choice lasts.
+## Bag 12: A Text When Alerts Are Off
 
-## Bag 12: Turned Off in iOS Settings
+The server's checklist asks for this. A text needs a verified mobile number on the Family account and your yes to texts. If staging cannot send texts, mark this bag **Not Tested** and carry on.
+
+1. In the Family window, open `https://staging.bandwagon.club/notifications` and find **Text Messages**.
+2. If it says "Add and verify a mobile number on your account to get ride texts.", stop here and mark this bag **Not Tested**. The website has no screen that adds a number to an account you already have. Tell Claude.
+3. Tick the box beside the words about texts, then choose **Save Text Message Setting**. It should say "Text messages are on." If the box is already ticked, leave it.
+4. In Coolify, check your mobile number is in `SANDBOX_ALLOWED_PHONES`. If you add it, deploy staging again.
+5. Back in the Family window, open **Settings**, then **Notifications**. Set **Organization** to the first community. Check **SMS / RCS** is ticked, and untick **SMS Only For Critical Events**. It saves by itself.
+6. On the Family iPhone, turn off **Alerts on This iPhone**.
+7. On your PC, **send an offer**, then **accept it**. Watch your phone's messages for two minutes.
+8. Tick **SMS Only For Critical Events** again, and turn **Alerts on This iPhone** back on.
+
+**Check:** A text arrived that starts "BandWagon:" and says your ride is confirmed.
+
+**What This Proves:** Someone who switches alerts off on their iPhone can still be texted.
+
+## Bag 13: Turned Off in iOS Settings
 
 1. On the Family iPhone, open **Settings**, **Notifications**, **BandWagon**, and turn off **Allow Notifications**.
 2. **Open BandWagon** and go to **Alerts**. Do this before the next step, because opening the app is how the server finds out.
@@ -244,7 +268,7 @@ What to expect with alerts off:
 
 **What This Proves:** The app notices what you did in Settings and tells the server.
 
-## Bag 13: Sign Out
+## Bag 14: Sign Out
 
 1. On your PC, **send an offer**. Leave the alert in Notification Center. Do not tap it.
 2. On the Family iPhone, open BandWagon, then **Account**, and tap **Sign Out**.
@@ -255,7 +279,7 @@ What to expect with alerts off:
 
 **What This Proves:** Signing out stops alerts for that account and takes the old ones off the iPhone.
 
-## Bag 14: Sign Out With No Connection
+## Bag 15: Sign Out With No Connection
 
 1. On the Family iPhone, sign in as the Family. Open **Alerts** and check it says **Alerts Are On for This iPhone**.
 2. Turn on Airplane Mode from Control Center, and make sure Wi-Fi goes off too.
@@ -266,11 +290,13 @@ What to expect with alerts off:
 
 The server never heard this sign-out, so it may not send the email either. It can count the iPhone as reachable for up to 3 days. Write down whether the email came. Step 6 puts it right.
 
+The clean way out when it matters: sign in again on that iPhone with a connection, then sign out again.
+
 **Check:** The app showed **Sign In**, and no alert arrived on the iPhone.
 
 **What This Proves:** The iPhone itself stops taking alerts, with no help from the network.
 
-## Bag 15: A Second Person on the Same iPhone
+## Bag 16: A Second Person on the Same iPhone
 
 1. On the Family iPhone, sign in as the Driver. Open **Alerts**.
 2. On your PC, **send an offer**. Wait one minute.
@@ -281,7 +307,7 @@ The server never heard this sign-out, so it may not send the email either. It ca
 
 **What This Proves:** One iPhone only ever gets the alerts of the person signed in on it.
 
-## Bag 16: Remove the Phone From the Website
+## Bag 17: Remove the Phone From the Website
 
 1. Check the Family iPhone is signed in as the Family with alerts on, then press the side button to lock it.
 2. In the Family window, open **Settings**, **Security**. Under **Your Phones**, choose **Remove** beside this iPhone and confirm. **Last used** tells two phones apart.
@@ -294,11 +320,11 @@ The server never heard this sign-out, so it may not send the email either. It ca
 
 Sign in as the Family again before the next bag.
 
-## Bag 17: Two iPhones Right After a Deploy
+## Bag 18: Two iPhones Right After a Deploy
 
 Skip this bag with only one iPhone, and write "one iPhone" in your notes.
 
-1. Sign the second iPhone in as the Family too. Open **Alerts** on both and check both say **Alerts Are On for This iPhone**.
+1. On the second iPhone, sign out, then sign in as the Family. Open **Alerts** on both and check both say **Alerts Are On for This iPhone**.
 2. In Coolify, deploy BandWagon staging again. Wait for it to finish.
 3. Lock both iPhones.
 4. Straight away, on your PC, **send an offer**.
@@ -308,7 +334,7 @@ Skip this bag with only one iPhone, and write "one iPhone" in your notes.
 
 **What This Proves:** The first alert after a restart reaches every phone a person has.
 
-## Bag 18: The Next Morning
+## Bag 19: The Next Morning
 
 1. Before you stop for the day, check the Family iPhone is signed in with alerts on. Lock it.
 2. Do not use staging overnight.
@@ -318,7 +344,7 @@ Skip this bag with only one iPhone, and write "one iPhone" in your notes.
 
 **What This Proves:** After hours of quiet the server's connection to Apple still works, or is replaced in time.
 
-## Bag 19: Your Phones Says On or Off
+## Bag 20: Your Phones Says On or Off
 
 1. On the Family iPhone, open **Account**, **Your Phones**. Read the line under this iPhone.
 2. In the Family window, open **Settings**, **Security**, **Your Phones**. Read the same phone.
@@ -331,20 +357,20 @@ Skip this bag with only one iPhone, and write "one iPhone" in your notes.
 
 **What This Proves:** You can see from anywhere which of your phones will buzz.
 
-## Bag 20: VoiceOver, Large Text and Dark Mode
+## Bag 21: VoiceOver, Large Text and Dark Mode
 
 1. On the Family iPhone, turn on VoiceOver. Open **Alerts** and swipe through the whole screen.
 2. Double-tap **Alerts on This iPhone** off, listen, then on again.
-3. Double-tap **Send a Test Alert** and listen. Skip this if you have used your 3 for the hour.
+3. Double-tap **Send a Test Alert** and listen. If you have used your 3 for the hour, wait for the next hour. If you cannot wait, write "test alert not tested".
 4. Turn VoiceOver off. Open **Settings**, **Accessibility**, **Display & Text Size**, **Larger Text**. Turn on **Larger Accessibility Sizes** and drag the slider all the way right.
 5. Scroll through the whole **Alerts** tab, in Light and then in Dark (**Settings**, **Display & Brightness**).
 6. Turn off **Allow Notifications** for BandWagon, and look at the tab once more with large text. Turn it back on, open the app, and set your text size and appearance back.
 
-**Check:** Every control was spoken with its name and, for switches, whether it is on. The test said "Sent. It Should Arrive in a Moment." by itself. At the largest size everything scrolled, nothing was cut off or on top of something else, and every word was easy to read in both.
+**Check:** Every control was spoken with its name and, for switches, whether it is on. If you sent a test, VoiceOver said "Sent. It Should Arrive in a Moment." by itself. At the largest size everything scrolled, nothing was cut off or on top of something else, and every word was easy to read in both.
 
 **What This Proves:** The Alerts tab works for someone who cannot see it, or needs big text.
 
-## Bag 21: Delete the App (Optional, Takes Days)
+## Bag 22: Delete the App (Optional, Takes Days)
 
 Do this only if you have a few days. It waits because the server counts an iPhone as reachable until its app has gone 3 days unused, and Apple goes on accepting alerts for a while after an app is deleted.
 
@@ -359,11 +385,11 @@ Do this only if you have a few days. It waits because the server counts an iPhon
 
 **What This Proves:** A deleted app only holds back your emails for a few days.
 
-## Bag 22: Record the Results
+## Bag 23: Record the Results
 
 Fill this in as you go.
 
-| Bag | Pass or Fail | Notes |
+| Bag | Pass, Fail or Not Tested | Notes |
 | --- | --- | --- |
 | 1. Create the Key | | |
 | 2. Turn Apple Push On | | |
@@ -375,17 +401,18 @@ Fill this in as you go.
 | 8. Tap It | | |
 | 9. Two Communities | | |
 | 10. App Open | | |
-| 11. Switched Off | | Email or text: |
-| 12. Off in Settings | | |
-| 13. Sign Out | | |
-| 14. Sign Out Offline | | Phones list and email: |
-| 15. Second Person | | |
-| 16. Removed Phone | | |
-| 17. Two iPhones | | |
-| 18. Next Morning | | |
-| 19. Your Phones | | |
-| 20. VoiceOver and Text | | |
-| 21. Delete the App (Optional) | | |
+| 11. Switched Off | | |
+| 12. Text When Off | | |
+| 13. Off in Settings | | |
+| 14. Sign Out | | |
+| 15. Sign Out Offline | | Phones list and email: |
+| 16. Second Person | | |
+| 17. Removed Phone | | |
+| 18. Two iPhones | | |
+| 19. Next Morning | | |
+| 20. Your Phones | | |
+| 21. VoiceOver and Text | | |
+| 22. Delete the App (Optional) | | |
 
 Write down anything that did not match, even in a bag that passed. Then paste into the Claude chat:
 
@@ -394,7 +421,7 @@ Write down anything that did not match, even in a bag that passed. Then paste in
 3. Your iPhone model and iOS version.
 4. For each failure: the bag, the step, what you saw and what you expected. A screenshot helps.
 
-Leave the key, the key file, your Team ID, codes and real email addresses out of the chat and out of screenshots.
+Leave the key, the key file, the Key ID, your Team ID, codes, real email addresses and phone numbers out of the chat and out of screenshots. Do not screenshot the Coolify variables or the Apple key page.
 
 **Check:** Claude has the table and the build number.
 
@@ -422,9 +449,9 @@ Nothing is sent to Apple after that, and texts and emails go as they did before.
 - Check the iPhone is online, then tap **Try Again**. You may also see "Alerts Could Not Be Turned On. Try Again."
 - If it stays, swipe BandWagon away, open it and try once more. Then tell Claude.
 
-**Alerts Are Not Turned On for This Server Yet**
+**"Push alerts are not turned on for this community's server yet."**
 
-- The tab may also say "Push alerts are not turned on for this community's server yet." and have no test button. Apple push is off or a setting is wrong. Check Platform Health.
+- There is no test button with this. Apple push is off or a setting is wrong. Check Platform Health.
 
 **A Test Alert Says Something Else**
 

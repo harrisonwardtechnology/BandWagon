@@ -458,11 +458,14 @@ test("Alerts when this iPhone's switch can't be read", async () => {
     if (key === "bandwagon.alertsOff") throw new Error("Keychain");
     return read(key);
   });
-  await home();
-  await go("/alerts");
-  await screen.findByRole("button", { name: t("tryAgain") });
-  sweep();
-  store.getItemAsync.mockImplementation(read);
+  try {
+    await home();
+    await go("/alerts");
+    await screen.findByRole("button", { name: t("tryAgain") });
+    sweep();
+  } finally {
+    store.getItemAsync.mockImplementation(read);
+  }
 });
 
 test.each([

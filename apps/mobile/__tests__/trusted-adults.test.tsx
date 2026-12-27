@@ -420,6 +420,15 @@ test("with no community nothing is asked for", async () => {
   expect(listReads).toBe(0);
 });
 
+test("with no community, Check Again finds one joined since", async () => {
+  communities = [];
+  await openList();
+  communities = [community("north", "North Band")];
+  await pressList("Check Again");
+  expect(await list().findByRole("header", { name: "Gran Sample" })).toBeTruthy();
+  expect(list().queryByRole("header", { name: t("noCommunities") })).toBeNull();
+});
+
 // ---- The Invite Form ----
 
 test("the form says how they accept, and offers only the person's own children", async () => {

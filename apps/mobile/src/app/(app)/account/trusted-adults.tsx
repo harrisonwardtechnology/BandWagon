@@ -15,6 +15,7 @@ import { cancelInvitation, leaveFamily, listTrustedAdults, setTrustedAdultStatus
 import { accessEndLine, mayDoLine, trustedStatusLabel } from "../../../rides/format";
 import { useTrustedAction } from "../../../rides/useTrustedAction";
 import { useSession } from "../../../session/SessionProvider";
+import { useCommunityCheck } from "../../../session/useCommunityCheck";
 import { t, type StringKey } from "../../../strings";
 
 type Adult = TrustedAdultsResponse["trustedAdults"][number];
@@ -35,6 +36,7 @@ function TrustedList() {
   const { data, problem, loading, load, put } = useLoad(communityId ? listTrustedAdults : null, { onFocus: true });
   const { run, busy, words } = useTrustedAction();
   const waiting = busy || loading;
+  const joined = useCommunityCheck();
 
   // A write that another screen sent, or this one before it was closed and opened
   // again, may land after the list was read. So it's read again when that one ends.
@@ -133,7 +135,9 @@ function TrustedList() {
 
   return (
     <Screen testID="trusted-scroll" top>
-      {!communityId ? <StateMessage kind="empty" /> : null}
+      {!communityId ? (
+        <StateMessage kind={joined.problem ?? "empty"} onRetry={joined.check} busy={joined.checking} />
+      ) : null}
       {problem ? <StateMessage kind={problem} onRetry={() => void load()} busy={loading} /> : <Busy busy={waiting} />}
       <ErrorText message={words} />
       {data?.canManage ? (
