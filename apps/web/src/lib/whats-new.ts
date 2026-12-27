@@ -12,6 +12,14 @@ export type WhatsNewEntry = {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    date: "2026-12-27",
+    title: "Safer Student Accounts",
+    items: [
+      "Changing a student's sign-in email signs the student out everywhere. They sign in again with the new email.",
+      "Deleting your account now checks who gave Guardian Consent. If yours is the only one for a student, ask another adult who manages your household to turn theirs on, on the Household page. Or turn yours off there. The student is then signed out and can't use rides until another guardian turns theirs on.",
+    ],
+  },
+  {
     date: "2026-12-25",
     title: "Ride Passes",
     items: [

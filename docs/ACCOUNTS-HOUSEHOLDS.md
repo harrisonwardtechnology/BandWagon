@@ -22,6 +22,10 @@ Phone numbers are encrypted at rest using AES-256-GCM and are never stored in pl
 
 Students default to `student_approval_required=true`. A guardian relationship records whether the adult can approve rides and manage the student's profile. This is intentionally separate from household membership so custody/guardian arrangements do not have to be inferred from a shared household.
 
+When a guardian changes the email a managed student signs in with, all of the student's sessions end and codes sent to the earlier email stop working. Only the email in `managed_student_account_access.login_email_id` signs the student in.
+
+An adult can't delete their account while they hold the only active `platform_minor_use` consent for an active student (`sole_consent`). Another adult who manages the household can turn on Guardian Consent on the Household page. Or the person can turn their own off there. The student is then signed out and can't use rides until another guardian turns theirs on. Consent counts only when that person's own account is active.
+
 ## Multi-tenant behavior
 
 A household is platform-level, not owned by one organization. Each person joins organizations independently through `memberships`. This allows the same household to participate in FloMoGo and another future tenant without maintaining duplicate family records.

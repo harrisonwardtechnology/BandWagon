@@ -203,8 +203,8 @@ function cleanTransports(value: unknown): AuthenticatorTransportFuture[] {
   return value.filter((t): t is AuthenticatorTransportFuture => typeof t === "string" && KNOWN_TRANSPORTS.has(t)).slice(0, 8);
 }
 
-async function sessionCreatedAt(sessionId: string) {
-  const result = await dbRequired().query(`select created_at from auth_sessions where id=$1 and revoked_at is null`, [sessionId]);
+async function sessionCreatedAt(sessionId: string, queryable: any = dbRequired()) {
+  const result = await queryable.query(`select created_at from auth_sessions where id=$1 and revoked_at is null`, [sessionId]);
   return result.rows[0]?.created_at || null;
 }
 
@@ -212,8 +212,8 @@ function assertOwnAccount(identity: SessionIdentity) {
   if (identity.supportMode) throw new PasskeyError("Support View cannot manage passkeys", "support_mode", 403);
 }
 
-async function assertRecentSignIn(identity: SessionIdentity) {
-  if (!signInIsRecent(await sessionCreatedAt(identity.sessionId))) {
+async function assertRecentSignIn(identity: SessionIdentity, queryable?: any) {
+  if (!signInIsRecent(await sessionCreatedAt(identity.sessionId, queryable))) {
     throw new PasskeyError(
       "For your security, sign in again before adding a passkey.",
       "recent_sign_in_required",
@@ -343,7 +343,11 @@ export async function finishPasskeyRegistration(
   let credentialRowId: string;
   try {
     await client.query("BEGIN");
+    // Wait for a guardian's change that's being saved, because it can end this
+    // session. The person's row comes first, the same order those changes use.
+    await client.query(`select 1 from people where id=$1 for key share`, [identity.personId]);
     const loginEmailId = await managedStudentLoginEmailId(client, identity.personId);
+    await assertRecentSignIn(identity, client);
     const inserted = await client.query(
       `insert into webauthn_credentials
         (person_id,credential_id,public_key,counter,transports,device_type,backed_up,rp_id,nickname,login_email_id)

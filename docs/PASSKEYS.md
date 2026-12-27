@@ -36,7 +36,7 @@ The base domain comes from `TENANT_BASE_DOMAIN` (default `bandwagon.club`). Chan
 ## Challenges
 
 - Stored in Redis (`bandwagon:webauthn:<flow>`, 5 minute TTL, read and deleted in one `MULTI`) when `REDIS_URL` is set. If Redis is unset or unavailable, the `webauthn_challenges` table is used (`DELETE ... RETURNING`, expiry checked).
-- Registration challenges are bound to the signed-in session and the user account.
+- Registration challenges are bound to the signed-in session and the user account. The transaction that saves the passkey waits for any guardian change to that student that's being saved, then checks the session again.
 - Sign-in challenges are bound to a random flow ID in an httpOnly, `SameSite=Strict` cookie (`bw_passkey_flow`, path `/api/auth/passkey`, 5 minutes).
 - Every challenge is single use.
 
@@ -46,7 +46,7 @@ Passkey sign-in runs the same post-sign-in step as code sign-in (`completeSignIn
 
 - the person and the user account must both be `active` (suspended, deleting, or deleted accounts cannot sign in);
 - a managed student can sign in only while guardian-enabled access and active guardian consent both exist, and only with a passkey added under the login email the guardian currently authorizes. Each managed student passkey records that email (`webauthn_credentials.login_email_id`, migration `062_passkey_login_email.sql`), and sign-in requires it to still equal `managed_student_account_access.login_email_id`, the same rule email code sign-in uses.
-- when a guardian turns a student's sign-in off, switches the authorized login email (for example because the old one was compromised), or revokes the last active consent, the student's passkeys are deleted. Migration 062 also removes managed student passkeys created before the column existed; those students sign in with a code and can add a new one.
+- when a guardian turns a student's sign-in off, switches the authorized login email (for example because the old one was compromised), or revokes the last active consent, the student's passkeys are deleted and their sessions end. Migration 062 also removes managed student passkeys created before the column existed; those students sign in with a code and can add a new one.
 
 Support View cannot add, rename, or remove passkeys. Account deletion removes all passkeys, and the data export lists passkey names and dates (not keys).
 
