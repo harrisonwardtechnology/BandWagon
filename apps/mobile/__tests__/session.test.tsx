@@ -258,8 +258,11 @@ test("sign-out tells the server, then clears the token", async () => {
     return answer(200, { ok: true });
   };
   await act(async () => result.current.signOut());
-  expect(sent).toMatchObject([{ method: "DELETE", url: "https://bandwagon.club/api/v1/session" }]);
-  expect(sent[0].headers.authorization).toBe("Bearer token-1");
+  expect(sent).toMatchObject([
+    { method: "DELETE", url: "https://bandwagon.club/api/v1/devices/current/push-token" },
+    { method: "DELETE", url: "https://bandwagon.club/api/v1/session" },
+  ]);
+  expect(sent.map((call) => call.headers.authorization)).toEqual(["Bearer token-1", "Bearer token-1"]);
   expect(mockStore.has(TOKEN_KEY)).toBe(false);
   expect(result.current.status).toBe("signedOut");
 });

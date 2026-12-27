@@ -84,9 +84,11 @@ beforeEach(() => {
               communities: [community("north"), community("south")],
             },
           }
-        : method === "GET"
-          ? await read(headers["x-bandwagon-organization"])
-          : await write();
+        : path === "/api/v1/devices/current/push-token"
+          ? { status: 200, body: {} }
+          : method === "GET"
+            ? await read(headers["x-bandwagon-organization"])
+            : await write();
     return {
       ok: reply.status < 400,
       status: reply.status,

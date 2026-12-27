@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { AppState } from "react-native";
 
 import { removeExport } from "../account/export";
+import { turnOffAlertsForSignOut } from "../alerts/sync";
 import { ApiError } from "../api/problem";
 import type { Account, Community, SessionResponse } from "../api/types";
 import { clearIfFreshInstall } from "./freshInstall";
@@ -175,6 +176,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const signOut = async () => {
     const mine = ++latest.current;
     const token = await readToken().catch(() => null);
+    // While the token still works. It takes 5 seconds at most and never fails.
+    await turnOffAlertsForSignOut();
     // The phone signs out whether or not the server hears about it.
     await sessionRequest("/api/v1/session", { method: "DELETE" }).catch(() => {});
 

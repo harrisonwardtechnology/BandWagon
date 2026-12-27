@@ -78,9 +78,17 @@ export function onSessionClosed(listener: () => void) {
   closedListeners.add(listener);
 }
 
+const openedListeners = new Set<() => void>();
+
+/** Calls `listener` after a sign-in or an unlock, once signed-in requests can be made. Returns how to stop. */
+export function onSessionOpened(listener: () => void): () => void {
+  openedListeners.add(listener);
+  return () => void openedListeners.delete(listener);
+}
+
 export function setSessionUsable(now: boolean) {
   usable = now;
-  if (!now) closedListeners.forEach((listener) => listener());
+  (now ? openedListeners : closedListeners).forEach((listener) => listener());
 }
 
 const accountListeners = new Set<() => void>();
@@ -122,7 +130,8 @@ export async function authedRequest<T>(path: string, options: AuthedOptions = {}
   return sessionRequest<T>(path, options);
 }
 
-/** authedRequest() without the check, for SessionProvider's own load and sign-out. Nothing else may use it. */
+/** authedRequest() without the check, for SessionProvider's own load and sign-out,
+ * and turnOffAlertsForSignOut(), which is part of that. Nothing else may use it. */
 export async function sessionRequest<T>(path: string, options: AuthedOptions = {}): Promise<T> {
   // Read before waiting for the Keychain, in case another community is picked meanwhile.
   const organizationId = requestCommunity ?? undefined;

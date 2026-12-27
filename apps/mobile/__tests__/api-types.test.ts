@@ -41,6 +41,8 @@ function typeOf(schema: Schema): string {
 const answers = [
   ["SessionResponse", "/api/v1/session", "get"],
   ["DevicesResponse", "/api/v1/devices", "get"],
+  ["DeviceResponse", "/api/v1/devices/current/push-token", "put"],
+  ["DeviceResponse", "/api/v1/devices/current/push-token", "delete"],
   ["DashboardResponse", "/api/v1/dashboard", "get"],
   ["AccountResponse", "/api/v1/account", "get"],
   ["CodeRequestResponse", "/api/v1/auth/code/request", "post"],

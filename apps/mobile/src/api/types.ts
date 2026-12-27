@@ -40,6 +40,15 @@ export type DevicesResponse = {
   }[];
 };
 
+/** PUT and DELETE /api/v1/devices/current/push-token */
+export type DeviceResponse = { device: DevicesResponse["devices"][number] };
+
+/** Which of Apple's push services gave out the token. */
+export type PushEnvironment = "production" | "sandbox";
+
+/** What PUT /api/v1/devices/current/push-token takes. The token is 64 to 200 lowercase hex characters. */
+export type PushTokenBody = { token: string; environment: PushEnvironment };
+
 type Direction = "to_event" | "from_event" | "round_trip" | "other";
 type RideStatus = "confirmed" | "driver_en_route" | "arrived" | "picked_up" | "completed" | "cancelled" | "no_show";
 type WaitlistStatus = "waiting" | "offered" | "accepted" | "declined" | "expired" | "left" | "removed" | "cancelled";

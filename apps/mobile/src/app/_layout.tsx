@@ -4,6 +4,7 @@ import { useEffect, type ReactNode } from "react";
 import { AccessibilityInfo, ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { useAlertSync } from "../alerts/sync";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { LockScreen, PrivacyCover } from "../components/LockScreen";
 import { PasskeyOffer } from "../components/PasskeyOffer";
@@ -78,6 +79,12 @@ function Screens() {
   );
 }
 
+/** Draws nothing. It's apart from the screens, so one that breaks doesn't stop it. */
+function Alerts() {
+  useAlertSync();
+  return null;
+}
+
 function Lock() {
   return useSession().status === "locked" ? <LockScreen /> : null;
 }
@@ -91,6 +98,7 @@ export default function RootLayout() {
   return (
     <SessionProvider>
       <StatusBar style="auto" />
+      <Alerts />
       <Boundary>
         <Screens />
       </Boundary>
