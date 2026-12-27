@@ -170,3 +170,19 @@ A script signed in as a family member reads a pass for a confirmed ride; signed 
 - Updating or recalling a Wallet pass after it is added (no pass web service). A used or finished pass is refused by the scan.
 - Phone to phone NFC (design doc section 7).
 - A Google Wallet pass, or anything for Android.
+
+## Changed During the Build
+
+Where these differ from the text above, these are what was built.
+
+- The passes and riders answers carry `eventStartsAt` and `eventAllDay`, and `pickupAt` is null for an untimed all-day event.
+- A badge scan looks only at rides in the header's community.
+- The pickup check is offered only to the driver, the ride's first rider, that rider's guardian and a trusted adult who can currently see that rider's ride details.
+- `GET` and start answer `{ pickupCheck }`.
+- Confirming an already verified check answers 200 and writes nothing.
+- A start after a verified check answers that check.
+- `confirmPickupHandshake` does its reads on the connection it already holds.
+- Review Focus 4 was wrong to say a saved Wallet pass is refused once its holder loses the right to show it. The code is the pass, and only the assigned driver's scan counts. What the task owns is that such a person can no longer make a link.
+- The Wallet Passes health line lives in `src/lib/wallet/health.ts`.
+- The pass uses `relevantDates`.
+- The signature digest is a setting, `WALLET_SIGNATURE_DIGEST`.

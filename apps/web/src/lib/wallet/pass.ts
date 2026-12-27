@@ -64,8 +64,8 @@ function passJson(input: RidePassInput, { passTypeId, teamId }: WalletConfig) {
 /** The bytes of a signed pass. They hold a code that checks a rider in, so never log or report them. */
 export function buildRidePass(input: RidePassInput, config: WalletConfig): Buffer {
   const source = [{ name: "pass.json", data: Buffer.from(JSON.stringify(passJson(input, config))) }, ...PASS_ART];
-  // SHA-1 is what Apple's format says. The signature over the list is SHA-256.
+  // SHA-1 is what Apple's format says. The signature over the list has its own digest, config.digest.
   const hashes = source.map(({ name, data }) => [name, crypto.createHash("sha1").update(data).digest("hex")]);
   const manifest = Buffer.from(JSON.stringify(Object.fromEntries(hashes)));
-  return storedZip([...source, { name: "manifest.json", data: manifest }, { name: "signature", data: signDetached(manifest, config, [config.wwdrPem]) }]);
+  return storedZip([...source, { name: "manifest.json", data: manifest }, { name: "signature", data: signDetached(manifest, config, [config.wwdrPem], config.digest) }]);
 }

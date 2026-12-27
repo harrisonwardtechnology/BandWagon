@@ -13742,7 +13742,7 @@
       },
       "post": {
         "operationId": "startPickupCheck",
-        "summary": "Start a pickup check, or get the one already open",
+        "summary": "Start a pickup check, or get the open or verified one",
         "security": [
           {
             "bearerAuth": []

@@ -1,6 +1,5 @@
-// The one guard in front of the v1 pickup check routes. The library takes no
-// community and honors whoever asked for a ride, even after they've lost the
-// rider, so both are settled here before it's called.
+// The one guard in front of the v1 pickup check routes. Settles the community and
+// who may act for the rider before the library is called.
 import { rideNotFound } from "@/lib/api-v1/ride-errors";
 import { callersRow } from "@/lib/api-v1/ride-guards";
 import { rideOverview } from "@/lib/api-v1/rides-overview";

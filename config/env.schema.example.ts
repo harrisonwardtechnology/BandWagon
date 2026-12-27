@@ -88,6 +88,7 @@ export const envSchema = z.object({
   WALLET_PASS_CERT: z.string().optional(), // that Pass Type ID's certificate, public; lasts about a year
   WALLET_PASS_KEY: z.string().optional(), // the certificate's private key, RSA with no password, secret
   WALLET_WWDR_CERT: z.string().optional(), // Apple's Worldwide Developer Relations certificate that issued it (G4), public
+  WALLET_SIGNATURE_DIGEST: z.enum(["sha256", "sha1"]).optional().or(z.literal("")), // sha256 when blank; try sha1 if an iPhone won't add a pass
 
   GOOGLE_MAPS_API_KEY: z.string().optional(),
   GOOGLE_CLIENT_ID: z.string().optional(),

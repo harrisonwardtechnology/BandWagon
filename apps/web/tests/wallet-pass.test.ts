@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
@@ -104,6 +105,19 @@ test("a signature that can't be made says so without quoting the key", needsTool
   }
 });
 
+test("either digest makes a signature openssl verifies, and it says which one in both places", needsTools, async () => {
+  for (const [digest, printedAs] of [["sha256", "sha256"], ["sha1", "sha1"]] as const) {
+    const content = Buffer.from("manifest");
+    const signature = signDetached(content, signer(), [chain().wwdr.cert], digest);
+    assert.equal(chain().verifies(signature, content), true, digest);
+    assert.equal(chain().verifies(signature, Buffer.from("manifesT")), false, digest);
+    await writeFile(chain().path("printed"), signature);
+    const printed = chain().openssl("cms", "-cmsout", "-print", "-noout", "-inform", "DER", "-in", "printed").toString();
+    // The signed data's list of digests and the signer's own, and no other digest anywhere outside the certificates.
+    assert.equal(printed.match(new RegExp(`algorithm: ${printedAs} \\(`, "g"))?.length, 2, digest);
+  }
+});
+
 // ---- The zip ----
 
 const files = [
@@ -197,6 +211,37 @@ test("good settings are on, with real line breaks or \\n, and a space around a v
   assert.equal(chain().verifies(inside.signature, inside["manifest.json"]), true);
 });
 
+test("a PEM with its line breaks written as \\r\\n is read", needsTools, () => {
+  const written = Object.fromEntries(Object.entries(chain().settings).map(([name, value]) => [name, value.replaceAll("\n", "\\r\\n")]));
+  assert.deepEqual(walletProblems(written), []);
+  const inside = unzipWithPython(buildRidePass(input(), walletConfig(written)!));
+  assert.equal(chain().verifies(inside.signature, inside["manifest.json"]), true);
+});
+
+test("the signature digest is sha256 unless WALLET_SIGNATURE_DIGEST says sha1, and the pass is signed with it", needsTools, async () => {
+  for (const [value, digest] of [[undefined, "sha256"], ["", "sha256"], [" ", "sha256"], ["sha256", "sha256"], [" sha1 ", "sha1"]] as const) {
+    const env = withSetting({ WALLET_SIGNATURE_DIGEST: value });
+    assert.deepEqual(walletProblems(env), [], `${value}`);
+    const inside = unzipWithPython(buildRidePass(input(), walletConfig(env)!));
+    assert.equal(chain().verifies(inside.signature, inside["manifest.json"]), true);
+    await writeFile(chain().path("printed"), inside.signature);
+    const printed = chain().openssl("cms", "-cmsout", "-print", "-noout", "-inform", "DER", "-in", "printed").toString();
+    assert.equal(printed.match(new RegExp(`algorithm: ${digest} \\(`, "g"))?.length, 2, `${value}`);
+  }
+});
+
+test("without openssl or python3 these tests skip on a computer and fail in CI", () => {
+  const fixture = new URL("./fixtures/wallet-chain.ts", import.meta.url).href;
+  const load = (env: Record<string, string>) => spawnSync(process.execPath,
+    ["--experimental-strip-types", "--input-type=module", "-e", `console.log((await import(${JSON.stringify(fixture)})).noWalletTools)`],
+    { env: { NODE_ENV: "test", PATH: "", ...env }, encoding: "utf8" });
+  const local = load({});
+  assert.deepEqual([local.status, local.stdout.trim()], [0, "not on the path: openssl and python3"]);
+  const ci = load({ CI: "true" });
+  assert.notEqual(ci.status, 0);
+  assert.match(ci.stderr, /not on the path: openssl and python3/);
+});
+
 test("each thing that keeps Wallet passes off is named, and no value is shown", needsTools, () => {
   const { settings, leaf, wwdr, root, another } = chain();
   const wrongId = another("wrong-id", { passTypeId: "pass.org.example.other" });
@@ -206,6 +251,8 @@ test("each thing that keeps Wallet passes off is named, and no value is shown", 
   const mistakes: [Record<string, string | undefined>, RegExp][] = [
     [{ WALLET_MODE: undefined }, /^WALLET_MODE is not on\.$/],
     [{ WALLET_MODE: "yes" }, /^WALLET_MODE is not on\.$/],
+    [{ WALLET_SIGNATURE_DIGEST: "sha512" }, /^WALLET_SIGNATURE_DIGEST is not sha256 or sha1\.$/],
+    [{ WALLET_SIGNATURE_DIGEST: "SHA1" }, /^WALLET_SIGNATURE_DIGEST is not sha256 or sha1\.$/],
     [{ WALLET_PASS_TYPE_ID: "" }, /^WALLET_PASS_TYPE_ID is missing\.$/],
     [{ WALLET_PASS_TYPE_ID: "org.example.ride" }, /^WALLET_PASS_TYPE_ID doesn't start with pass\./],
     [{ APPLE_TEAM_ID: undefined }, /^APPLE_TEAM_ID is missing or is not 10 capital letters and digits\.$/],

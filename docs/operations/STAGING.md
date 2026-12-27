@@ -56,6 +56,7 @@ Key settings baked into the file:
    - `GOOGLE_MAPS_SERVER_API_KEY` (a staging key with the Geocoding API; without it, asking for a ride with an address fails)
    - `APP_URL` if the hostname differs from the default
    - Optional, for alerts to iPhones: `APNS_MODE` (`on`), `APNS_KEY_ID` and `APNS_PRIVATE_KEY` (secret, value type Multiline), with `APPLE_TEAM_ID` and `IOS_BUNDLE_ID`. Make `APNS_KEY_ID` and `APNS_PRIVATE_KEY` run time only: turn off the option that makes a variable available at build time. The messaging sandbox doesn't cover these alerts: they reach any iPhone that turned them on in staging. See [Before Apple Push Is Turned On](../API-V1.md#before-apple-push-is-turned-on).
+   - Optional, for Apple Wallet passes: `WALLET_MODE` (`on`), `WALLET_PASS_TYPE_ID`, `WALLET_PASS_CERT`, `WALLET_PASS_KEY` (secret) and `WALLET_WWDR_CERT`, with `APPLE_TEAM_ID`. Set the two certificates and the key as Multiline values. Make `WALLET_PASS_KEY` run time only: turn off the option that makes a variable available at build time. Leave `WALLET_SIGNATURE_DIGEST` unset unless an iPhone won't add a pass. Try Wallet here before production. See [Before Wallet Passes Are Turned On](../API-V1.md#before-wallet-passes-are-turned-on).
    - Optional: `NEXT_PUBLIC_HELP_DESK_URL`, `NEXT_PUBLIC_STATUS_PAGE_URL` (mark as build variables)
 7. **Provider credentials, staging only:**
    - **Twilio:** use Twilio test credentials, or a separate Twilio subaccount with its own messaging service. The sandbox flag is the backstop, not a reason to reuse production creds.

@@ -10,6 +10,8 @@ export const PASS_TYPE_ID = "pass.org.example.ride";
 export const TEAM_ID = "ABCDE12345";
 
 const missing = [["openssl", "version"], ["python3", "--version"]].filter(([tool, argument]) => spawnSync(tool, [argument]).status !== 0).map(([tool]) => tool);
+// In CI a skip would pass for a run, so a missing tool fails there.
+if (missing.length && process.env.CI) throw new Error(`The Wallet pass tests need tools that are not on the path: ${missing.join(" and ")}`);
 /** False, or why the tests that make or read a pass can't run here. */
 export const noWalletTools = missing.length ? `not on the path: ${missing.join(" and ")}` : false;
 

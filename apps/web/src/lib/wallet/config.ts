@@ -5,9 +5,10 @@
  * when asked, not at import. Keep imports relative so unit tests can load this file.
  */
 import crypto from "node:crypto";
+import { isSignatureDigest, type SignatureDigest } from "./signed-data.ts";
 
 export type WalletEnv = Record<string, string | undefined>;
-export type WalletConfig = { passTypeId: string; teamId: string; certPem: string; keyPem: string; wwdrPem: string };
+export type WalletConfig = { passTypeId: string; teamId: string; certPem: string; keyPem: string; wwdrPem: string; digest: SignatureDigest };
 
 const PASS_TYPE_ID = /^pass(\.[A-Za-z0-9-]+)+$/;
 const TEAM_ID = /^[A-Z0-9]{10}$/;
@@ -16,8 +17,8 @@ const WARN_DAYS = 30;
 
 type Lists = { problems: string[]; warnings: string[] };
 
-/** A setting in PEM form. Its line breaks may be written as \n, as in APNS_PRIVATE_KEY. */
-const pemSetting = (value: string | undefined) => value?.replaceAll("\\n", "\n").trim() ?? "";
+/** A setting in PEM form. Its line breaks may be written as \n, as in APNS_PRIVATE_KEY, or as \r\n. */
+const pemSetting = (value: string | undefined) => value?.replaceAll("\\r", "").replaceAll("\\n", "\n").trim() ?? "";
 
 function readCertificate(name: string, env: WalletEnv, now: number, { problems, warnings }: Lists): crypto.X509Certificate | null {
   const pem = pemSetting(env[name]);
@@ -70,6 +71,9 @@ function readSettings(env: WalletEnv, now: number): Lists & { config: WalletConf
   const goodTeamId = TEAM_ID.test(teamId);
   if (!goodTeamId) problems.push("APPLE_TEAM_ID is missing or is not 10 capital letters and digits.");
 
+  const digest = env.WALLET_SIGNATURE_DIGEST?.trim() || "sha256";
+  if (!isSignatureDigest(digest)) problems.push("WALLET_SIGNATURE_DIGEST is not sha256 or sha1.");
+
   const certificate = readCertificate("WALLET_PASS_CERT", env, now, lists);
   const key = readKey(env, problems);
   const wwdr = readCertificate("WALLET_WWDR_CERT", env, now, lists);
@@ -82,8 +86,8 @@ function readSettings(env: WalletEnv, now: number): Lists & { config: WalletConf
     if (key && !certificate.checkPrivateKey(key)) problems.push("WALLET_PASS_KEY does not belong to WALLET_PASS_CERT.");
     if (wwdr && !(certificate.checkIssued(wwdr) && certificate.verify(wwdr.publicKey))) problems.push("WALLET_WWDR_CERT did not issue WALLET_PASS_CERT.");
   }
-  if (problems.length || !certificate || !key || !wwdr) return { ...lists, config: null };
-  return { ...lists, config: { passTypeId, teamId, certPem: certificate.toString(), keyPem: key.export({ type: "pkcs8", format: "pem" }).toString(), wwdrPem: wwdr.toString() } };
+  if (problems.length || !certificate || !key || !wwdr || !isSignatureDigest(digest)) return { ...lists, config: null };
+  return { ...lists, config: { passTypeId, teamId, certPem: certificate.toString(), keyPem: key.export({ type: "pkcs8", format: "pem" }).toString(), wwdrPem: wwdr.toString(), digest } };
 }
 
 /** What a pass is made with, or null while Wallet passes are off. It holds the key, so never log or report it. */
