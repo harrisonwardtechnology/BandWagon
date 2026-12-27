@@ -1,4 +1,4 @@
-import { walletMode, walletProblems, type WalletEnv } from "./config.ts";
+import { redisConfigured, walletMode, walletProblems, type WalletEnv } from "./config.ts";
 
 /**
  * Wallet passes as one line of Platform Health: which settings are wrong, by name
@@ -11,7 +11,7 @@ export function walletHealth(env: WalletEnv = process.env, now = Date.now()) {
   const base = { key: "wallet_passes", label: "Wallet Passes", type: "service", troubleshoot: "/admin/health" };
   if (mode.toLowerCase() === "off") return { ...base, configured: false, status: "healthy", detail: "Wallet passes are intentionally off" };
 
-  const redis = Boolean(env.REDIS_URL);
+  const redis = redisConfigured(env);
   const on = redis && walletMode(env, now) === "on";
   const problems = walletProblems(env, now);
   if (!redis) problems.push("REDIS_URL is not set. A Wallet pass link needs it.");

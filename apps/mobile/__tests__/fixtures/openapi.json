@@ -13016,7 +13016,7 @@
                     },
                     "walletReady": {
                       "type": "boolean",
-                      "description": "Whether this server can make a pass for Apple Wallet."
+                      "description": "Whether this server can make a pass for Apple Wallet and a link to it."
                     }
                   },
                   "required": [

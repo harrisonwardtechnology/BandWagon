@@ -444,7 +444,7 @@ export const ridePassesResponse = z.object({
     qr: z.string().nullable().describe("The same text as a square PNG, in a data URL: dark on white with its quiet zone. Null with code."),
     checkedInAt: moment.nullable(),
   }).strict()).describe("Only the riders this person may show a pass for. Empty when the community doesn't use passes."),
-  walletReady: z.boolean().describe("Whether this server can make a pass for Apple Wallet."),
+  walletReady: z.boolean().describe("Whether this server can make a pass for Apple Wallet and a link to it."),
 }).strict();
 
 /** What to watch while a pass is on screen. It has no code, picture or name. */

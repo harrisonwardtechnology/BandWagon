@@ -310,8 +310,18 @@ test("the passes answer says whether the server can make a Wallet pass", needsTo
   withSettings(t, {});
   assert.equal((await passesToShow(found, "https://rides.example.org")).walletReady, false);
   // Read when it's asked, not when the server started.
-  Object.assign(process.env, chain().settings);
+  Object.assign(process.env, chain().settings, { REDIS_URL });
   assert.equal((await passesToShow(found, "https://rides.example.org")).walletReady, true);
+  // A link needs Redis, so without it there's nothing to offer, and Platform Health agrees.
+  for (const missing of ["", " "]) {
+    process.env.REDIS_URL = missing;
+    assert.equal((await passesToShow(found, "https://rides.example.org")).walletReady, false);
+    assert.equal(walletHealth()?.configured, false);
+  }
+  delete process.env.REDIS_URL;
+  assert.equal((await passesToShow(found, "https://rides.example.org")).walletReady, false);
+  Object.assign(process.env, { REDIS_URL, WALLET_MODE: "off" });
+  assert.equal((await passesToShow(found, "https://rides.example.org")).walletReady, false);
 });
 
 test("a link answer is an address and a time, and nothing else", () => {

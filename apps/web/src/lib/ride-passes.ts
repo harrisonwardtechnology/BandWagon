@@ -246,14 +246,14 @@ export async function scanRideCode(identity: SessionIdentity, raw: unknown, scop
   const badge = (await db.query(`select person_id from rider_badges where code_hash=$1 and revoked_at is null`, [tokenHash(code.token)])).rows[0];
   if (!badge) return REFUSED("invalid");
   // A badge says who the rider is, not which ride. Look only at this driver's
-  // own rides, in this community when one is named, and prefer one that is underway and still waiting for them.
+  // own rides in communities they are in, or in this one when one is named, and prefer one that is underway and still waiting for them.
   const rides = (await db.query(
     `select r.id,r.status,r.scheduled_pickup_at,e.starts_at as event_starts_at,e.ends_at as event_ends_at,e.all_day as event_all_day
        from rides r join ride_passengers rp on rp.ride_id=r.id and rp.person_id=$2 and rp.assignment_status='confirmed'
        left join events e on e.id=r.event_id left join ride_passes pass on pass.ride_id=r.id and pass.person_id=rp.person_id
-      where r.driver_person_id=$1 and ($3::uuid is null or r.organization_id=$3::uuid) and r.status in ('confirmed','driver_en_route','arrived','picked_up')
+      where r.driver_person_id=$1 and r.organization_id=any($4::uuid[]) and ($3::uuid is null or r.organization_id=$3::uuid) and r.status in ('confirmed','driver_en_route','arrived','picked_up')
       order by (r.status='confirmed'),(pass.checked_in_at is not null),coalesce(r.scheduled_pickup_at,e.starts_at,r.created_at) limit 20`,
-    [identity.personId, badge.person_id, scope || null]
+    [identity.personId, badge.person_id, scope || null, identity.organizationIds]
   )).rows;
   if (!rides.length) return REFUSED("wrong_ride");
   const now = new Date();

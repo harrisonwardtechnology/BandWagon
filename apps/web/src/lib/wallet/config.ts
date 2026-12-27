@@ -101,6 +101,9 @@ export function walletProblems(env: WalletEnv = process.env, now = Date.now()): 
   return [...problems, ...warnings];
 }
 
+/** Whether the server has Redis, where a pass waits for its link. */
+export const redisConfigured = (env: WalletEnv = process.env): boolean => Boolean(env.REDIS_URL?.trim());
+
 export function walletMode(env: WalletEnv = process.env, now = Date.now()): "on" | "off" {
   return walletConfig(env, now) ? "on" : "off";
 }

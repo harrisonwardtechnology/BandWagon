@@ -178,6 +178,7 @@ Where these differ from the text above, these are what was built.
 - The passes and riders answers carry `eventStartsAt` and `eventAllDay`, and `pickupAt` is null for an untimed all-day event.
 - `GET /api/v1/rides/{id}/passes/status` says who is in, with no code and no picture. An app shows the pass from one read of `/passes` and watches for the check-in with this one.
 - A scan isn't limited to the header's community. A pass or badge works for any ride the caller drives, as on the main website.
+- A badge scan looks only at rides in communities the driver is in.
 - Check-in by name goes to the library only for a ride the caller drives in the header's community. Any other ride gets the library's "not on your ride" refusal.
 - The pickup check is offered only to the driver, the ride's first rider, that rider's guardian and a trusted adult who asked for the ride and can currently see that rider's ride details.
 - `GET` and start answer `{ pickupCheck }`.
@@ -186,5 +187,6 @@ Where these differ from the text above, these are what was built.
 - `confirmPickupHandshake` does its reads on the connection it already holds.
 - Review Focus 4 was wrong to say a saved Wallet pass is refused once its holder loses the right to show it. The code is the pass, and only the assigned driver's scan counts. What the task owns is that such a person can no longer make a link.
 - The Wallet Passes health line lives in `src/lib/wallet/health.ts`.
+- `walletReady` is true only when Wallet passes are on and `REDIS_URL` is set.
 - The pass uses `relevantDates`.
 - The signature digest is a setting, `WALLET_SIGNATURE_DIGEST`.

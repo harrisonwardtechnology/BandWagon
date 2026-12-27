@@ -1,6 +1,7 @@
 // Turns the website's ride pass answers into the pinned v1 ones. Who may show a
 // pass, who may scan it and what a refusal says are all decided in ride-passes.ts
-// and ride-pass-policy.ts, and nothing here decides them again. Every field is
+// and ride-pass-policy.ts. The one check made here is drivesRide, which a check-in
+// by name goes through before the library makes its own. Every field is
 // picked by name, so one the library adds later isn't sent. A code or its picture
 // must never reach an error, a log or a report. Keep imports relative so tests can
 // load this file.
@@ -10,7 +11,7 @@ import { TooManyRequestsError } from "../auth-policy.ts";
 import { getDb } from "../db.ts";
 import { codeUrl, REFUSAL_TEXT } from "../ride-pass-policy.ts";
 import type { getDriverRoster, getRidePasses, getRidePassesStatus, ScanResult } from "../ride-passes.ts";
-import { walletMode } from "../wallet/config.ts";
+import { redisConfigured, walletMode } from "../wallet/config.ts";
 import { createAccountLimit } from "./rate-limit.ts";
 import { rideFailure } from "./ride-errors.ts";
 import type { rideCheckInResponse, ridePassesResponse, ridePassesStatusResponse, ridePassRidersResponse } from "./schemas.ts";
@@ -54,7 +55,7 @@ export async function passesToShow(found: FoundPasses, origin: string): Promise<
       const code = pass.token ? codeUrl(origin, "pass", pass.token) : null;
       return { personId: pass.personId, name: pass.name, code, qr: code && (await passQr(code)), checkedInAt: time(pass.checkedInAt) };
     })),
-    walletReady: walletMode() === "on",
+    walletReady: walletMode() === "on" && redisConfigured(),
   };
 }
 

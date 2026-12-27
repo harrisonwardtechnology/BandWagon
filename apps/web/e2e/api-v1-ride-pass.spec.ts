@@ -464,6 +464,26 @@ test("a badge checks a child in on whichever of the driver's rides comes first, 
   expect((await scan(driver, badge)).body).toMatchObject({ result: "checked_in", rideId: here });
 });
 
+test("a badge checks a child in on the ride in a community the driver is in, and leaves the one they left alone", async () => {
+  for (const personId of [driver.id, parent.id, kid]) {
+    await pool.query("insert into memberships(organization_id,person_id,role,status,membership_source) values($1,$2,'member','active','e2e') on conflict do nothing", [otherOrg, personId]);
+  }
+  await clearToDrive(driver, otherOrg);
+  const cookie = `bw_session=${(await seedWebSession(parent.account)).token}`;
+  const made = await (await api.post("/api/rider-badge", { headers: { cookie }, data: { action: "create", personId: kid } })).json();
+  const badge = `#b=${made.result.badge.token}`;
+  // The ride in the community they left comes first.
+  const left = await seedRide([{ person: kid, requester: parent }], { pickup: "now()-interval '1 hour'", organizationId: otherOrg });
+  const here = await seedRide([{ person: kid, requester: parent }]);
+  await pool.query("update memberships set status='removed' where organization_id=$1 and person_id=$2", [otherOrg, driver.id]);
+  try {
+    expect((await scan(driver, badge)).body).toMatchObject({ result: "checked_in", riderName: name("Kid"), rideId: here });
+    expect([await statusOf(left), await events(left)]).toEqual(["driver_en_route", []]);
+  } finally {
+    await pool.query("update memberships set status='active' where organization_id=$1 and person_id=$2", [otherOrg, driver.id]);
+  }
+});
+
 // ---- The driver's riders, and checking in by name ----
 
 test("a driver's riders are only on their own rides that are happening now, in this community", async () => {
