@@ -23,7 +23,7 @@ function PassTab({ focused }: { focused: boolean }) {
   const colors = useColors();
   const { overview, state, refresh } = useRides();
   const riders = useRiders();
-  const { checkOff, tryAgain, close, ...checkIn } = useCheckOff(() => void riders.refresh());
+  const { asking, ask, notNow, checkOff, tryAgain, close, ...checkIn } = useCheckOff(() => void riders.refresh());
   const drives = riders.rides ?? [];
   const { coveredRider, askAgain } = usePickupCheckOffers(
     drives.map(({ rideId, status, riders: listed }) => ({ rideId, status, needed: listed.some(mustVerify) })),
@@ -74,7 +74,10 @@ function PassTab({ focused }: { focused: boolean }) {
               ride={ride}
               coveredRider={coveredRider(ride.rideId)}
               busy={sending}
-              onCheckOff={(...rider) => void checkOff(...rider)}
+              askingAbout={asking?.rideId === ride.rideId ? asking.personId : null}
+              onAsk={(personId) => ask({ rideId: ride.rideId, personId })}
+              onNotNow={notNow}
+              onCheckOff={(personId) => void checkOff({ rideId: ride.rideId, personId })}
             />
           ))}
         </>

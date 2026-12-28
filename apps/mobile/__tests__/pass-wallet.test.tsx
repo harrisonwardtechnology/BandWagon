@@ -151,7 +151,7 @@ describe("Add to Apple Wallet", () => {
   test("is there for each pass that still has a code, named for its rider", async () => {
     passes = ridePasses([pass("Sam Sample"), usedPass("Kim Sample"), pass("Pat Sample"), pass("Lee Sample", { code: null, qr: null })], {}, true);
     await open();
-    expect(shown().getAllByRole("button").map((one) => one.props.accessibilityLabel)).toEqual([SAM, "Add Pat Sample's Pass to Apple Wallet"]);
+    expect(shown().getAllByRole("button").map((one) => one.props.accessibilityLabel)).toEqual([SAM, "Show Pat Sample's Pass", "Add Pat Sample's Pass to Apple Wallet"]);
     expect(shown().getAllByText("Add to Apple Wallet")).toHaveLength(2);
     expect(asked()).toHaveLength(0);
   });

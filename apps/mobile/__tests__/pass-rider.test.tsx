@@ -6,7 +6,7 @@ import { AccessibilityInfo, AppState } from "react-native";
 
 import type { RideOverview, RidePassesResponse } from "../src/api/types";
 import { passRides } from "../src/pass/rides";
-import { rideDay, rideDayAndTime } from "../src/rides/format";
+import { rideDay, rideDayAndTime, rideTime } from "../src/rides/format";
 import { t } from "../src/strings";
 import { overview, pass, passesStatus, ride, ridePasses, usedPass } from "../test-support/rides";
 import { flat, nodes, type Node } from "../test-support/tree";
@@ -45,6 +45,7 @@ type Listener = (state: string) => void;
 const PASSES = "/api/v1/rides/r1/passes";
 const STATUS = `${PASSES}/status`;
 const SAM = "Ride Pass for Sam Sample";
+const PAT = "Ride Pass for Pat Sample";
 
 let now: RideOverview;
 /** What is true on the server. Both pass routes answer from it. */
@@ -126,7 +127,7 @@ const appState = (state: string, to: Iterable<Listener> = listeners) =>
 const pull = () => act(async () => screen.getByTestId("pass-show-scroll").props.refreshControl.props.onRefresh());
 
 /** Nothing anywhere in the tree, hidden screens included, holds a code or its picture. */
-const passGone = () => {
+const passGone = (what = /picture-|code-|#p=/) => {
   const props = nodes(screen.container as unknown as Node).map((node) => ({ ...node.props, children: null, refreshControl: null }));
   const seen = new WeakSet<object>();
   const text = JSON.stringify(props, (_key, value) => {
@@ -135,7 +136,7 @@ const passGone = () => {
     seen.add(value);
     return value;
   });
-  expect(text).not.toMatch(/picture-|code-|#p=/);
+  expect(text).not.toMatch(what);
   expect(screen.queryByLabelText(SAM, { includeHiddenElements: true })).toBeNull();
 };
 
@@ -224,14 +225,13 @@ describe("the rides to show a pass for", () => {
 });
 
 describe("a pass", () => {
-  test("shows each rider's name and picture, and the ride", async () => {
-    passes = ridePasses([pass("Sam Sample"), pass("Pat Sample")]);
+  test("shows the rider's name and picture, and the ride", async () => {
     await open();
     const image = await picture();
     expect(image.props.accessibilityRole).toBe("image");
     expect(image.props.source).toMatchObject({ uri: "data:image/png;base64,picture-Sam-Sample" });
-    expect(await picture("Ride Pass for Pat Sample")).toBeTruthy();
-    for (const name of ["Sam Sample", "Pat Sample", "Away Game"]) expect(shown().getByRole("header", { name })).toBeTruthy();
+    expect(shown().queryByRole("button", { name: /^Show / })).toBeNull();
+    for (const name of ["Sam Sample", "Away Game"]) expect(shown().getByRole("header", { name })).toBeTruthy();
     for (const line of [rideDayAndTime("2026-01-05T18:00:00.000Z"), "Driver: Dana Driver", "Car: Blue Test Van", t("passHow")]) {
       expect(shown().getByText(line)).toBeTruthy();
     }
@@ -266,18 +266,24 @@ describe("a pass", () => {
     expect(shown().queryByText(t("passHow"))).toBeNull();
   });
 
-  describe("that turns on 6 hours before the ride", () => {
-    const EARLY = "Your pass turns on 6 hours before the ride.";
+  describe("that turns on later", () => {
+    const EARLY = /Turns On/;
     const opening = (opensAt: string | null, status?: "confirmed") => {
       passes = ridePasses([pass("Sam Sample")], { opensAt, ...(status && { status }) });
     };
 
-    test("says so in place of how to scan it, and the line goes once the time comes", async () => {
+    // Noon, so a few seconds later is still today.
+    const noon = new Date(2027, 0, 5, 12).getTime();
+
+    test("says when in place of how to scan it, and the line goes once the time comes", async () => {
+      jest.setSystemTime(noon);
       await tab();
-      opening(new Date(Date.now() + 7000).toISOString());
+      const at = new Date(Date.now() + 7000).toISOString();
+      opening(at);
       await go("/pass/show/r1");
       expect(await picture()).toBeTruthy();
-      expect(shown().getByText(EARLY)).toBeTruthy();
+      // The time alone, since it's today.
+      expect(shown().getByText(`Your Pass Turns On at ${rideTime(at)}.`)).toBeTruthy();
       expect(shown().queryByText(t("passHow"))).toBeNull();
       await wait();
       expect(shown().getByText(EARLY)).toBeTruthy();
@@ -297,6 +303,14 @@ describe("a pass", () => {
       jest.spyOn(Date, "now").mockReturnValue(at + fromOpening);
       await go("/pass/show/r1");
       expect(await shown().findByText(words)).toBeTruthy();
+    });
+
+    test("on another day says the day too", async () => {
+      jest.setSystemTime(noon);
+      const at = new Date(noon + 86_400_000).toISOString();
+      opening(at);
+      await open();
+      expect(await shown().findByText(`Your Pass Turns On at ${rideDayAndTime(at)}.`)).toBeTruthy();
     });
 
     test("isn't said for a ride with no time", async () => {
@@ -325,6 +339,75 @@ describe("a pass", () => {
     passGone();
     await wait();
     expect(reads(STATUS)).toBe(0);
+  });
+
+  describe("with two riders on the ride", () => {
+    const open2 = async () => {
+      passes = ridePasses([pass("Sam Sample"), pass("Pat Sample")]);
+      await open();
+      await picture();
+    };
+    const drawnPictures = () =>
+      nodes(screen.container as unknown as Node).flatMap(({ props }) => (props.source as { uri?: string } | undefined)?.uri ?? []);
+    const show = (name: string) => fireEvent.press(shown().getByRole("button", { name: `Show ${name}'s Pass` }));
+
+    test("draws one picture, the first rider's, with a button for the other", async () => {
+      await open2();
+      expect(drawnPictures()).toEqual(["data:image/png;base64,picture-Sam-Sample"]);
+      for (const name of ["Sam Sample", "Pat Sample"]) expect(shown().getByRole("header", { name })).toBeTruthy();
+      expect(shown().getAllByRole("button").map(({ props }) => props.accessibilityLabel)).toEqual(["Show Pat Sample's Pass"]);
+    });
+
+    test("shows the other one on a tap, takes the first out of the tree and asks the server nothing", async () => {
+      await open2();
+      await show("Pat Sample");
+      expect(await picture(PAT)).toBeTruthy();
+      expect(drawnPictures()).toEqual(["data:image/png;base64,picture-Pat-Sample"]);
+      passGone(/Sam-Sample|#p=/);
+      expect(shown().queryByRole("button", { name: "Show Pat Sample's Pass" })).toBeNull();
+      await show("Sam Sample");
+      expect(drawnPictures()).toEqual(["data:image/png;base64,picture-Sam-Sample"]);
+      expect(reads(PASSES)).toBe(1);
+    });
+
+    test("opens the next rider's once the open one is checked in, and has no picture once all are", async () => {
+      await open2();
+      passes = ridePasses([usedPass("Sam Sample"), pass("Pat Sample")]);
+      await wait();
+      expect(shown().getByText("You're Checked In")).toBeTruthy();
+      expect(drawnPictures()).toEqual(["data:image/png;base64,picture-Pat-Sample"]);
+      expect(shown().queryByRole("button", { name: /^Show / })).toBeNull();
+      passes = ridePasses([usedPass("Sam Sample"), usedPass("Pat Sample")]);
+      await wait();
+      passGone();
+      expect(shown().getAllByText("You're Checked In")).toHaveLength(2);
+      expect(shown().queryByRole("button", { name: /^Show / })).toBeNull();
+    });
+
+    test("goes back to the first when the second was opened and checked in", async () => {
+      await open2();
+      await show("Pat Sample");
+      passes = ridePasses([pass("Sam Sample"), usedPass("Pat Sample")]);
+      await wait();
+      expect(drawnPictures()).toEqual(["data:image/png;base64,picture-Sam-Sample"]);
+    });
+
+    test("keeps the open one open when the other is checked in", async () => {
+      await open2();
+      await show("Pat Sample");
+      passes = ridePasses([usedPass("Sam Sample"), pass("Pat Sample")]);
+      await wait();
+      expect(drawnPictures()).toEqual(["data:image/png;base64,picture-Pat-Sample"]);
+    });
+
+    test("draws neither while the app is away, and the same one on coming back", async () => {
+      await open2();
+      await show("Pat Sample");
+      await appState("inactive");
+      passGone();
+      await appState("active");
+      expect(drawnPictures()).toEqual(["data:image/png;base64,picture-Pat-Sample"]);
+    });
   });
 
   test("where the community has passes off says so, and isn't watched", async () => {
@@ -536,7 +619,96 @@ describe("watching for the check-in", () => {
     passes = ridePasses([pass("Pat Sample")]);
     await wait();
     expect(shown().queryByText("Sam Sample")).toBeNull();
-    expect(await picture("Ride Pass for Pat Sample")).toBeTruthy();
+    expect(await picture(PAT)).toBeTruthy();
+  });
+
+  describe("a status answer that leaves out a rider", () => {
+    const namesNobody = () => ok({ ...passesStatus(passes), passes: [] });
+
+    test("reads the passes again once, and what that says is shown and still watched", async () => {
+      await open();
+      await picture();
+      answers[STATUS] = namesNobody;
+      const finish = later(PASSES);
+      await wait();
+      // Nothing says passes are off until the passes themselves have been read.
+      expect(shown().queryByText(t("passesOff"))).toBeNull();
+      passGone();
+      await finish(ok(passes));
+      expect(await picture()).toBeTruthy();
+      await wait();
+      await wait();
+      expect(reads(PASSES)).toBe(2);
+      expect(await picture()).toBeTruthy();
+      answers = {};
+      passes = ridePasses([usedPass("Sam Sample")]);
+      await wait();
+      expect(shown().getByText("You're Checked In")).toBeTruthy();
+    });
+
+    test("says passes are off when the read has none", async () => {
+      await open();
+      await picture();
+      passes = ridePasses([]);
+      await wait();
+      expect(shown().getByText(t("passesOff"))).toBeTruthy();
+      expect(reads(PASSES)).toBe(2);
+    });
+
+    test("with that read failing says why, and Try Again reads it", async () => {
+      await open();
+      await picture();
+      answers[STATUS] = namesNobody;
+      answers[PASSES] = offline;
+      await wait();
+      expect(shown().queryByText(t("passesOff"))).toBeNull();
+      expect(shown().getByRole("header", { name: t("youAreOffline") })).toBeTruthy();
+      answers = {};
+      await fireEvent.press(shown().getByRole("button", { name: t("tryAgain") }));
+      expect(await picture()).toBeTruthy();
+    });
+
+    test("still loses the code once the ride is over", async () => {
+      await open();
+      await picture();
+      answers[STATUS] = namesNobody;
+      await wait();
+      await picture();
+      passes = ridePasses([pass("Sam Sample")], { status: "cancelled" });
+      await wait();
+      expect(shown().getByText(t("passRideOver"))).toBeTruthy();
+      passGone();
+      expect(reads(PASSES)).toBe(2);
+    });
+
+    test("beside one who is in reads them again too", async () => {
+      passes = ridePasses([pass("Sam Sample"), usedPass("Pat Sample")]);
+      await open();
+      await picture();
+      answers[STATUS] = () => ok(passesStatus(ridePasses([usedPass("Pat Sample")])));
+      await wait();
+      expect(reads(PASSES)).toBe(2);
+      expect(await picture()).toBeTruthy();
+    });
+  });
+
+  test.each([
+    ["no ride", () => ({ passes: [] })],
+    ["no passes", () => ({ ride: passes.ride })],
+    ["passes that aren't a list", () => ({ ride: passes.ride, passes: {} })],
+    ["nothing", () => null],
+  ])("an answer with %s counts as no answer", async (_name, body) => {
+    answers[PASSES] = () => ok(body());
+    await open();
+    expect(await shown().findByRole("header", { name: t("notAvailable") })).toBeTruthy();
+    answers = {};
+    await fireEvent.press(shown().getByRole("button", { name: t("tryAgain") }));
+    await picture();
+    answers[STATUS] = () => ok(body());
+    await wait();
+    expect(shown().getByText(t("notAvailable"))).toBeTruthy();
+    expect(await picture()).toBeTruthy();
+    expect(reads(PASSES)).toBe(2);
   });
 
   test("never has two requests out at once", async () => {

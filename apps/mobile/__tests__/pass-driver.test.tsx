@@ -240,6 +240,23 @@ describe("Your Riders", () => {
     expect(tab().getByRole("button", { name: t("scanRiders") })).toBeTruthy();
   });
 
+  test.each([
+    ["no rides", {}],
+    ["rides that aren't a list", { rides: {} }],
+    ["nothing", null],
+  ])("answered with %s says BandWagon isn't answering, and Try Again reads it", async (_name, body) => {
+    answers[RIDERS] = () => ok(body);
+    await openTab();
+    expect(await tab().findByRole("header", { name: t("notAvailable") })).toBeTruthy();
+    answers = {};
+    await fireEvent.press(tab().getByRole("button", { name: t("tryAgain") }));
+    expect(await tab().findByText("Sam Sample")).toBeTruthy();
+    answers[RIDERS] = () => ok(body);
+    await act(async () => screen.getByTestId("pass-scroll").props.refreshControl.props.onRefresh());
+    expect(tab().getByText("Sam Sample")).toBeTruthy();
+    expect(tab().getByText(t("notAvailable"))).toBeTruthy();
+  });
+
   test("that is read and empty offers no Scan Riders, even with a ride to drive", async () => {
     drives = [];
     await openTab();
@@ -612,17 +629,17 @@ describe("a scan", () => {
 });
 
 describe("Check Off", () => {
-  type Buttons = { text: string; onPress?: () => void }[];
-  let asked: jest.SpyInstance;
+  let alert: jest.SpyInstance;
   beforeEach(() => {
-    asked = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+    alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
   });
+  // The question is part of the screen, so the privacy cover is over it.
+  afterEach(() => expect(alert).not.toHaveBeenCalled());
 
-  const tapCheckOff = async () => fireEvent.press(await tab().findByRole("button", { name: "Check Off Sam Sample" }));
-  const answer = (label: string) => {
-    const buttons = asked.mock.calls.at(-1)![2] as Buttons;
-    return act(async () => buttons.find(({ text }) => text === label)?.onPress?.());
-  };
+  const QUESTION = "Check Off Sam Sample?";
+  const tapCheckOff = async (name = "Sam Sample") => fireEvent.press(await tab().findByRole("button", { name: `Check Off ${name}` }));
+  const yes = () => tab().getByRole("button", { name: "Yes, Check Off" });
+  const sayYes = () => fireEvent.press(yes());
 
   test("is offered only for a rider who isn't in and doesn't need a pass", async () => {
     await openTab();
@@ -630,20 +647,44 @@ describe("Check Off", () => {
     expect(tab().getAllByRole("button", { name: /^Check Off/ }).map((one) => one.props.accessibilityLabel)).toEqual(["Check Off Sam Sample"]);
   });
 
-  test("asks first, and Cancel sends nothing", async () => {
+  test("asks in the rider's row, out loud too, and Not Now puts the row back and sends nothing", async () => {
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
     await openTab();
     await tapCheckOff();
-    expect(asked.mock.calls[0].slice(0, 2)).toEqual(["Check Off Sam Sample?", t("checkOffText")]);
-    await answer(t("cancel"));
+    expect(tab().getByText(QUESTION)).toBeTruthy();
+    expect(tab().getByText(t("checkOffText"))).toBeTruthy();
+    expect(yes()).toBeTruthy();
+    expect(announce.mock.calls).toEqual([[`${QUESTION} ${t("checkOffText")}`]]);
+    expect(tab().queryByRole("button", { name: "Check Off Sam Sample" })).toBeNull();
+    await fireEvent.press(tab().getByRole("button", { name: "Not Now" }));
+    expect(tab().queryByText(QUESTION)).toBeNull();
+    expect(tab().getByRole("button", { name: "Check Off Sam Sample" })).toBeTruthy();
     expect(to(CHECK_OFF)).toHaveLength(0);
   });
 
-  test("sends once with no body, turns green, and the list is read again", async () => {
+  test("asks about one rider at a time, on any ride", async () => {
+    drives = [drive([rider("Sam Sample"), rider("Lee Sample")]), drive([rider("Kim Sample")], { rideId: "d2" })];
+    await openTab();
+    await tapCheckOff();
+    for (const name of ["Lee Sample", "Kim Sample"]) {
+      await tapCheckOff(name);
+      expect(tab().getAllByText(/^Check Off .*\?$/).map((one) => one.props.children)).toEqual([`Check Off ${name}?`]);
+      expect(tab().getAllByRole("button", { name: "Yes, Check Off" })).toHaveLength(1);
+    }
+    expect(sent.filter(({ method }) => method === "POST")).toEqual([]);
+  });
+
+  test("sends once with no body on a double tap, turns green, and the list is read again", async () => {
     const finish = later(CHECK_OFF);
     await openTab();
     await tapCheckOff();
-    await answer("Check Off");
-    await answer("Check Off");
+    const button = yes();
+    // Both before anything is drawn again.
+    await act(async () => {
+      void fireEvent.press(button);
+      void fireEvent.press(button);
+    });
+    expect(tab().queryByText(QUESTION)).toBeNull();
     expect(tab().getByRole("button", { name: "Check Off Sam Sample" }).props.accessibilityState).toEqual({ disabled: true });
     expect(to(CHECK_OFF)).toEqual([{ path: CHECK_OFF, method: "POST", community: "north", body: undefined }]);
     drives = [drive([rider("Sam Sample", { checkedInAt: "2026-01-05T18:00:00.000Z" })])];
@@ -659,16 +700,16 @@ describe("Check Off", () => {
     answers[CHECK_OFF] = refusal("This rider needs Verified Pickup.");
     await openTab();
     await tapCheckOff();
-    await answer("Check Off");
+    await sayYes();
     expect(result(RED).getByText("This rider needs Verified Pickup.")).toBeTruthy();
-    nowhere("Sam Sample");
+    nowhere(/Sam Sample/);
   });
 
   test("that fails is no refusal, and Try Again sends the same one", async () => {
     answers[CHECK_OFF] = offline;
     await openTab();
     await tapCheckOff();
-    await answer("Check Off");
+    await sayYes();
     expect(tab().getByRole("header", { name: t("checkInUnsure") })).toBeTruthy();
     answers = {};
     await fireEvent.press(tab().getByRole("button", { name: t("tryAgain") }));
@@ -676,18 +717,18 @@ describe("Check Off", () => {
     expect(result(GREEN).getByText("Sam Sample")).toBeTruthy();
   });
 
-  test("said Yes to for a second rider while the first is out is dropped, and Try Again sends only the first", async () => {
+  test("can't be opened for a second rider while the first is out, and Try Again sends the first rider", async () => {
     const SECOND = "/api/v1/rides/d1/riders/Lee-Sample/check-in";
     answers[SECOND] = () => ok(checkIn("Lee Sample"));
     drives = [drive([rider("Sam Sample"), rider("Lee Sample")])];
     let fail!: (error: Error) => void;
     answers[CHECK_OFF] = () => new Promise((_done, reject) => (fail = reject));
     await openTab();
+    await tapCheckOff("Lee Sample");
     await tapCheckOff();
-    await fireEvent.press(tab().getByRole("button", { name: "Check Off Lee Sample" }));
-    const yes = asked.mock.calls.map((call) => (call[2] as Buttons).at(-1)!.onPress!);
-    await act(async () => yes[0]());
-    await act(async () => yes[1]());
+    await sayYes();
+    await tapCheckOff("Lee Sample");
+    expect(tab().queryByText("Check Off Lee Sample?")).toBeNull();
     await act(async () => fail(new TypeError("Network request failed")));
     answers[CHECK_OFF] = undefined;
     await fireEvent.press(tab().getByRole("button", { name: t("tryAgain") }));
@@ -696,20 +737,38 @@ describe("Check Off", () => {
     expect(result(GREEN).getByText("Sam Sample")).toBeTruthy();
   });
 
-  test("answered Yes after the community has changed sends nothing", async () => {
+  test.each([
+    ["the app becomes inactive", () => appState("inactive"), () => appState("active")],
+    ["the app goes to the background", () => appState("background"), () => appState("active")],
+    ["another tab is opened", () => go("/alerts"), () => go("/pass")],
+    ["the community changes", () => act(async () => mockSession.pickCommunity("south")), async () => {}],
+  ])("has its question closed once %s, and nothing is sent", async (_name, leave, back) => {
     await openTab();
     await tapCheckOff();
-    drives = [];
-    await act(async () => mockSession.pickCommunity("south"));
-    await answer("Check Off");
+    await leave();
+    nowhere(/^Check Off .*\?$/);
+    await back();
+    expect(await tab().findByRole("button", { name: "Check Off Sam Sample" })).toBeTruthy();
+    nowhere(/^Check Off .*\?$/);
     expect(to(CHECK_OFF)).toHaveLength(0);
   });
 
-  test("answered Yes after a sign-out sends nothing", async () => {
+  test("has its question closed by a lock, and nothing is sent", async () => {
+    mockStore.set("bandwagon.faceIdLock", "on");
+    await openTab();
+    await tapCheckOff();
+    await lockAndUnlock(beforePass, async () => nowhere(QUESTION));
+    expect(await tab().findByRole("button", { name: "Check Off Sam Sample" })).toBeTruthy();
+    nowhere(QUESTION);
+    expect(to(CHECK_OFF)).toHaveLength(0);
+  });
+
+  test("has its question closed by a sign-out, and nothing is sent", async () => {
     await openTab();
     await tapCheckOff();
     await act(async () => mockSession.signOut());
-    await answer("Check Off");
+    await screen.findByRole("button", { name: t("passkeyButton") });
+    nowhere(QUESTION);
     expect(to(CHECK_OFF)).toHaveLength(0);
   });
 
@@ -717,7 +776,7 @@ describe("Check Off", () => {
     const finish = later(CHECK_OFF);
     await openTab();
     await tapCheckOff();
-    await answer("Check Off");
+    await sayYes();
     await go("/alerts");
     const before = to(RIDERS).length;
     await finish(ok(checkIn("Sam Sample")));

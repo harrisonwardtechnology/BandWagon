@@ -239,3 +239,18 @@ test("no ride file can save, log or report ride data", () => {
   }
   expect(RIDE_FILES.flatMap((path) => leaks(path, readFileSync(path, "utf8")).map((leak) => `${relative(root, path)}: ${leak}`))).toEqual([]);
 });
+
+// ---- Asked in the Screen ----
+// These files have riders' names, so what they ask is part of the screen, with the
+// privacy cover over it, and never an iOS alert, which is a window of its own.
+
+/** Each way a file could put up an iOS alert: React Native's own, or confirm.ts, which wraps it. */
+const alerts = (source: string) => source.match(/\bAlert\b|\/confirm"|\bconfirmFirst\b/g) ?? [];
+
+test("no pass hook or part of a pass screen puts up an iOS alert", () => {
+  expect(alerts('import { Alert } from "react-native"; import { confirmFirst } from "../rides/confirm";')).toEqual(["Alert", "confirmFirst", '/confirm"']);
+  expect(alerts('import { confirmPickupCheck } from "./api";')).toEqual([]);
+  const files = ["src/pass", "src/components/pass"].flatMap((dir) => screenFiles(join(root, dir)));
+  expect(files.length).toBeGreaterThan(10);
+  expect(files.filter((path) => alerts(readFileSync(path, "utf8")).length).map((path) => relative(root, path))).toEqual([]);
+});

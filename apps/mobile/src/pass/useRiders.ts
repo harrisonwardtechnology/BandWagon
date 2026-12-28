@@ -5,7 +5,7 @@
 // and a community switch.
 import { useCallback, useRef, useState } from "react";
 
-import { ApiError } from "../api/problem";
+import { ApiError, notAnswering } from "../api/problem";
 import type { RidePassRidersResponse } from "../api/types";
 import type { RidesState } from "../rides/store";
 import { useSession } from "../session/SessionProvider";
@@ -40,8 +40,11 @@ export function useRiders() {
     const mayShow = () => mine === latest.current && stillOpen();
     setShown((before) => (before.rides ? before : NOTHING));
     try {
-      const answer = await getRiders(communityId);
-      if (mayShow()) setShown({ rides: answer.rides, state: "ready" });
+      const answer: Partial<RidePassRidersResponse> | null = await getRiders(communityId);
+      // One without the list is no answer.
+      if (!Array.isArray(answer?.rides)) throw notAnswering();
+      const { rides: listed } = answer;
+      if (mayShow()) setShown({ rides: listed, state: "ready" });
     } catch (error) {
       if (mayShow()) setShown((before) => withFailure(before, error));
     }

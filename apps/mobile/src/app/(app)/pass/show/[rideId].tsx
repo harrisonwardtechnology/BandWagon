@@ -1,4 +1,5 @@
-// The passes for one ride, for its driver to scan. usePasses() holds them.
+// The passes for one ride, for its driver to scan. usePasses() holds them. Only one
+// picture is drawn at a time, so the camera can't read another rider's by mistake.
 import { useLocalSearchParams } from "expo-router";
 import { Fragment, useState } from "react";
 import { RefreshControl } from "react-native";
@@ -10,10 +11,10 @@ import { RidesProblem } from "../../../../components/rides/RidesProblem";
 import { Body, Button, ErrorText, Screen, useColors } from "../../../../components/ui";
 import { usePasses } from "../../../../pass/usePasses";
 import { useAddToWallet } from "../../../../pass/wallet";
-import { isOver, rideWhen, statusLabel } from "../../../../rides/format";
+import { isOver, rideTimeFrom, rideWhen, statusLabel } from "../../../../rides/format";
 import { useNow } from "../../../../rides/useNow";
 import { useSession } from "../../../../session/SessionProvider";
-import { t, type StringKey } from "../../../../strings";
+import { t } from "../../../../strings";
 
 type Shown = Pick<RidePassesResponse, "ride" | "passes">;
 
@@ -23,15 +24,20 @@ type Unheard = "offline" | "unavailable" | null;
 const everyoneIn = ({ passes }: Pick<Shown, "passes">) => passes.length > 0 && passes.every(({ checkedInAt }) => checkedInAt);
 
 /** What to do with the passes on screen. Nothing once everyone is in. */
-function nextSteps({ ride, passes }: Shown, unheard: Unheard, now: number): StringKey[] {
-  if (!passes.length) return ["passesOff"];
+function nextSteps({ ride, passes }: Shown, unheard: Unheard, now: number): string[] {
+  if (!passes.length) return [t("passesOff")];
   if (everyoneIn({ passes })) return [];
-  if (isOver(ride)) return ["passRideOver"];
-  const early = ride.opensAt !== null && now < Date.parse(ride.opensAt);
-  const step = ride.status === "confirmed" ? "passNotYet" : early ? "passOpensLater" : unheard ? "passStillScans" : "passHow";
+  if (isOver(ride)) return [t("passRideOver")];
+  const step = howItStands(ride, unheard, now);
   if (!unheard) return [step];
   // Nobody should wait for a screen that can't hear about the check-in.
-  return [step, unheard === "offline" ? "passWontTurnOffline" : "passWontTurnUnavailable"];
+  return [step, t(unheard === "offline" ? "passWontTurnOffline" : "passWontTurnUnavailable")];
+}
+
+function howItStands({ status, opensAt }: Shown["ride"], unheard: Unheard, now: number): string {
+  if (status === "confirmed") return t("passNotYet");
+  if (opensAt !== null && now < Date.parse(opensAt)) return t("passOpensLater").replace("{time}", () => rideTimeFrom(opensAt, now));
+  return t(unheard ? "passStillScans" : "passHow");
 }
 
 /** Drawn again with each answer, every 5 seconds while a pass is left, so the clock is never far behind. */
@@ -41,7 +47,7 @@ function Steps({ ride, passes, unheard, now }: Shown & { unheard: Unheard; now: 
     <>
       <ErrorText message={words} />
       {nextSteps({ ride, passes }, unheard, now).map((step) => (
-        <Body key={step}>{t(step)}</Body>
+        <Body key={step}>{step}</Body>
       ))}
     </>
   );
@@ -67,6 +73,10 @@ function RidePasses({ rideId }: { rideId: string }) {
   const { state, words, ride, passes, walletReady, refresh } = usePasses(rideId);
   const wallet = useAddToWallet(rideId);
   const [pulled, setPulled] = useState(false);
+  /** The rider whose pass was asked for. Once they're in, the first one who isn't is open again. */
+  const [chosen, setChosen] = useState<string | null>(null);
+  const left = passes.filter(({ qr, checkedInAt }) => qr && !checkedInAt);
+  const open = left.find(({ personId }) => personId === chosen) ?? left[0];
   const now = useNow();
   const unheard = state === "offline" || state === "unavailable" ? state : null;
 
@@ -89,7 +99,7 @@ function RidePasses({ rideId }: { rideId: string }) {
           <Steps ride={ride} passes={passes} unheard={unheard} now={now} />
           {passes.map((pass) => (
             <Fragment key={pass.personId}>
-              <PassCard pass={pass} />
+              <PassCard pass={pass} open={pass === open} onOpen={() => setChosen(pass.personId)} />
               {walletReady && pass.code ? (
                 <>
                   <ErrorText message={wallet.failure?.personId === pass.personId ? wallet.failure.words : null} />

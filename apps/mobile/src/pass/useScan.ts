@@ -110,25 +110,41 @@ export function useScan() {
   return { ...shown, onCode, next, stop };
 }
 
-/** For the Check Off buttons on the riders list. `answered` is called after each one. */
+type Rider = { rideId: string; personId: string };
+
+/**
+ * For Check Off on the riders list, which asks first, about one rider at a time. The
+ * question is part of the screen, so the privacy cover and the lock are over it, and
+ * leaving takes it away. `answered` is called after each check-in.
+ */
 export function useCheckOff(answered: () => void) {
   const { shown, phase, show, send } = useCheckIn();
   /** The one last sent, for Try Again. */
-  const last = useRef<{ rideId: string; personId: string } | null>(null);
+  const last = useRef<Rider | null>(null);
+  /** The one the question is about. */
+  const [asking, setAsking] = useState<Rider | null>(null);
 
-  const checkOff = async (rideId: string, personId: string) => {
-    // Two questions can be up at once, and Try Again is for the one that was sent.
+  const notNow = useCallback(() => setAsking(null), []);
+  useWhileInFront(notNow, notNow);
+
+  /** Opens the question, in place of any other. */
+  const ask = (rider: Rider) => {
+    if (phase.current !== "sending") setAsking(rider);
+  };
+  /** For a yes. A second tap comes before the next draw, and Try Again is for the one that was sent. */
+  const checkOff = async ({ rideId, personId }: Rider) => {
     if (phase.current === "sending") return;
+    setAsking(null);
     last.current = { rideId, personId };
     await send((communityId) => checkOffRider(rideId, personId, communityId));
     answered();
   };
   const tryAgain = () => {
-    if (phase.current === "failed" && last.current) void checkOff(last.current.rideId, last.current.personId);
+    if (phase.current === "failed" && last.current) void checkOff(last.current);
   };
   const close = () => {
     if (phase.current !== "sending") show(IDLE);
   };
 
-  return { ...shown, checkOff, tryAgain, close };
+  return { ...shown, asking, ask, notNow, checkOff, tryAgain, close };
 }

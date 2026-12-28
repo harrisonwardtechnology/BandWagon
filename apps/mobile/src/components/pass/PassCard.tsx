@@ -1,9 +1,11 @@
-// One rider's pass: the picture the driver scans, or that they're checked in.
+// One rider's pass: the picture the driver scans, a button that shows it, or that
+// they're checked in.
 import { useEffect } from "react";
 import { AccessibilityInfo, Image, StyleSheet, Text, View } from "react-native";
 
 import type { RidePassesResponse } from "../../api/types";
 import { t } from "../../strings";
+import { Button } from "../ui";
 
 /** The same in light and dark: a scanner needs the picture on white. */
 const PASS = { background: "#ffffff", text: "#071a33" };
@@ -20,7 +22,14 @@ function CheckedIn({ name }: { name: string }) {
   return <Text style={[styles.checkedIn, { color: USED.text }]}>{t("passCheckedIn")}</Text>;
 }
 
-export function PassCard({ pass }: { pass: RidePassesResponse["passes"][number] }) {
+type Props = {
+  pass: RidePassesResponse["passes"][number];
+  /** Whether this is the one pass whose picture is drawn. */
+  open: boolean;
+  onOpen: () => void;
+};
+
+export function PassCard({ pass, open, onOpen }: Props) {
   const { name, qr, checkedInAt } = pass;
   const colors = checkedInAt ? USED : PASS;
   return (
@@ -29,7 +38,7 @@ export function PassCard({ pass }: { pass: RidePassesResponse["passes"][number] 
         {name}
       </Text>
       {checkedInAt ? <CheckedIn name={name} /> : null}
-      {qr && !checkedInAt ? (
+      {qr && !checkedInAt && open ? (
         <Image
           accessible
           accessibilityRole="image"
@@ -39,6 +48,7 @@ export function PassCard({ pass }: { pass: RidePassesResponse["passes"][number] 
           style={styles.picture}
         />
       ) : null}
+      {qr && !checkedInAt && !open ? <Button label={t("showPassNamed").replace("{name}", () => name)} onPress={onOpen} /> : null}
     </View>
   );
 }

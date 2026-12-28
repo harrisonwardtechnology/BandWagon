@@ -1023,13 +1023,31 @@ test("Pass with rides to show a pass for, below the riders the person drives", a
 
 test.each([
   ["to scan, beside one that's used", ridePasses([pass("Sam Sample"), usedPass("Pat Sample")]), "passHow"],
+  ["to scan, with another rider's to show", ridePasses([pass("Sam Sample"), pass("Pat Sample")], {}, true), "passHow"],
+  ["for two riders who are both in", ridePasses([usedPass("Sam Sample"), usedPass("Pat Sample")]), "passCheckedIn"],
   ["before the driver is on the way", ridePasses([pass("Sam Sample")], { status: "confirmed" }), "passNotYet"],
   ["once its ride is over", ridePasses([pass("Sam Sample", { code: null, qr: null })], { status: "completed" }), "passRideOver"],
-  ["before it turns on", ridePasses([pass("Sam Sample")], { opensAt: "2099-01-01T00:00:00.000Z" }), "passOpensLater"],
   ["where passes are off", ridePasses([]), "passesOff"],
 ] as const)("a pass %s", async (_name, answer, shows) => {
   await passScreen(() => ok(answer));
-  await screen.findByText(t(shows));
+  await screen.findAllByText(t(shows));
+  sweep();
+});
+
+test("a pass before it turns on", async () => {
+  await passScreen(() => ok(ridePasses([pass("Sam Sample")], { opensAt: "2099-01-01T12:00:00.000Z" })));
+  await screen.findByText(/^Your Pass Turns On at .+\.$/);
+  sweep();
+});
+
+test("two riders' passes, with the second one opened and then in", async () => {
+  await passScreen(() => ok(ridePasses([pass("Sam Sample"), pass("Pat Sample")], {}, true)));
+  await press("Show Pat Sample's Pass");
+  await screen.findByLabelText("Ride Pass for Pat Sample");
+  sweep();
+  routes["/api/v1/rides/r1/passes/status"] = () => ok(passesStatus(ridePasses([pass("Sam Sample"), usedPass("Pat Sample")])));
+  await act(async () => void jest.advanceTimersByTime(5000));
+  await screen.findByLabelText("Ride Pass for Sam Sample");
   sweep();
 });
 
@@ -1079,10 +1097,12 @@ async function ridersTab() {
 test("Your Riders, offline, and Check Off going out, failing and refused", async () => {
   await ridersTab();
   sweep();
-  jest.spyOn(Alert, "alert").mockImplementation((_title, _message, buttons) => buttons?.at(-1)?.onPress?.());
   const path = "/api/v1/rides/d1/riders/Sam-Sample/check-in";
   routes[path] = offline;
   await press("Check Off Sam Sample");
+  await screen.findByText("Check Off Sam Sample?");
+  sweep();
+  await press("Yes, Check Off");
   await header(t("checkInUnsure"));
   sweep();
   routes[path] = () => ok({ result: "refused", message: "Not This One." });
@@ -1092,6 +1112,7 @@ test("Your Riders, offline, and Check Off going out, failing and refused", async
   await press(t("backToRiders"));
   routes[path] = () => ok(checkIn("Sam Sample"));
   await press("Check Off Sam Sample");
+  await press("Yes, Check Off");
   await header(t("scanCheckedIn"));
   sweep();
   await press(t("backToRiders"));
