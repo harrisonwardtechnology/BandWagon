@@ -4,7 +4,7 @@ import test from "node:test";
 import ts from "typescript";
 import { buildOpenApiDocument, v1Routes } from "../src/lib/api-v1/openapi.ts";
 import { matchV1Route, v1Methods } from "../src/lib/api-v1/route-methods.ts";
-import { clientErrorRequest, codeRequest, codeVerifyRequest, passkeyRegisterRequest, passkeyVerifyRequest, locationViewRequest, locationViewResponse, rideApprovalRequest, rideRequestRequest, rideSeatsRequest, rideStatusRequest } from "../src/lib/api-v1/schemas.ts";
+import { clientErrorRequest, codeRequest, codeVerifyRequest, passkeyRegisterRequest, passkeyVerifyRequest, locationViewRequest, locationViewResponse, pickupCheckConfirmRequest, rideApprovalRequest, rideRequestRequest, rideSeatsRequest, rideStatusRequest } from "../src/lib/api-v1/schemas.ts";
 
 const api = new URL("../src/app/api/v1/", import.meta.url);
 /** Answers every path that isn't a route, so it isn't in the document. */
@@ -256,6 +256,15 @@ test("a ride day change takes only the listed fields, within their limits", () =
   const seats = (value: unknown) => rideSeatsRequest.safeParse(value).success;
   for (const count of [1, 8, 10, 12]) assert.equal(seats({ seats: count }), true);
   for (const wrong of [null, {}, { seats: 0 }, { seats: 13 }, { seats: 1.5 }, { seats: "2" }, { seats: 2, rideId: "x" }]) assert.equal(seats(wrong), false, JSON.stringify(wrong));
+});
+
+test("confirming a pickup check takes the ID of the check on screen and nothing else", () => {
+  const checkId = "00000000-0000-4000-8000-000000000000";
+  const accepts = (value: unknown) => pickupCheckConfirmRequest.safeParse(value).success;
+  assert.equal(accepts({ checkId }), true);
+  for (const wrong of [null, {}, { checkId: "x" }, { checkId: null }, { checkId: [checkId] }, { checkId, rideId: checkId }]) assert.equal(accepts(wrong), false, JSON.stringify(wrong));
+  const doc = buildOpenApiDocument() as any;
+  assert.deepEqual(doc.paths["/api/v1/rides/{id}/pickup-check/confirm"].post.requestBody.content["application/json"].schema.required, ["checkId"]);
 });
 
 test("only the location view's answer has a place for an address, and none has one for coordinates", () => {

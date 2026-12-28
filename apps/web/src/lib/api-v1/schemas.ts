@@ -120,6 +120,11 @@ export const rideScanRequest = z.object({
   code: z.string().max(400).describe("The exact text the camera read. It's never kept or logged."),
 }).strict();
 
+/** The route only compares the ID with the ride's newest check. It never looks a check up by it. */
+export const pickupCheckConfirmRequest = z.object({
+  checkId: id.describe("The id of the check on the screen, whose color, word and icon the person compared."),
+}).strict();
+
 /** The fields of the website's invite form. The route refuses a phone number first, in words of its own. */
 export const trustedAdultInviteRequest = z.object({
   contactType: z.enum(["email"]).describe("Inviting by phone number is only on the website."),
@@ -490,6 +495,8 @@ export const rideCheckInResponse = z.object({
 const pickupCheck = z.object({
   required: z.boolean().describe("Whether this rider can only be marked picked up after a check or a scan of their pass."),
   mode: z.enum(["off", "optional", "recommended", "required"]).describe("The community's setting."),
+  // Everyone who can reach the pickup check routes may already see this rider on the ride, so the ID tells no one a new person.
+  riderPersonId: id.describe("The ride's first rider, the only one the check vouches for."),
   check: z.object({
     id,
     color: z.string(),

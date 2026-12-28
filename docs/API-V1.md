@@ -232,7 +232,7 @@ Asking for too many codes is `too_many_requests` with `retry-after`. The hourly 
 | POST | `/api/v1/rides/{id}/riders/{personId}/check-in` | Yes | Yes | Checks in a rider by name, when they don't need a pass |
 | GET | `/api/v1/rides/{id}/pickup-check` | Yes | Yes | The two-sided pickup check for a ride |
 | POST | `/api/v1/rides/{id}/pickup-check` | Yes | Yes | Starts a pickup check, or gets the open or verified one |
-| POST | `/api/v1/rides/{id}/pickup-check/confirm` | Yes | Yes | Confirms the person's side of the open pickup check |
+| POST | `/api/v1/rides/{id}/pickup-check/confirm` | Yes | Yes | Confirms the person's side of the pickup check on their screen |
 | GET | `/api/v1/trusted-adults` | Yes | Yes | Lists the household's trusted adults and invitations, and the families the person helps |
 | POST | `/api/v1/trusted-adults` | Yes | Yes | Invites a trusted adult |
 | POST | `/api/v1/trusted-adults/{id}/status` | Yes | Yes | Pauses, resumes or removes a trusted adult |
@@ -403,9 +403,9 @@ The website's older two-sided check: both phones show the same color, word and i
 | --- | --- | --- |
 | `GET /api/v1/rides/{id}/pickup-check` | Reads the ride's newest check | `{ "pickupCheck" }` |
 | `POST /api/v1/rides/{id}/pickup-check` | Starts a check, or returns the one already open or verified | `{ "pickupCheck" }` |
-| `POST /api/v1/rides/{id}/pickup-check/confirm` | Confirms the caller's side of the open check | `{ "pickupCheck", "dashboard" }` |
+| `POST /api/v1/rides/{id}/pickup-check/confirm` | Confirms the caller's side of the check on their screen | `{ "pickupCheck", "dashboard" }` |
 
-No route takes a body. `pickupCheck` is `{ "required", "mode", "check" }`, and `check` is null or has these fields:
+Confirming takes `{ "checkId": "..." }`, the `id` of the check whose color, word and icon the person compared. The other two take no body. `pickupCheck` is `{ "required", "mode", "riderPersonId", "check" }`. `riderPersonId` is the ride's first rider, whether or not there is a check. `check` is null or has these fields:
 
 | Field | What It Holds |
 | --- | --- |
@@ -419,9 +419,10 @@ No route takes a body. `pickupCheck` is `{ "required", "mode", "check" }`, and `
 - **No Codes.** The website also makes a QR link and a four digit code for each check. These routes never send them: the app opens the check from the ride.
 - **Who May Use It.** The driver, the ride's first rider, that rider's guardian, and a trusted adult who asked for the ride and may still see that rider's ride details. The ride also has to be in their overview.
 - **Who May Not.** Everyone else gets the same `not_found` as a ride that doesn't exist. That includes another family sharing a carpool, a trusted adult who didn't ask for the ride, and a trusted adult who asked for it but can't see ride details, because they never could or because their access was paused or removed.
-- **Carpools.** A check vouches only for the ride's first rider. A second family's ride can show `pickupVerificationRequired: true` in the overview while the check answers `not_found` for them, so decide whether to offer the check from the `GET` answer and not from the ride row alone.
+- **Carpools.** A check vouches only for the ride's first rider, who is `riderPersonId`, so an app offers the check beside that rider only. A second family's ride can show `pickupVerificationRequired: true` in the overview while the check answers `not_found` for them, so decide whether to offer the check from the `GET` answer and not from the ride row alone.
 - **Starting.** Only while the driver is On My Way or has arrived, and only where the community uses pickup checks or a guardian requires one. Otherwise the answer is `not_allowed` with words to show. When the ride's newest check is already `verified`, a start answers that check and writes nothing.
 - **Confirming.** When both sides have confirmed, the check is `verified`, and a ride that was Arrived becomes Picked Up in `dashboard`. With no open check the answer is `not_allowed`: "There Is No Pickup Check to Confirm. Start One First."
+- **The Check on Screen.** A confirm counts only for the ride's newest check. When the ride has a check, any other `checkId` writes nothing and is `bad_request` with "This Pickup Check Has Changed. Look at the new color, word and icon, then confirm again." The answer is the same whichever ID it was. A ride with no check at all answers `not_allowed` with "There Is No Pickup Check to Confirm". After any refused confirm, read the check again and show what it says now. Don't match on the message text.
 - **Safe to Repeat.** Starting twice returns the same check, and confirming twice changes nothing on the ride or the check. Confirming a check that's already `verified` answers it again.
 
 ## Waitlists

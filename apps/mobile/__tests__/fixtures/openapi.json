@@ -13761,6 +13761,11 @@
                           ],
                           "description": "The community's setting."
                         },
+                        "riderPersonId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "The ride's first rider, the only one the check vouches for."
+                        },
                         "check": {
                           "anyOf": [
                             {
@@ -13832,6 +13837,7 @@
                       "required": [
                         "required",
                         "mode",
+                        "riderPersonId",
                         "check"
                       ],
                       "additionalProperties": false
@@ -13933,6 +13939,11 @@
                           ],
                           "description": "The community's setting."
                         },
+                        "riderPersonId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "The ride's first rider, the only one the check vouches for."
+                        },
                         "check": {
                           "anyOf": [
                             {
@@ -14004,6 +14015,7 @@
                       "required": [
                         "required",
                         "mode",
+                        "riderPersonId",
                         "check"
                       ],
                       "additionalProperties": false
@@ -14052,7 +14064,7 @@
     "/api/v1/rides/{id}/pickup-check/confirm": {
       "post": {
         "operationId": "confirmPickupCheck",
-        "summary": "Confirm the caller's side of the open pickup check",
+        "summary": "Confirm the caller's side of the pickup check on their screen",
         "security": [
           {
             "bearerAuth": []
@@ -14082,6 +14094,27 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "checkId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "The id of the check on the screen, whose color, word and icon the person compared."
+                  }
+                },
+                "required": [
+                  "checkId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "It worked.",
@@ -14106,6 +14139,11 @@
                             "required"
                           ],
                           "description": "The community's setting."
+                        },
+                        "riderPersonId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "The ride's first rider, the only one the check vouches for."
                         },
                         "check": {
                           "anyOf": [
@@ -14178,6 +14216,7 @@
                       "required": [
                         "required",
                         "mode",
+                        "riderPersonId",
                         "check"
                       ],
                       "additionalProperties": false

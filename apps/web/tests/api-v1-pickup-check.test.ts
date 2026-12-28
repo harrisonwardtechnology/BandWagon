@@ -12,14 +12,14 @@ const found = (over: Record<string, unknown> | null = {}) => ({ required: true, 
 
 async function answer(value: any) {
   const reported: string[] = [];
-  const body = await pickupCheckAnswer(value, async (error) => { reported.push((error as Error).message); }, NOW);
+  const body = await pickupCheckAnswer(value, "rider-1", async (error) => { reported.push((error as Error).message); }, NOW);
   return { body, reported };
 }
 
 test("a pickup check is only the listed fields, with the caller's side as the rider", async () => {
-  const { body, reported } = await answer(found({ driverConfirmedAt: new Date(NOW), status: "driver_confirmed", tokenHash: "secret", token: "secret", fallbackCode: "1234", driver_person_id: "someone" }));
+  const { body, reported } = await answer(found({ driverConfirmedAt: new Date(NOW), status: "driver_confirmed", tokenHash: "secret", token: "secret", fallbackCode: "1234", driver_person_id: "someone", passengerPersonId: "someone" }));
   assert.deepEqual(body, {
-    required: true, mode: "required",
+    required: true, mode: "required", riderPersonId: "rider-1",
     check: { id: "check-1", color: "Blue", word: "Rocket", icon: "R", status: "driver_confirmed", expiresAt: later.toISOString(), myRole: "rider", iConfirmed: false, theyConfirmed: true },
   });
   assert.deepEqual(reported, []);
@@ -30,8 +30,8 @@ test("the driver's own confirmation is theirs", async () => {
   assert.deepEqual([body.check!.myRole, body.check!.iConfirmed, body.check!.theyConfirmed], ["driver", true, false]);
 });
 
-test("no check is null", async () => {
-  assert.deepEqual((await answer(found(null))).body, { required: true, mode: "required", check: null });
+test("no check is null, and the rider is still named by ID", async () => {
+  assert.deepEqual((await answer(found(null))).body, { required: true, mode: "required", riderPersonId: "rider-1", check: null });
 });
 
 test("an open check whose time has passed is expired, and a verified one stays verified", async () => {
