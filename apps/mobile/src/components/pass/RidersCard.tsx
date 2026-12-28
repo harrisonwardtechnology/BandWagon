@@ -1,19 +1,24 @@
 // One ride the person drives now: who is on it, who is in, and Check Off for a rider
-// with no pass to scan.
+// with no pass to scan, or Verify Pickup for one who needs a pass and has none.
 import { StyleSheet, Text, View } from "react-native";
 
 import type { RidePassRidersResponse } from "../../api/types";
+import { usePickupCheckOffered } from "../../pass/usePickupCheck";
 import { rideWhen, statusLabel } from "../../rides/format";
 import { t, type StringKey } from "../../strings";
 import { Card } from "../rides/Card";
 import { confirmFirst } from "../rides/confirm";
 import { Body, Button, useColors } from "../ui";
+import { VerifyPickup } from "./VerifyPickup";
 
 type Drive = RidePassRidersResponse["rides"][number];
 type Rider = Drive["riders"][number];
 
 const standing = ({ checkedInAt, needsPass }: Rider): StringKey =>
   checkedInAt ? "riderCheckedIn" : needsPass ? "riderNeedsPass" : "riderWaiting";
+
+/** Only the check or their own pass will do for them. */
+const mustVerify = ({ checkedInAt, needsPass }: Rider) => needsPass && !checkedInAt;
 
 type Props = {
   ride: Drive;
@@ -28,6 +33,9 @@ export function RidersCard({ ride, busy, onCheckOff }: Props) {
   const { rideId, status, title, pickupAt, eventStartsAt, eventAllDay, riders } = ride;
   // The server checks nobody in before On My Way.
   const tooSoon = status === "confirmed";
+
+  // The check is the ride's, so one answer does for all of its riders.
+  const verifyOffered = usePickupCheckOffered(rideId, status, riders.some(mustVerify));
 
   const ask = ({ personId, name }: Rider) =>
     confirmFirst("checkOffTitle", "cancel", "checkOff", () => onCheckOff(rideId, personId), {
@@ -50,6 +58,7 @@ export function RidersCard({ ride, busy, onCheckOff }: Props) {
               disabled={busy}
             />
           )}
+          {verifyOffered && mustVerify(rider) ? <VerifyPickup rideId={rideId} name={rider.name} /> : null}
         </View>
       ))}
     </Card>

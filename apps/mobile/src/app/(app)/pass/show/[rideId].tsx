@@ -1,14 +1,15 @@
 // The passes for one ride, for its driver to scan. usePasses() holds them.
 import { useLocalSearchParams } from "expo-router";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { RefreshControl } from "react-native";
 
 import type { RidePassesResponse } from "../../../../api/types";
 import { PassCard } from "../../../../components/pass/PassCard";
 import { Card } from "../../../../components/rides/Card";
 import { RidesProblem } from "../../../../components/rides/RidesProblem";
-import { Body, ErrorText, Screen, useColors } from "../../../../components/ui";
+import { Body, Button, ErrorText, Screen, useColors } from "../../../../components/ui";
 import { usePasses } from "../../../../pass/usePasses";
+import { useAddToWallet } from "../../../../pass/wallet";
 import { isOver, rideWhen, statusLabel } from "../../../../rides/format";
 import { useNow } from "../../../../rides/useNow";
 import { useSession } from "../../../../session/SessionProvider";
@@ -63,7 +64,8 @@ function RideSummary({ ride }: { ride: RidePassesResponse["ride"] }) {
 
 function RidePasses({ rideId }: { rideId: string }) {
   const colors = useColors();
-  const { state, words, ride, passes, refresh } = usePasses(rideId);
+  const { state, words, ride, passes, walletReady, refresh } = usePasses(rideId);
+  const wallet = useAddToWallet(rideId);
   const [pulled, setPulled] = useState(false);
   const now = useNow();
   const unheard = state === "offline" || state === "unavailable" ? state : null;
@@ -86,7 +88,20 @@ function RidePasses({ rideId }: { rideId: string }) {
         <>
           <Steps ride={ride} passes={passes} unheard={unheard} now={now} />
           {passes.map((pass) => (
-            <PassCard key={pass.personId} pass={pass} />
+            <Fragment key={pass.personId}>
+              <PassCard pass={pass} />
+              {walletReady && pass.code ? (
+                <>
+                  <ErrorText message={wallet.failure?.personId === pass.personId ? wallet.failure.words : null} />
+                  <Button
+                    label={t("addToWallet")}
+                    accessibilityLabel={t("addToWalletNamed").replace("{name}", () => pass.name)}
+                    onPress={() => void wallet.add(pass.personId)}
+                    disabled={wallet.asking}
+                  />
+                </>
+              ) : null}
+            </Fragment>
           ))}
           <RideSummary ride={ride} />
         </>

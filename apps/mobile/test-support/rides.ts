@@ -1,5 +1,5 @@
 // Made-up ride overviews and ride passes, typed like the server's answer so a test can't drift from it.
-import type { RideCheckInResponse, RideOverview, RidePassesResponse, RidePassesStatusResponse, RidePassRidersResponse } from "../src/api/types";
+import type { PickupCheck, RideCheckInResponse, RideOverview, RidePassesResponse, RidePassesStatusResponse, RidePassRidersResponse } from "../src/api/types";
 
 export type Part<K extends "people" | "events" | "requests" | "rides" | "openRequests"> = RideOverview[K][number];
 
@@ -193,4 +193,22 @@ export const checkIn = (name: string, more: Partial<RideCheckInResponse> = {}): 
   ridersLeft: 0,
   checkedInAt: "2026-01-05T18:00:00.000Z",
   ...more,
+});
+
+/** A pickup check that's open and that nobody has confirmed, as the driver's phone gets it. Null for none started. */
+export const pickupCheck = (more: Partial<NonNullable<PickupCheck["check"]>> | null = {}): PickupCheck => ({
+  required: true,
+  mode: "required",
+  check: more && {
+    id: "c1",
+    color: "Blue",
+    word: "Rocket",
+    icon: "🚀",
+    status: "pending",
+    expiresAt: "2099-01-05T18:10:00.000Z",
+    myRole: "driver",
+    iConfirmed: false,
+    theyConfirmed: false,
+    ...more,
+  },
 });

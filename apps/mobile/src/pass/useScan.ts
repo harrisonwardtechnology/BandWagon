@@ -4,13 +4,13 @@
 // each community, which is what drops everything on a lock, a sign-out and a switch.
 import { useCallback, useRef, useState } from "react";
 
-import { ApiError } from "../api/problem";
 import type { RideCheckInResponse } from "../api/types";
 import { refreshRides } from "../rides/store";
 import { useSession } from "../session/SessionProvider";
 import { sessionPass } from "../session/store";
 import { t } from "../strings";
 import { checkOffRider, scanPass } from "./api";
+import { failureWords } from "./failureWords";
 import { useWhileInFront } from "./useWhileInFront";
 
 /** "refused" is the server saying stop. "failed" is no answer about the rider at all. */
@@ -40,23 +40,6 @@ function fromAnswer({ result, message, riderName, ridersLeft }: RideCheckInRespo
     riderName: riderName ?? null,
     ridersLeft: ridersLeft ?? null,
   };
-}
-
-/** The server's own words only where they were written for the driver. */
-function failureWords(error: unknown): string {
-  const problem = error instanceof ApiError ? error.problem : null;
-  switch (problem?.code) {
-    case "offline":
-      return t("youAreOffline");
-    case "unavailable":
-      return t("notAvailable");
-    case "too_many_requests":
-    case "not_allowed":
-    case "not_found":
-      return problem.message;
-    default:
-      return t("somethingWentWrong");
-  }
 }
 
 function useCheckIn() {

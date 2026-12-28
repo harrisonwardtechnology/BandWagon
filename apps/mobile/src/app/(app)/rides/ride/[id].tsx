@@ -6,6 +6,7 @@ import { AccessibilityInfo, Alert, Linking, RefreshControl } from "react-native"
 
 import { ApiError } from "../../../../api/problem";
 import type { DashboardResponse, RideOverview } from "../../../../api/types";
+import { VerifyPickup } from "../../../../components/pass/VerifyPickup";
 import { AddressReveal } from "../../../../components/rides/AddressReveal";
 import { DriverWaitlist } from "../../../../components/rides/DriverWaitlist";
 import { RideCard } from "../../../../components/rides/RideCard";
@@ -14,6 +15,7 @@ import { RidesProblem } from "../../../../components/rides/RidesProblem";
 import { SeatStepper } from "../../../../components/rides/SeatStepper";
 import { Body, Busy, Button, ErrorText, Screen, useColors } from "../../../../components/ui";
 import { apiBaseUrl } from "../../../../config";
+import { usePickupCheckOffered } from "../../../../pass/usePickupCheck";
 import { useFailureWords } from "../../../../reporting/useFailureWords";
 import { setRideSeats, setRideStatus } from "../../../../rides/api";
 import { statusLabel } from "../../../../rides/format";
@@ -31,7 +33,7 @@ const OUT_OF_DATE = ["bad_request", "not_allowed", "not_found"];
 /** The ride hasn't reached its pickup. */
 const BEFORE_PICKUP: Status[] = ["confirmed", "driver_en_route", "arrived"];
 
-/** Until the app can check a pickup itself. There's no page for one ride, so it opens all of them. */
+/** For a driver the app couldn't offer the check. There's no page for one ride, so it opens all of them. */
 function WebsiteStep() {
   const failureWords = useFailureWords();
   const open = () =>
@@ -54,6 +56,8 @@ function RideDay({ id }: { id: string }) {
   const [pickupNotAllowed, setPickupNotAllowed] = useState(false);
   const [pulled, setPulled] = useState(false);
   const ride = overview?.rides.find((one) => one.id === id);
+  // Null is a child somebody helps, whose row doesn't say.
+  const verifyOffered = usePickupCheckOffered(id, ride?.status, ride !== undefined && ride.pickupVerificationRequired !== false);
   /** The last one seen, for an action that ends after the ride has moved on or gone. */
   const lastStatus = useRef<Status | null>(null);
   if (ride) lastStatus.current = ride.status;
@@ -119,10 +123,11 @@ function RideDay({ id }: { id: string }) {
       {overview && !ride ? <Body>{t("rideGone")}</Body> : null}
       {ride ? <RideCard ride={ride} /> : null}
       {ride?.role === "driver" && ride.pickupVerificationRequired && BEFORE_PICKUP.includes(ride.status) ? (
-        <Body>{t("pickupCheckedOnWebsite")}</Body>
+        <Body>{t("pickupMustBeChecked")}</Body>
       ) : null}
       <ErrorText message={refusal} />
-      {refusal && pickupNotAllowed && ride?.pickupVerificationRequired ? <WebsiteStep /> : null}
+      {verifyOffered ? <VerifyPickup rideId={id} /> : null}
+      {refusal && pickupNotAllowed && !verifyOffered && ride?.pickupVerificationRequired ? <WebsiteStep /> : null}
       <Busy busy={busy} />
       {ride?.pickupLocationId ? (
         <AddressReveal key={`pickup:${ride.pickupLocationId}`} place="pickup" locationId={ride.pickupLocationId} rideId={id} />

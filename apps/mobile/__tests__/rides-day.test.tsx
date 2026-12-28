@@ -118,6 +118,9 @@ beforeEach(() => {
     } else if (path === "/api/v1/ride-passes/riders") {
       // The Pass tab reads this. The rest of what's sent here is writes.
       reply = { status: 200, body: { rides: [] } };
+    } else if (path === "/api/v1/rides/r1/pickup-check") {
+      // Nobody here is offered the check in the app. __tests__/pass-check.test.tsx has those who are.
+      reply = { status: 404, body: { error: { code: "not_found", message: "We Can't Find That Ride" } } };
     } else {
       const call = {
         path,
@@ -336,14 +339,14 @@ describe("the ride day buttons", () => {
     expect(stop.mock.calls.some(([one]) => one === timer)).toBe(true);
   });
 
-  test("a pickup that must be checked first shows the server's words and the way to the website", async () => {
+  test("a pickup that must be checked first, with no check offered here, shows the server's words and the way to the website", async () => {
     write = refused("not_allowed", "This Pickup Needs to Be Checked First");
     const openUrl = jest.mocked(Linking.openURL);
     await open(ARRIVED);
     expect(day().queryByText(t("confirmOnWebsite"))).toBeNull();
     await press("Picked Up");
     expect(await day().findByText("This Pickup Needs to Be Checked First")).toBeTruthy();
-    expect(day().getByText("Confirm the Pickup on the Website for Now")).toBeTruthy();
+    expect(day().getByText("Confirm the Pickup on the Website")).toBeTruthy();
     await press(t("openRidesOnWebsite"));
     expect(openUrl).toHaveBeenCalledWith("https://bandwagon.club/app/rides");
     // Confirming it on the website moves the ride on by itself.
@@ -360,9 +363,9 @@ describe("the ride day buttons", () => {
     ["confirmed", CONFIRMED],
     ["driver_en_route", ON_THE_WAY],
     ["arrived", ARRIVED],
-  ])("the driver of a %s ride is told from the start that its pickup is checked on the website", async (_name, one) => {
+  ])("the driver of a %s ride is told from the start that its pickup must be checked", async (_name, one) => {
     await open({ ...one, pickupVerificationRequired: true });
-    expect(day().getByText("This Pickup Is Checked on the Website")).toBeTruthy();
+    expect(day().getByText("This Pickup Must Be Checked Before You Leave")).toBeTruthy();
     expect(day().queryByText(t("confirmOnWebsite"))).toBeNull();
   });
 
@@ -373,7 +376,7 @@ describe("the ride day buttons", () => {
     ["a rider", { ...RIDING, pickupVerificationRequired: true }],
   ])("nothing is said about checking for %s", async (_name, one) => {
     await open(one);
-    expect(day().queryByText("This Pickup Is Checked on the Website")).toBeNull();
+    expect(day().queryByText("This Pickup Must Be Checked Before You Leave")).toBeNull();
   });
 
   test("a refusal that has gone stays gone, through a failed read and once the ride leaves", async () => {

@@ -190,7 +190,7 @@ test("the guard catches each way ride data could be kept or sent", () => {
 test("no ride file can save, log or report ride data", () => {
   const names = RIDE_FILES.map((path) => relative(root, path));
   // So a folder that moves can't leave this passing on nothing.
-  for (const name of ["src/rides/store.ts", "src/components/rides/AddressReveal.tsx", "src/alerts/sync.ts", "src/components/alerts/RecentAlerts.tsx", "src/pass/usePasses.ts", "src/pass/useRiders.ts", "src/pass/useScan.ts", "src/pass/camera.ts", "src/components/pass/PassCard.tsx", "src/components/pass/RidersCard.tsx", "src/components/pass/ScanResult.tsx", "src/app/(app)/pass/scan.tsx", "src/app/(app)/pass/show/[rideId].tsx", "src/app/(app)/rides/ask.tsx"]) {
+  for (const name of ["src/rides/store.ts", "src/components/rides/AddressReveal.tsx", "src/alerts/sync.ts", "src/components/alerts/RecentAlerts.tsx", "src/pass/usePasses.ts", "src/pass/useRiders.ts", "src/pass/useScan.ts", "src/pass/camera.ts", "src/pass/failureWords.ts", "src/pass/usePickupCheck.ts", "src/pass/wallet.ts", "src/components/pass/PassCard.tsx", "src/components/pass/PickupPhrase.tsx", "src/components/pass/VerifyPickup.tsx", "src/components/pass/RidersCard.tsx", "src/components/pass/ScanResult.tsx", "src/app/(app)/pass/scan.tsx", "src/app/(app)/pass/check/[rideId].tsx", "src/app/(app)/pass/show/[rideId].tsx", "src/app/(app)/rides/ask.tsx"]) {
     expect(names).toContain(name);
   }
   expect(RIDE_FILES.flatMap((path) => leaks(path, readFileSync(path, "utf8")).map((leak) => `${relative(root, path)}: ${leak}`))).toEqual([]);

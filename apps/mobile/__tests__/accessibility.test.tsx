@@ -11,7 +11,7 @@ import { endOffer } from "../src/auth/offer";
 import { t } from "../src/strings";
 import { contrastRatio } from "../src/theme";
 import { camera } from "../test-support/camera";
-import { carpool, checkIn, drive, event, openRequest, overview, pass, passesStatus, place, request, ride, ridePasses, rider, usedPass } from "../test-support/rides";
+import { carpool, checkIn, drive, event, openRequest, overview, pass, passesStatus, pickupCheck, place, request, ride, ridePasses, rider, usedPass } from "../test-support/rides";
 import { iphone } from "../test-support/notifications";
 import { flat, nodes, type Node } from "../test-support/tree";
 
@@ -262,6 +262,7 @@ test("every route file is one the sweep knows about", () => {
       "(app)/account/trusted-adults.tsx",
       "(app)/alerts.tsx",
       "(app)/home.tsx",
+      "(app)/pass/check/[rideId].tsx",
       "(app)/pass/index.tsx",
       "(app)/pass/scan.tsx",
       "(app)/pass/show/[rideId].tsx",
@@ -1133,6 +1134,74 @@ test.each([
   await screen.findByText(t("scanAim"));
   await act(async () => camera.read("code"));
   await header(t(shows));
+  sweep();
+});
+
+// ---- The Pickup Check and Wallet ----
+
+const CHECK = "/api/v1/rides/d1/pickup-check";
+
+test("Verify Pickup on a ride and on Your Riders", async () => {
+  routes[CHECK] = () => ok({ pickupCheck: pickupCheck(null) });
+  routes["/api/v1/ride-passes/riders"] = () => ok({ rides: DRIVES });
+  await ridesTab(overview({ rides: [ride("d1", soon(), "arrived", { role: "driver", pickupVerificationRequired: true })] }));
+  await go("/rides/ride/d1");
+  await screen.findByRole("button", { name: t("verifyPickup") });
+  sweep();
+  await go("/pass");
+  await screen.findByRole("button", { name: "Verify Pickup for Pat Sample" });
+  sweep();
+});
+
+test.each([
+  ["before it's started", pickupCheck(null), t("startPickupCheck")],
+  ...["Blue", "Pink", "Green", "Orange", "Purple", "Yellow", "Teal"].map((color) => [`in ${color}`, pickupCheck({ color }), t("yesItMatches")] as const),
+  ["waiting for the driver", pickupCheck({ myRole: "rider", iConfirmed: true }), t("waitingForDriver")],
+  ["waiting for the rider", pickupCheck({ iConfirmed: true }), t("waitingForRider")],
+  ["that's verified", pickupCheck({ status: "verified" }), t("pickupVerified")],
+  ["that ran out", pickupCheck({ status: "expired" }), t("startAgain")],
+] as const)("the pickup check %s", async (_name, answer, shows) => {
+  routes[CHECK] = () => ok({ pickupCheck: answer });
+  await home();
+  await go("/pass/check/d1");
+  await screen.findByText(shows);
+  sweep();
+});
+
+test("the pickup check with a refused confirm, then offline", async () => {
+  routes[CHECK] = () => ok({ pickupCheck: pickupCheck() });
+  routes[`${CHECK}/confirm`] = refusal;
+  await home();
+  await go("/pass/check/d1");
+  await screen.findByRole("button", { name: t("yesItMatches") });
+  await press(t("yesItMatches"));
+  await screen.findByText("Not You.");
+  sweep();
+  routes[CHECK] = offline;
+  await act(async () => void jest.advanceTimersByTime(3000));
+  await screen.findByText(t("youAreOffline"));
+  sweep();
+});
+
+test.each([
+  ["youAreOffline", offline, t("youAreOffline")],
+  ["notAvailable", unavailable, t("notAvailable")],
+  ["the server's refusal", refusal, "Not You."],
+] as const)("a pickup check that ends at %s", async (_name, failure, shows) => {
+  routes[CHECK] = failure;
+  await home();
+  await go("/pass/check/d1");
+  await screen.findByText(shows);
+  sweep();
+});
+
+test("a pass with Add to Apple Wallet, and refused", async () => {
+  routes["/api/v1/rides/r1/passes/Sam%20Sample/wallet-link"] = refusal;
+  await passScreen(() => ok(ridePasses([pass("Sam Sample")], {}, true)));
+  await screen.findByText(t("addToWallet"));
+  sweep();
+  await press("Add Sam Sample's Pass to Apple Wallet");
+  await screen.findByText("Not You.");
   sweep();
 });
 
