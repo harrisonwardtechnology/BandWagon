@@ -23,6 +23,10 @@ type Shown = { held: RidePassesResponse | null; state: PassesState; words: strin
 
 const NOTHING: Shown = { held: null, state: "loading", words: null };
 
+/** Whether a pass can still be used: somebody isn't in yet, and the ride isn't over. */
+export const passesLeft = ({ ride, passes }: RidePassesStatusResponse) =>
+  !isOver(ride) && passes.some(({ checkedInAt }) => !checkedInAt);
+
 /** What's held, brought up to date. A pass that's used or whose ride is over loses its code and picture here. */
 function withStatus(held: RidePassesResponse, { ride, passes }: RidePassesStatusResponse): RidePassesResponse {
   const over = isOver(ride);
@@ -94,7 +98,8 @@ export function usePasses(rideId: string) {
           setShown((before) =>
             before.held ? { held: withStatus(before.held, answer), state: "ready", words: null } : before,
           );
-          if (changed) void refresh();
+          // The last check-in can move the ride on too, and then there's no code left to read.
+          if (changed && passesLeft(answer)) void refresh();
         },
       ),
     [ask, refresh, rideId, communityId],
@@ -127,7 +132,7 @@ export function usePasses(rideId: string) {
   );
 
   // Leaving empties `held`, so that stops this too.
-  const watching = held !== null && !isOver(held.ride) && held.passes.some(({ checkedInAt }) => !checkedInAt);
+  const watching = held !== null && passesLeft(held);
   useEffect(() => {
     if (!watching) return;
     const timer = setInterval(() => {

@@ -1009,6 +1009,7 @@ test.each([
   ["to scan, beside one that's used", ridePasses([pass("Sam Sample"), usedPass("Pat Sample")]), "passHow"],
   ["before the driver is on the way", ridePasses([pass("Sam Sample")], { status: "confirmed" }), "passNotYet"],
   ["once its ride is over", ridePasses([pass("Sam Sample", { code: null, qr: null })], { status: "completed" }), "passRideOver"],
+  ["before it turns on", ridePasses([pass("Sam Sample")], { opensAt: "2099-01-01T00:00:00.000Z" }), "passOpensLater"],
   ["where passes are off", ridePasses([]), "passesOff"],
 ] as const)("a pass %s", async (_name, answer, shows) => {
   await passScreen(() => ok(answer));
@@ -1022,7 +1023,11 @@ test("a pass whose status can't be asked for offline", async () => {
   await passScreen(() => ok(answer));
   await screen.findByText(t("passHow"));
   await act(async () => void jest.advanceTimersByTime(5000));
-  await screen.findByText(t("youAreOffline"));
+  await screen.findByText(t("passWontTurnOffline"));
+  sweep();
+  routes["/api/v1/rides/r1/passes/status"] = unavailable;
+  await act(async () => void jest.advanceTimersByTime(5000));
+  await screen.findByText(t("passWontTurnUnavailable"));
   sweep();
   routes["/api/v1/rides/r1/passes/status"] = () => ok(passesStatus(ridePasses([usedPass("Sam Sample")])));
   await act(async () => void jest.advanceTimersByTime(5000));

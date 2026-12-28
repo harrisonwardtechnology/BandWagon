@@ -131,7 +131,7 @@ export const pass = (name: string, more: Partial<Pass> = {}): Pass => ({
 });
 
 /** One that was used, which has no code or picture left. */
-export const usedPass = (name: string): Pass => pass(name, { code: null, qr: null, checkedInAt: "2027-01-05T18:00:00.000Z" });
+export const usedPass = (name: string): Pass => pass(name, { code: null, qr: null, checkedInAt: "2026-01-05T18:00:00.000Z" });
 
 /** What GET /api/v1/rides/{id}/passes answers. */
 export const ridePasses = (
@@ -143,12 +143,12 @@ export const ridePasses = (
     id: "r1",
     status: "driver_en_route",
     title: "Away Game",
-    pickupAt: "2027-01-05T18:00:00.000Z",
+    pickupAt: "2026-01-05T18:00:00.000Z",
     eventStartsAt: null,
     eventAllDay: false,
     driverName: "Dana Driver",
     vehicle: "Blue Test Van",
-    opensAt: "2027-01-05T12:00:00.000Z",
+    opensAt: "2026-01-05T12:00:00.000Z",
     ...ride,
   },
   passes,

@@ -10,15 +10,40 @@ import { RidesProblem } from "../../../../components/rides/RidesProblem";
 import { Body, ErrorText, Screen, useColors } from "../../../../components/ui";
 import { usePasses } from "../../../../pass/usePasses";
 import { isOver, rideWhen, statusLabel } from "../../../../rides/format";
+import { useNow } from "../../../../rides/useNow";
 import { useSession } from "../../../../session/SessionProvider";
 import { t, type StringKey } from "../../../../strings";
 
-/** What to do with the passes on screen. Null once everyone is in. */
-function nextStep(ride: RidePassesResponse["ride"], passes: RidePassesResponse["passes"]): StringKey | null {
-  if (!passes.length) return "passesOff";
-  if (passes.every(({ checkedInAt }) => checkedInAt)) return null;
-  if (isOver(ride)) return "passRideOver";
-  return ride.status === "confirmed" ? "passNotYet" : "passHow";
+type Shown = Pick<RidePassesResponse, "ride" | "passes">;
+
+/** The last answer didn't come, and why. */
+type Unheard = "offline" | "unavailable" | null;
+
+const everyoneIn = ({ passes }: Pick<Shown, "passes">) => passes.length > 0 && passes.every(({ checkedInAt }) => checkedInAt);
+
+/** What to do with the passes on screen. Nothing once everyone is in. */
+function nextSteps({ ride, passes }: Shown, unheard: Unheard, now: number): StringKey[] {
+  if (!passes.length) return ["passesOff"];
+  if (everyoneIn({ passes })) return [];
+  if (isOver(ride)) return ["passRideOver"];
+  const early = ride.opensAt !== null && now < Date.parse(ride.opensAt);
+  const step = ride.status === "confirmed" ? "passNotYet" : early ? "passOpensLater" : unheard ? "passStillScans" : "passHow";
+  if (!unheard) return [step];
+  // Nobody should wait for a screen that can't hear about the check-in.
+  return [step, unheard === "offline" ? "passWontTurnOffline" : "passWontTurnUnavailable"];
+}
+
+/** Drawn again with each answer, every 5 seconds while a pass is left, so the clock is never far behind. */
+function Steps({ ride, passes, unheard, now }: Shown & { unheard: Unheard; now: number }) {
+  const words = unheard && !everyoneIn({ passes }) ? t(unheard === "offline" ? "youAreOffline" : "notAvailable") : null;
+  return (
+    <>
+      <ErrorText message={words} />
+      {nextSteps({ ride, passes }, unheard, now).map((step) => (
+        <Body key={step}>{t(step)}</Body>
+      ))}
+    </>
+  );
 }
 
 function RideSummary({ ride }: { ride: RidePassesResponse["ride"] }) {
@@ -40,7 +65,8 @@ function RidePasses({ rideId }: { rideId: string }) {
   const colors = useColors();
   const { state, words, ride, passes, refresh } = usePasses(rideId);
   const [pulled, setPulled] = useState(false);
-  const step = ride ? nextStep(ride, passes) : null;
+  const now = useNow();
+  const unheard = state === "offline" || state === "unavailable" ? state : null;
 
   const pull = async () => {
     setPulled(true);
@@ -58,9 +84,7 @@ function RidePasses({ rideId }: { rideId: string }) {
       {!ride && state !== "refused" ? <RidesProblem state={state} onRetry={() => void refresh()} /> : null}
       {ride ? (
         <>
-          {/* The pass can still be scanned. It's only this screen that can't hear about it. */}
-          <ErrorText message={state === "offline" ? t("youAreOffline") : state === "unavailable" ? t("notAvailable") : null} />
-          {step ? <Body>{t(step)}</Body> : null}
+          <Steps ride={ride} passes={passes} unheard={unheard} now={now} />
           {passes.map((pass) => (
             <PassCard key={pass.personId} pass={pass} />
           ))}

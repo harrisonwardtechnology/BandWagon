@@ -231,7 +231,7 @@ describe("a pass", () => {
     expect(image.props.source).toMatchObject({ uri: "data:image/png;base64,picture-Sam-Sample" });
     expect(await picture("Ride Pass for Pat Sample")).toBeTruthy();
     for (const name of ["Sam Sample", "Pat Sample", "Away Game"]) expect(shown().getByRole("header", { name })).toBeTruthy();
-    for (const line of [rideDayAndTime("2027-01-05T18:00:00.000Z"), "Driver: Dana Driver", "Car: Blue Test Van", t("passHow")]) {
+    for (const line of [rideDayAndTime("2026-01-05T18:00:00.000Z"), "Driver: Dana Driver", "Car: Blue Test Van", t("passHow")]) {
       expect(shown().getByText(line)).toBeTruthy();
     }
     // The code itself is never words on the screen.
@@ -263,6 +263,58 @@ describe("a pass", () => {
     await open();
     expect(await shown().findByText(t("passNotYet"))).toBeTruthy();
     expect(shown().queryByText(t("passHow"))).toBeNull();
+  });
+
+  describe("that turns on 6 hours before the ride", () => {
+    const EARLY = "Your pass turns on 6 hours before the ride.";
+    const opening = (opensAt: string | null, status?: "confirmed") => {
+      passes = ridePasses([pass("Sam Sample")], { opensAt, ...(status && { status }) });
+    };
+
+    test("says so in place of how to scan it, and the line goes once the time comes", async () => {
+      await tab();
+      opening(new Date(Date.now() + 7000).toISOString());
+      await go("/pass/show/r1");
+      expect(await picture()).toBeTruthy();
+      expect(shown().getByText(EARLY)).toBeTruthy();
+      expect(shown().queryByText(t("passHow"))).toBeNull();
+      await wait();
+      expect(shown().getByText(EARLY)).toBeTruthy();
+      await wait();
+      expect(shown().queryByText(EARLY)).toBeNull();
+      expect(shown().getByText(t("passHow"))).toBeTruthy();
+      expect(reads(PASSES)).toBe(1);
+    });
+
+    test.each([
+      ["a moment before it", -1, EARLY],
+      ["right at it", 0, t("passHow")],
+    ])("%s", async (_name, fromOpening, words) => {
+      const at = Date.now() + 60_000;
+      opening(new Date(at).toISOString());
+      await tab();
+      jest.spyOn(Date, "now").mockReturnValue(at + fromOpening);
+      await go("/pass/show/r1");
+      expect(await shown().findByText(words)).toBeTruthy();
+    });
+
+    test("isn't said for a ride with no time", async () => {
+      opening(null);
+      await open();
+      expect(await shown().findByText(t("passHow"))).toBeTruthy();
+      expect(shown().queryByText(EARLY)).toBeNull();
+    });
+
+    test("offline still says so, and never that a driver can scan it", async () => {
+      opening(new Date(Date.now() + 3_600_000).toISOString());
+      await open();
+      await picture();
+      answers[STATUS] = offline;
+      await wait();
+      expect(shown().getByText(EARLY)).toBeTruthy();
+      expect(shown().getByText(/won't turn/)).toBeTruthy();
+      expect(shown().queryByText(/can still scan/)).toBeNull();
+    });
   });
 
   test("of a ride that's over says so, has no picture and isn't watched", async () => {
@@ -377,16 +429,18 @@ describe("watching for the check-in", () => {
     expect(reads(PASSES)).toBe(2);
   });
 
-  test("drops the code when the ride is over, even if the pass can't be read again", async () => {
+  test("drops the code when the ride is over, with nothing more to ask", async () => {
     await open();
     await picture();
     passes = ridePasses([pass("Sam Sample", { code: null, qr: null })], { status: "cancelled" });
     answers[PASSES] = offline;
     await wait();
     expect(shown().getByText(t("passRideOver"))).toBeTruthy();
+    expect(shown().queryByText(t("youAreOffline"))).toBeNull();
     passGone();
     await wait();
     expect(reads(STATUS)).toBe(1);
+    expect(reads(PASSES)).toBe(1);
   });
 
   test("offline keeps the pass up, says so, and goes on asking", async () => {
@@ -395,12 +449,72 @@ describe("watching for the check-in", () => {
     answers[STATUS] = offline;
     await wait();
     expect(shown().getByText(t("youAreOffline"))).toBeTruthy();
+    expect(shown().getByText("Your driver can still scan this pass.")).toBeTruthy();
+    expect(shown().getByText("This screen won't turn to You're Checked In until you're back online.")).toBeTruthy();
+    expect(shown().queryByText(t("passHow"))).toBeNull();
     expect(await picture()).toBeTruthy();
     answers = {};
+    await wait();
+    expect(shown().getByText(t("passHow"))).toBeTruthy();
+    expect(shown().queryByText(/won't turn/)).toBeNull();
     passes = ridePasses([usedPass("Sam Sample")]);
     await wait();
     expect(shown().getByText("You're Checked In")).toBeTruthy();
     expect(shown().queryByText(t("youAreOffline"))).toBeNull();
+  });
+
+  test("a server that isn't answering keeps the pass up too, and says this screen won't turn", async () => {
+    await open();
+    await picture();
+    answers[STATUS] = () => ({ status: 503, body: { error: { code: "unavailable", message: "Not open." } } });
+    await wait();
+    for (const words of [t("notAvailable"), "Your driver can still scan this pass.", "This screen won't turn to You're Checked In until BandWagon answers again."]) {
+      expect(shown().getByText(words)).toBeTruthy();
+    }
+    expect(shown().queryByText(t("passHow"))).toBeNull();
+    expect(await picture()).toBeTruthy();
+  });
+
+  test("offline before On My Way keeps its words and says this screen won't turn", async () => {
+    passes = ridePasses([pass("Sam Sample")], { status: "confirmed" });
+    await open();
+    await picture();
+    answers[STATUS] = offline;
+    await wait();
+    expect(shown().getByText(t("passNotYet"))).toBeTruthy();
+    expect(shown().getByText(/won't turn/)).toBeTruthy();
+    expect(shown().queryByText(/can still scan/)).toBeNull();
+  });
+
+  test.each([
+    ["offline", offline],
+    ["not answering", refused("unavailable", "Not open.")],
+  ])("the last check-in also moves the ride on, and nothing more is asked with the server %s", async (_name, failure) => {
+    await open();
+    await picture();
+    // The status answer carries both, as the server sends them.
+    passes = ridePasses([usedPass("Sam Sample")], { status: "picked_up" });
+    answers[PASSES] = failure;
+    await wait();
+    expect(shown().getByText("You're Checked In")).toBeTruthy();
+    expect(shown().getByText(t("statusPickedUp"))).toBeTruthy();
+    expect(shown().queryByText(t("youAreOffline"))).toBeNull();
+    expect(shown().queryByText(t("notAvailable"))).toBeNull();
+    expect(reads(PASSES)).toBe(1);
+    await wait();
+    expect(reads(STATUS)).toBe(1);
+  });
+
+  test("a pull that fails shows no error once everyone is checked in", async () => {
+    passes = ridePasses([usedPass("Sam Sample")], { status: "picked_up" });
+    await open();
+    await shown().findByText("You're Checked In");
+    answers[PASSES] = offline;
+    await pull();
+    expect(reads(PASSES)).toBe(2);
+    expect(shown().getByText("You're Checked In")).toBeTruthy();
+    expect(shown().queryByText(t("youAreOffline"))).toBeNull();
+    expect(shown().queryByText(/won't turn/)).toBeNull();
   });
 
   test("a ride the server no longer finds takes the pass away, with its words, and stops", async () => {
