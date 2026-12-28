@@ -1,6 +1,7 @@
-// The routes for showing a pass. docs/API-V1.md, "Ride Passes". An answer from
-// getPasses() holds codes that check a rider in, so it's shown and never kept.
-import type { RidePassesResponse, RidePassesStatusResponse } from "../api/types";
+// The routes for showing a pass and for checking a rider in. docs/API-V1.md, "Ride
+// Passes". An answer from getPasses() holds codes that check a rider in, and so does
+// what scanPass() sends, so neither is ever kept.
+import type { RideCheckInResponse, RidePassesResponse, RidePassesStatusResponse, RidePassRidersResponse } from "../api/types";
 import { authedRequest } from "../session/store";
 
 type Community = string | null;
@@ -13,3 +14,24 @@ export const getPasses = (rideId: string, communityId: Community) =>
 /** Who is in, with no code, picture or name. This is the one to ask again and again. */
 export const getPassesStatus = (rideId: string, communityId: Community) =>
   authedRequest<RidePassesStatusResponse>(`${passesPath(rideId)}/status`, { organizationId: communityId ?? undefined });
+
+/** The riders on the rides this person drives now, in this community. */
+export const getRiders = (communityId: Community) =>
+  authedRequest<RidePassRidersResponse>("/api/v1/ride-passes/riders", { organizationId: communityId ?? undefined });
+
+// Both check-ins are safe to send again, so neither takes a key.
+
+/** Checks in whoever's code this is, on any ride this person drives. */
+export const scanPass = (code: string, communityId: Community) =>
+  authedRequest<RideCheckInResponse>("/api/v1/ride-passes/scan", {
+    method: "POST",
+    body: { code },
+    organizationId: communityId ?? undefined,
+  });
+
+/** Checks in one rider from getRiders(), with no pass. Only for a ride in this community. */
+export const checkOffRider = (rideId: string, personId: string, communityId: Community) =>
+  authedRequest<RideCheckInResponse>(
+    `/api/v1/rides/${encodeURIComponent(rideId)}/riders/${encodeURIComponent(personId)}/check-in`,
+    { method: "POST", organizationId: communityId ?? undefined },
+  );

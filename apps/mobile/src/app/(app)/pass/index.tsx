@@ -1,57 +1,98 @@
-// The Pass tab: the rides the person can show a pass for.
-import { useIsFocused } from "expo-router";
+// The Pass tab: the riders the person drives now, then the rides they can show a pass for.
+import { router, useIsFocused } from "expo-router";
 import { useState } from "react";
 import { RefreshControl } from "react-native";
 
 import { PassRideRow } from "../../../components/pass/PassRideRow";
+import { RidersCard } from "../../../components/pass/RidersCard";
+import { hasEnded, ScanResult } from "../../../components/pass/ScanResult";
 import { RidesProblem } from "../../../components/rides/RidesProblem";
 import { StateScreen } from "../../../components/StateScreen";
-import { Body, Screen, Title, useColors } from "../../../components/ui";
+import { Body, Busy, Button, ErrorText, Screen, Title, useColors } from "../../../components/ui";
 import { passRides } from "../../../pass/rides";
+import { useRiders } from "../../../pass/useRiders";
+import { useCheckOff } from "../../../pass/useScan";
+import { isOver } from "../../../rides/format";
 import { useRides } from "../../../rides/store";
 import { useSession } from "../../../session/SessionProvider";
 import { useCommunityCheck } from "../../../session/useCommunityCheck";
 import { t } from "../../../strings";
 
-export default function Pass() {
+function PassTab({ focused }: { focused: boolean }) {
   const colors = useColors();
-  const { communityId } = useSession();
   const { overview, state, refresh } = useRides();
+  const riders = useRiders();
+  const { checkOff, tryAgain, close, ...checkIn } = useCheckOff(() => void riders.refresh());
   const [pulled, setPulled] = useState(false);
-  const joined = useCommunityCheck();
-  // As on Rides: nothing until it's first opened, and a problem only while it's in front.
-  const focused = useIsFocused();
-  const [opened, setOpened] = useState(focused);
-  if (focused && !opened) setOpened(true);
 
-  if (!opened) return null;
-  if (!communityId) {
-    return <StateScreen kind={joined.problem ?? "empty"} testID="pass-scroll" onRetry={joined.check} busy={joined.checking} />;
+  if (hasEnded(checkIn)) {
+    const failed = checkIn.phase === "failed";
+    return (
+      <Screen testID="pass-scroll">
+        <ScanResult checkIn={checkIn} />
+        {failed ? <Button label={t("tryAgain")} onPress={tryAgain} large /> : null}
+        <Button label={t("backToRiders")} onPress={close} large={!failed} plain={failed} />
+      </Screen>
+    );
   }
 
   const pull = async () => {
     setPulled(true);
-    await refresh();
+    await Promise.all([refresh(), riders.refresh()]);
     setPulled(false);
   };
 
-  const rides = overview ? passRides(overview.rides) : [];
+  const sending = checkIn.phase === "sending";
+  const drives = riders.rides ?? [];
+  const passes = overview ? passRides(overview.rides) : [];
+  // Someone who drives nothing isn't told about a list they'd never see.
+  const waitingForRiders = !riders.rides && Boolean(overview?.rides.some((ride) => ride.role === "driver" && !isOver(ride)));
+  const noAnswer = riders.state === "offline" || riders.state === "unavailable" ? riders.state : null;
+
   return (
     <Screen
       testID="pass-scroll"
       top
       refreshControl={<RefreshControl refreshing={pulled} onRefresh={() => void pull()} tintColor={colors.title} />}
     >
+      {drives.length ? (
+        <>
+          <Title>{t("yourRiders")}</Title>
+          <ErrorText message={noAnswer && t(noAnswer === "offline" ? "youAreOffline" : "notAvailable")} />
+          <Button label={t("scanRiders")} onPress={() => router.push("/pass/scan")} large />
+          <Busy busy={sending} />
+          {drives.map((ride) => (
+            <RidersCard key={ride.rideId} ride={ride} busy={sending} onCheckOff={(...rider) => void checkOff(...rider)} />
+          ))}
+        </>
+      ) : null}
+      {waitingForRiders && focused ? <RidesProblem state={riders.state} onRetry={() => void riders.refresh()} /> : null}
       {overview || !focused ? null : <RidesProblem state={state} onRetry={() => void refresh()} />}
-      {overview ? (
+      {passes.length || (overview && !drives.length && !waitingForRiders) ? (
         <>
           <Title>{t("passesTitle")}</Title>
-          <Body>{t(rides.length ? "passesText" : "noPasses")}</Body>
-          {rides.map((ride) => (
+          <Body>{t(passes.length ? "passesText" : "noPasses")}</Body>
+          {passes.map((ride) => (
             <PassRideRow key={ride.id} ride={ride} />
           ))}
         </>
       ) : null}
     </Screen>
   );
+}
+
+export default function Pass() {
+  const { status, communityId } = useSession();
+  const joined = useCommunityCheck();
+  // As on Rides: nothing until it's first opened, and a problem only while it's in front.
+  const focused = useIsFocused();
+  const [opened, setOpened] = useState(focused);
+  if (focused && !opened) setOpened(true);
+
+  // Nothing under a lock, and drawn afresh for another community, so no rider's name stays.
+  if (!opened || status !== "signedIn") return null;
+  if (!communityId) {
+    return <StateScreen kind={joined.problem ?? "empty"} testID="pass-scroll" onRetry={joined.check} busy={joined.checking} />;
+  }
+  return <PassTab key={communityId} focused={focused} />;
 }

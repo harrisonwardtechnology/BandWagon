@@ -52,6 +52,16 @@ const config: ExpoConfig = {
     // Alerts come straight from Apple. Every build profile is signed for Apple's
     // production push service, and the plugin's own default is "development".
     ["expo-notifications", { mode: "production" }],
+    // For a rider's QR pass and nothing else. Without the two falses, the plugin would
+    // add words and a permission for a microphone the app never uses.
+    [
+      "expo-camera",
+      {
+        cameraPermission: "BandWagon Uses the Camera to Scan a Rider's Pass at Pickup.",
+        microphonePermission: false,
+        recordAudioAndroid: false,
+      },
+    ],
   ],
   experiments: { typedRoutes: true, reactCompiler: true },
   extra: { apiBaseUrl },

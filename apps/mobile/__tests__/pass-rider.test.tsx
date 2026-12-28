@@ -97,6 +97,7 @@ beforeEach(() => {
       "/api/v1/session": () =>
         ok({ person: { id: "me", displayName: "Test Parent", type: "adult" }, householdId: null, communities }),
       "/api/v1/dashboard": () => ok({ dashboard: now }),
+      "/api/v1/ride-passes/riders": () => ok({ rides: [] }),
       [PASSES]: () => ok(passes),
       [STATUS]: () => ok(passesStatus(passes)),
     };

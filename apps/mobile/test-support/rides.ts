@@ -1,5 +1,5 @@
 // Made-up ride overviews and ride passes, typed like the server's answer so a test can't drift from it.
-import type { RideOverview, RidePassesResponse, RidePassesStatusResponse } from "../src/api/types";
+import type { RideCheckInResponse, RideOverview, RidePassesResponse, RidePassesStatusResponse, RidePassRidersResponse } from "../src/api/types";
 
 export type Part<K extends "people" | "events" | "requests" | "rides" | "openRequests"> = RideOverview[K][number];
 
@@ -159,4 +159,38 @@ export const ridePasses = (
 export const passesStatus = ({ ride, passes }: RidePassesResponse): RidePassesStatusResponse => ({
   ride: { id: ride.id, status: ride.status },
   passes: passes.map(({ personId, checkedInAt }) => ({ personId, checkedInAt })),
+});
+
+type Drive = RidePassRidersResponse["rides"][number];
+
+/** One rider on the driver's list, not in yet. */
+export const rider = (name: string, more: Partial<Drive["riders"][number]> = {}): Drive["riders"][number] => ({
+  personId: name.replace(/ /g, "-"),
+  name,
+  checkedInAt: null,
+  needsPass: false,
+  ...more,
+});
+
+/** One ride the person drives now, as GET /api/v1/ride-passes/riders lists it. */
+export const drive = (riders: Drive["riders"], more: Partial<Drive> = {}): Drive => ({
+  rideId: "d1",
+  status: "arrived",
+  title: "Away Game",
+  pickupAt: "2026-01-05T18:00:00.000Z",
+  eventStartsAt: null,
+  eventAllDay: false,
+  riders,
+  ...more,
+});
+
+/** What a scan and a check-in by name answer once the rider is in. */
+export const checkIn = (name: string, more: Partial<RideCheckInResponse> = {}): RideCheckInResponse => ({
+  result: "checked_in",
+  message: `${name} is checked in.`,
+  riderName: name,
+  rideId: "d1",
+  ridersLeft: 0,
+  checkedInAt: "2026-01-05T18:00:00.000Z",
+  ...more,
 });

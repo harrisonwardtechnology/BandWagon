@@ -115,6 +115,9 @@ beforeEach(() => {
       reads += 1;
       if (offline) throw new TypeError("Network request failed");
       reply = ok(now);
+    } else if (path === "/api/v1/ride-passes/riders") {
+      // The Pass tab reads this. The rest of what's sent here is writes.
+      reply = { status: 200, body: { rides: [] } };
     } else {
       const call = {
         path,
