@@ -1,5 +1,5 @@
 // The way into the pickup check, from a ride and from a rider on Your Riders. Draw it
-// only when usePickupCheckOffered() says so. Only the ride's ID goes along.
+// only when usePickupCheckOffers() says so. Only the ride's ID goes along.
 import { router } from "expo-router";
 
 import { t } from "../../strings";

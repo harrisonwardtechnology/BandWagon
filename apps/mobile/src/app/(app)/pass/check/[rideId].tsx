@@ -1,6 +1,6 @@
 // The two-sided pickup check for one ride, the same screen for the driver and for the
 // rider's side. usePickupCheck() holds what it shows.
-import { useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { RefreshControl } from "react-native";
 
@@ -9,13 +9,24 @@ import { PickupPhrase, PickupVerified } from "../../../../components/pass/Pickup
 import { RidesProblem } from "../../../../components/rides/RidesProblem";
 import { Body, Busy, Button, ErrorText, Notice, Screen, Title, useColors } from "../../../../components/ui";
 import { usePickupCheck } from "../../../../pass/usePickupCheck";
+import { useHold } from "../../../../rides/useHold";
 import { useSession } from "../../../../session/SessionProvider";
 import { t } from "../../../../strings";
 
-type StepProps = { check: PickupCheck["check"]; busy: boolean; onStart: () => void; onConfirm: () => void };
+type StepProps = {
+  held: PickupCheck;
+  busy: boolean;
+  onStart: () => void;
+  /** Gets the check that was on screen when it was tapped. */
+  onConfirm: (checkId: string) => void;
+  onBack: () => void;
+};
 
 /** Where the check is, and this side's one next step. */
-function Step({ check, busy, onStart, onConfirm }: StepProps) {
+function Step({ held: { required, check }, busy, onStart, onConfirm, onBack }: StepProps) {
+  // A new check can take the last one's place under a finger.
+  const justChanged = useHold(check?.id ?? null);
+  if (!required && (!check || check.status === "expired")) return <Body>{t("pickupCheckNotNeeded")}</Body>;
   if (!check) {
     return (
       <>
@@ -24,7 +35,15 @@ function Step({ check, busy, onStart, onConfirm }: StepProps) {
       </>
     );
   }
-  if (check.status === "verified") return <PickupVerified />;
+  if (check.status === "verified") {
+    return (
+      <>
+        <PickupVerified />
+        {check.myRole === "driver" ? <Body>{t("pickupCheckOneRider")}</Body> : null}
+        <Button label={t("backToTheRide")} onPress={onBack} large />
+      </>
+    );
+  }
   if (check.status === "expired") {
     return (
       <>
@@ -34,14 +53,14 @@ function Step({ check, busy, onStart, onConfirm }: StepProps) {
       </>
     );
   }
-  const { color, word, icon, myRole, iConfirmed, theyConfirmed } = check;
+  const { id, color, word, icon, myRole, iConfirmed, theyConfirmed } = check;
   return (
     <>
       {iConfirmed ? null : <Body>{t("pickupCheckCompare")}</Body>}
       <PickupPhrase color={color} word={word} icon={icon} />
       {iConfirmed ? null : (
         <>
-          <Button label={t("yesItMatches")} onPress={onConfirm} disabled={busy} large />
+          <Button label={t("yesItMatches")} onPress={() => onConfirm(id)} disabled={busy || justChanged} large />
           <Body>{t("pickupCheckNoMatch")}</Body>
         </>
       )}
@@ -54,7 +73,7 @@ function Step({ check, busy, onStart, onConfirm }: StepProps) {
 
 function RidePickupCheck({ rideId }: { rideId: string }) {
   const colors = useColors();
-  const { state, words, busy, loaded, check, start, confirm, refresh } = usePickupCheck(rideId);
+  const { state, words, busy, held, start, confirm, refresh } = usePickupCheck(rideId);
   const [pulled, setPulled] = useState(false);
 
   const pull = async () => {
@@ -64,7 +83,7 @@ function RidePickupCheck({ rideId }: { rideId: string }) {
   };
 
   // The last read got no answer, so what's shown may be behind the other phone.
-  const unheard = loaded && state === "offline" ? t("youAreOffline") : loaded && state === "unavailable" ? t("notAvailable") : null;
+  const unheard = held && state === "offline" ? t("youAreOffline") : held && state === "unavailable" ? t("notAvailable") : null;
 
   return (
     <Screen
@@ -74,8 +93,16 @@ function RidePickupCheck({ rideId }: { rideId: string }) {
     >
       <ErrorText message={words} />
       {unheard === words ? null : <ErrorText message={unheard} />}
-      {!loaded && state !== "refused" ? <RidesProblem state={state} onRetry={() => void refresh()} /> : null}
-      {loaded ? <Step check={check} busy={busy} onStart={() => void start()} onConfirm={() => void confirm()} /> : null}
+      {!held && state !== "refused" ? <RidesProblem state={state} onRetry={() => void refresh()} /> : null}
+      {held ? (
+        <Step
+          held={held}
+          busy={busy}
+          onStart={() => void start()}
+          onConfirm={(checkId) => void confirm(checkId)}
+          onBack={() => router.navigate({ pathname: "/rides/ride/[id]", params: { id: rideId } })}
+        />
+      ) : null}
       <Busy busy={busy} />
     </Screen>
   );

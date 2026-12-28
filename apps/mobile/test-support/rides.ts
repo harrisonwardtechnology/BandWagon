@@ -195,10 +195,15 @@ export const checkIn = (name: string, more: Partial<RideCheckInResponse> = {}): 
   ...more,
 });
 
-/** A pickup check that's open and that nobody has confirmed, as the driver's phone gets it. Null for none started. */
-export const pickupCheck = (more: Partial<NonNullable<PickupCheck["check"]>> | null = {}): PickupCheck => ({
+/** A pickup check that's open and that nobody has confirmed, as the driver's phone gets it. Null for none started. It's for Pat Sample, as rider() makes one. */
+export const pickupCheck = (
+  more: Partial<NonNullable<PickupCheck["check"]>> | null = {},
+  whole: Partial<Omit<PickupCheck, "check">> = {},
+): PickupCheck => ({
   required: true,
   mode: "required",
+  riderPersonId: "Pat-Sample",
+  ...whole,
   check: more && {
     id: "c1",
     color: "Blue",

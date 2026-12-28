@@ -9,7 +9,8 @@ import { hasEnded, ScanResult } from "../../../components/pass/ScanResult";
 import { RidesProblem } from "../../../components/rides/RidesProblem";
 import { StateScreen } from "../../../components/StateScreen";
 import { Body, Busy, Button, ErrorText, Screen, Title, useColors } from "../../../components/ui";
-import { passRides } from "../../../pass/rides";
+import { mustVerify, passRides } from "../../../pass/rides";
+import { usePickupCheckOffers } from "../../../pass/usePickupCheck";
 import { useRiders } from "../../../pass/useRiders";
 import { useCheckOff } from "../../../pass/useScan";
 import { isOver } from "../../../rides/format";
@@ -23,6 +24,10 @@ function PassTab({ focused }: { focused: boolean }) {
   const { overview, state, refresh } = useRides();
   const riders = useRiders();
   const { checkOff, tryAgain, close, ...checkIn } = useCheckOff(() => void riders.refresh());
+  const drives = riders.rides ?? [];
+  const { coveredRider, askAgain } = usePickupCheckOffers(
+    drives.map(({ rideId, status, riders: listed }) => ({ rideId, status, needed: listed.some(mustVerify) })),
+  );
   const [pulled, setPulled] = useState(false);
 
   if (hasEnded(checkIn)) {
@@ -38,12 +43,12 @@ function PassTab({ focused }: { focused: boolean }) {
 
   const pull = async () => {
     setPulled(true);
+    askAgain();
     await Promise.all([refresh(), riders.refresh()]);
     setPulled(false);
   };
 
   const sending = checkIn.phase === "sending";
-  const drives = riders.rides ?? [];
   const passes = overview ? passRides(overview.rides) : [];
   // Someone who drives nothing isn't told about a list they'd never see.
   const waitingForRiders = !riders.rides && Boolean(overview?.rides.some((ride) => ride.role === "driver" && !isOver(ride)));
@@ -64,7 +69,13 @@ function PassTab({ focused }: { focused: boolean }) {
           {scan}
           <Busy busy={sending} />
           {drives.map((ride) => (
-            <RidersCard key={ride.rideId} ride={ride} busy={sending} onCheckOff={(...rider) => void checkOff(...rider)} />
+            <RidersCard
+              key={ride.rideId}
+              ride={ride}
+              coveredRider={coveredRider(ride.rideId)}
+              busy={sending}
+              onCheckOff={(...rider) => void checkOff(...rider)}
+            />
           ))}
         </>
       ) : null}

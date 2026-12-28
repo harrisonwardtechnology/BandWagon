@@ -15,7 +15,7 @@ import { RidesProblem } from "../../../../components/rides/RidesProblem";
 import { SeatStepper } from "../../../../components/rides/SeatStepper";
 import { Body, Busy, Button, ErrorText, Screen, useColors } from "../../../../components/ui";
 import { apiBaseUrl } from "../../../../config";
-import { usePickupCheckOffered } from "../../../../pass/usePickupCheck";
+import { usePickupCheckOffers } from "../../../../pass/usePickupCheck";
 import { useFailureWords } from "../../../../reporting/useFailureWords";
 import { setRideSeats, setRideStatus } from "../../../../rides/api";
 import { statusLabel } from "../../../../rides/format";
@@ -57,7 +57,10 @@ function RideDay({ id }: { id: string }) {
   const [pulled, setPulled] = useState(false);
   const ride = overview?.rides.find((one) => one.id === id);
   // Null is a child somebody helps, whose row doesn't say.
-  const verifyOffered = usePickupCheckOffered(id, ride?.status, ride !== undefined && ride.pickupVerificationRequired !== false);
+  const { coveredRider, askAgain } = usePickupCheckOffers([
+    { rideId: id, status: ride?.status, needed: ride !== undefined && ride.pickupVerificationRequired !== false },
+  ]);
+  const verifyOffered = coveredRider(id) !== null;
   /** The last one seen, for an action that ends after the ride has moved on or gone. */
   const lastStatus = useRef<Status | null>(null);
   if (ride) lastStatus.current = ride.status;
@@ -68,6 +71,7 @@ function RideDay({ id }: { id: string }) {
 
   const pull = async () => {
     setPulled(true);
+    askAgain();
     await refresh();
     setPulled(false);
   };

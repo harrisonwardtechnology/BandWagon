@@ -36,11 +36,11 @@ const unchanged = (before: Check, now: Check) =>
   before?.iConfirmed === now?.iConfirmed &&
   before?.theyConfirmed === now?.theyConfirmed;
 
-/** A tap's words last until the check has moved on, since they're about how it was. */
-const withRead = (before: Shown, now: PickupCheck): Shown => ({
+/** A tap's words last until the check has moved on, since they're about how it was. `keep` are words to show whatever it says now. */
+const withRead = (before: Shown, now: PickupCheck, keep: string | null): Shown => ({
   held: now,
   state: "ready",
-  words: before.held && unchanged(before.held.check, now.check) ? before.words : null,
+  words: keep ?? (before.held && unchanged(before.held.check, now.check) ? before.words : null),
 });
 
 /** A ride this person can't see takes the phrase away. With no answer it stays, for the other phone to match. */
@@ -52,10 +52,14 @@ function withFailedRead(before: Shown, error: unknown): Shown {
   return { ...before, state: problem?.code === "offline" ? "offline" : "unavailable" };
 }
 
+/** Here a bad_request is written for the person too: the check on screen isn't the ride's newest. */
+const tapWords = (error: unknown): string =>
+  error instanceof ApiError && error.problem.code === "bad_request" ? error.problem.message : failureWords(error);
+
 /** A refused start or confirm leaves the check as it was, unless the ride can't be found. */
 function withFailedTap(before: Shown, error: unknown): Shown {
   const notFound = error instanceof ApiError && error.problem.code === "not_found";
-  return notFound ? withFailedRead(before, error) : { ...before, words: failureWords(error) };
+  return notFound ? withFailedRead(before, error) : { ...before, words: tapWords(error) };
 }
 
 export function usePickupCheck(rideId: string) {
@@ -68,18 +72,18 @@ export function usePickupCheck(rideId: string) {
   const out = useRef<"read" | "tap" | null>(null);
   const inFront = useRef(false);
 
-  const refresh = useCallback(async () => {
+  const read = useCallback(async (keep: string | null = null) => {
     // A return that ends at the lock waits for the unlock, and a tap's own answer is newer than a read's.
     if (!inFront.current || out.current === "tap" || !sessionUsable()) return;
     const mine = ++latest.current;
     const stillOpen = sessionPass();
     const mayShow = () => mine === latest.current && stillOpen();
     out.current = "read";
-    setShown((before) => (before.held ? before : NOTHING));
+    setShown((before) => (before.held || keep ? before : NOTHING));
     try {
       const { pickupCheck } = await getPickupCheck(rideId, communityId);
       if (mayShow()) {
-        setShown((before) => withRead(before, pickupCheck));
+        setShown((before) => withRead(before, pickupCheck, keep));
         // The other side confirmed last, which can move the ride on.
         if (pickupCheck.check?.status === "verified") void refreshRides(communityId);
       }
@@ -88,9 +92,13 @@ export function usePickupCheck(rideId: string) {
     }
     if (mine === latest.current) out.current = null;
   }, [rideId, communityId]);
+  const refresh = useCallback(() => read(), [read]);
 
-  /** One start or confirm at a time. `call` gets a way to ask if its answer may still be shown. */
-  const tap = async (call: (shows: () => boolean) => Promise<PickupCheck>) => {
+  /**
+   * One start or confirm at a time. `call` gets a way to ask if its answer may still be
+   * shown. With `readAfter`, a failure reads the check again at once, under its words.
+   */
+  const tap = async (call: (mayShow: () => boolean) => Promise<PickupCheck>, readAfter = false) => {
     if (!inFront.current || out.current === "tap") return;
     const mine = ++latest.current;
     const stillOpen = sessionPass();
@@ -99,31 +107,34 @@ export function usePickupCheck(rideId: string) {
     setBusy(true);
     // Cleared first, so the same words are announced again.
     setShown((before) => ({ ...before, words: null }));
+    let failed: string | null = null;
     try {
       const pickupCheck = await call(mayShow);
       if (mayShow()) setShown({ held: pickupCheck, state: "ready", words: null });
     } catch (error) {
+      failed = tapWords(error);
       if (mayShow()) setShown((before) => withFailedTap(before, error));
     }
     if (mine === latest.current) {
       out.current = null;
       setBusy(false);
+      if (failed !== null && readAfter) void read(failed);
     }
   };
 
   /** Starts a check, or gets the one that's already open. Only for a tap. */
   const start = () => tap(async () => (await startPickupCheck(rideId, communityId)).pickupCheck);
 
-  /** Says for this side that both phones match. */
-  const confirm = () =>
+  /** Says for this side that both phones match. `checkId` is the check that was on screen when it was tapped. */
+  const confirm = (checkId: string) =>
     tap(async (mayShow) => {
-      const { pickupCheck, dashboard } = await confirmPickupCheck(rideId, communityId);
+      const { pickupCheck, dashboard } = await confirmPickupCheck(rideId, checkId, communityId);
       if (pickupCheck.check?.status === "verified") {
         if (mayShow()) putOverview(communityId, dashboard);
         else void refreshRides(communityId);
       }
       return pickupCheck;
-    });
+    }, true);
 
   const enter = useCallback(() => {
     inFront.current = true;
@@ -148,33 +159,77 @@ export function usePickupCheck(rideId: string) {
     return () => clearInterval(timer);
   }, [watching, refresh]);
 
-  return { state, words, busy, loaded: held !== null, check: held?.check ?? null, start, confirm, refresh };
+  return { state, words, busy, held, start, confirm, refresh };
 }
 
+type Ride = {
+  rideId: string;
+  status: Status | undefined;
+  /** Whether the ride's own row, or its riders, leave room for a check. */
+  needed: boolean;
+};
+
+/** Answers that say no for good. After anything else, nobody knows yet. */
+const isNo = (error: unknown) =>
+  error instanceof ApiError && (error.problem.code === "not_found" || error.problem.code === "not_allowed");
+
 /**
- * Whether to offer this person the check. A ride can need one that only another family may
- * do, so the server is asked once, and again when the ride's status changes. Anything but
- * an answer is a no, and nobody is told. `needed` is whether the ride's own row leaves room
- * for one.
+ * Which rides to offer this person the check on, and beside whom: a check covers one
+ * rider. A ride can need one that only another family may do, so the server is asked
+ * once, and again when the ride's status changes. With no answer it's asked again on
+ * coming back to the front and by askAgain(), and nobody is told. The answers belong to
+ * the screen, so a list that empties and fills again doesn't ask for them again.
  */
-export function usePickupCheckOffered(rideId: string, status: Status | undefined, needed: boolean): boolean {
+export function usePickupCheckOffers(rides: Ride[]) {
   const { communityId } = useSession();
-  const [offered, setOffered] = useState(false);
-  const possible = needed && (status === "driver_en_route" || status === "arrived");
+  /** The covered rider for each ride and status that was answered. Null is a no. */
+  const [answers, setAnswers] = useState<ReadonlyMap<string, string | null>>(new Map());
+  /** The ones that are out or answered. */
+  const asked = useRef(new Set<string>());
+  const inFront = useRef(false);
+
+  const possible = rides.filter(({ status, needed }) => needed && (status === "driver_en_route" || status === "arrived"));
+  const keyFor = ({ rideId, status }: Pick<Ride, "rideId" | "status">) => `${status}:${rideId}`;
+  const keys = possible.map(keyFor).join();
+  const wanted = useRef("");
+
+  const ask = useCallback(() => {
+    if (!inFront.current || !sessionUsable()) return;
+    for (const key of wanted.current.split(",")) {
+      if (!key || asked.current.has(key)) continue;
+      asked.current.add(key);
+      const stillOpen = sessionPass();
+      const answer = (rider: string | null) => {
+        if (stillOpen()) setAnswers((before) => new Map(before).set(key, rider));
+      };
+      getPickupCheck(key.slice(key.indexOf(":") + 1), communityId)
+        .then(({ pickupCheck: { required, riderPersonId } }) => answer(required ? riderPersonId : null))
+        // An answer that isn't a pickup check ends here too, as no answer.
+        .catch((error) => {
+          if (isNo(error)) answer(null);
+          else asked.current.delete(key);
+        });
+    }
+  }, [communityId]);
+
   useEffect(() => {
-    if (!possible) return;
-    let here = true;
-    const stillOpen = sessionPass();
-    getPickupCheck(rideId, communityId).then(
-      () => {
-        if (here && stillOpen()) setOffered(true);
-      },
-      () => {},
-    );
-    return () => {
-      here = false;
-      setOffered(false);
-    };
-  }, [possible, status, rideId, communityId]);
-  return possible && offered;
+    wanted.current = keys;
+    ask();
+  }, [keys, ask]);
+
+  const enter = useCallback(() => {
+    inFront.current = true;
+    ask();
+  }, [ask]);
+  const leave = useCallback(() => {
+    inFront.current = false;
+  }, []);
+  useWhileInFront(enter, leave);
+
+  const offered = new Map(possible.map((ride) => [ride.rideId, answers.get(keyFor(ride)) ?? null]));
+  return {
+    /** The one rider the ride's check covers, or null for no offer. */
+    coveredRider: (rideId: string): string | null => offered.get(rideId) ?? null,
+    askAgain: ask,
+  };
 }

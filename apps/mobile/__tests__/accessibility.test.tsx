@@ -1143,13 +1143,15 @@ const CHECK = "/api/v1/rides/d1/pickup-check";
 
 test("Verify Pickup on a ride and on Your Riders", async () => {
   routes[CHECK] = () => ok({ pickupCheck: pickupCheck(null) });
-  routes["/api/v1/ride-passes/riders"] = () => ok({ rides: DRIVES });
+  const riders = [rider("Pat Sample", { needsPass: true }), rider("Lee Sample", { needsPass: true })];
+  routes["/api/v1/ride-passes/riders"] = () => ok({ rides: [drive(riders)] });
   await ridesTab(overview({ rides: [ride("d1", soon(), "arrived", { role: "driver", pickupVerificationRequired: true })] }));
   await go("/rides/ride/d1");
   await screen.findByRole("button", { name: t("verifyPickup") });
   sweep();
   await go("/pass");
   await screen.findByRole("button", { name: "Verify Pickup for Pat Sample" });
+  expect(screen.queryByRole("button", { name: "Verify Pickup for Lee Sample" })).toBeNull();
   sweep();
 });
 
@@ -1158,7 +1160,9 @@ test.each([
   ...["Blue", "Pink", "Green", "Orange", "Purple", "Yellow", "Teal"].map((color) => [`in ${color}`, pickupCheck({ color }), t("yesItMatches")] as const),
   ["waiting for the driver", pickupCheck({ myRole: "rider", iConfirmed: true }), t("waitingForDriver")],
   ["waiting for the rider", pickupCheck({ iConfirmed: true }), t("waitingForRider")],
-  ["that's verified", pickupCheck({ status: "verified" }), t("pickupVerified")],
+  ["that's verified, for the driver", pickupCheck({ status: "verified" }), t("pickupCheckOneRider")],
+  ["that's verified, for the rider", pickupCheck({ status: "verified", myRole: "rider" }), t("pickupVerified")],
+  ["that isn't needed", pickupCheck(null, { required: false }), t("pickupCheckNotNeeded")],
   ["that ran out", pickupCheck({ status: "expired" }), t("startAgain")],
 ] as const)("the pickup check %s", async (_name, answer, shows) => {
   routes[CHECK] = () => ok({ pickupCheck: answer });

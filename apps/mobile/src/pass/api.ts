@@ -64,9 +64,10 @@ export const getPickupCheck = (rideId: string, communityId: Community) =>
 export const startPickupCheck = (rideId: string, communityId: Community) =>
   authedRequest<PickupCheckResponse>(checkPath(rideId), { method: "POST", organizationId: communityId ?? undefined });
 
-/** Confirms this person's side of the open check. */
-export const confirmPickupCheck = (rideId: string, communityId: Community) =>
+/** Confirms this person's side. `checkId` is the check they compared, and the server refuses any but the newest. */
+export const confirmPickupCheck = (rideId: string, checkId: string, communityId: Community) =>
   authedRequest<PickupCheckConfirmResponse>(`${checkPath(rideId)}/confirm`, {
     method: "POST",
+    body: { checkId },
     organizationId: communityId ?? undefined,
   });

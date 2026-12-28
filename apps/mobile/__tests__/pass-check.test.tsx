@@ -228,6 +228,7 @@ describe("Verify Pickup on a ride", () => {
     ["finds no ride", gone],
     ["can't be reached", offline],
     ["is broken", problem(500, "server_problem", "Broke.")],
+    ["answers something else", () => ok({})],
   ])("isn't there when the server %s, and nothing is said about it", async (_name, failure) => {
     answers[`GET ${CHECK}`] = failure;
     await openRide(mine("arrived", { role: "rider" }));
@@ -236,6 +237,40 @@ describe("Verify Pickup on a ride", () => {
     expect(day().queryByRole("alert")).toBeNull();
     for (const words of ["We Can't Find That Ride", t("youAreOffline"), t("somethingWentWrong")]) nowhere(words);
     expect(mockReport).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["a trusted adult, whose row doesn't say", null],
+    ["a row that says one is", true],
+  ])("isn't offered to %s once the server says no check is required", async (_name, pickupVerificationRequired) => {
+    check = pickupCheck(null, { required: false, mode: "optional" });
+    await openRide(mine("arrived", { role: "rider", pickupVerificationRequired }));
+    expect(reads()).toBe(1);
+    expect(day().queryByRole("button", { name: "Verify Pickup" })).toBeNull();
+  });
+
+  test.each([
+    ["a pull", () => act(async () => screen.getByTestId("ride-scroll").props.refreshControl.props.onRefresh())],
+    ["coming back to the app", async () => void (await appState("background"), await appState("active"))],
+    ["coming back to the ride", async () => void (await go("/alerts"), await go("/rides/ride/r1"))],
+  ])("is asked about again on %s after no answer, but not after a no", async (_name, again) => {
+    answers[`GET ${CHECK}`] = offline;
+    await openRide();
+    expect(reads()).toBe(1);
+    answers[`GET ${CHECK}`] = gone;
+    await again();
+    expect(reads()).toBe(2);
+    await again();
+    expect(reads()).toBe(2);
+    expect(day().queryByRole("button", { name: "Verify Pickup" })).toBeNull();
+  });
+
+  test("shows after a pull once the server can be reached", async () => {
+    answers[`GET ${CHECK}`] = offline;
+    await openRide();
+    answers = {};
+    await act(async () => screen.getByTestId("ride-scroll").props.refreshControl.props.onRefresh());
+    expect(day().getByRole("button", { name: "Verify Pickup" })).toBeTruthy();
   });
 
   test("is asked about again when the ride's status changes, and goes with a no", async () => {
@@ -265,11 +300,13 @@ describe("Verify Pickup on Your Riders", () => {
     drive([rider("Sam Sample"), rider("Pat Sample", { needsPass: true }), rider("Lee Sample", { needsPass: true }), rider("Kim Sample", { needsPass: true, checkedInAt: "2026-01-05T18:00:00.000Z" })], { rideId: "r1", status });
   const offered = () => tab().queryAllByRole("button", { name: /^Verify Pickup/ }).map((one) => one.props.accessibilityLabel);
 
-  test("is there for each rider who needs a pass and isn't in, with one read for the ride", async () => {
+  test("is there only beside the rider the check covers, with one read for the ride", async () => {
     drives = [listed()];
     const app = await openTab();
     await tab().findByRole("button", { name: "Verify Pickup for Pat Sample" });
-    expect(offered()).toEqual(["Verify Pickup for Pat Sample", "Verify Pickup for Lee Sample"]);
+    expect(offered()).toEqual(["Verify Pickup for Pat Sample"]);
+    // Lee needs a pass too, and only their own will do.
+    expect(tab().getAllByText("Ride Pass Needed")).toHaveLength(2);
     expect(tab().getAllByRole("button", { name: /^Check Off/ })).toHaveLength(1);
     expect(reads()).toBe(1);
     await fireEvent.press(tab().getByRole("button", { name: "Verify Pickup for Pat Sample" }));
@@ -284,6 +321,50 @@ describe("Verify Pickup on Your Riders", () => {
     await tab().findByText("Pat Sample");
     expect(offered()).toEqual([]);
     nowhere("We Can't Find That Ride");
+  });
+
+  test.each([
+    ["is for a rider who's already in", { riderPersonId: "Kim-Sample" }],
+    ["is for a rider who needs no pass", { riderPersonId: "Sam-Sample" }],
+    ["isn't required", { required: false }],
+  ])("isn't there when the check %s", async (_name, whole) => {
+    drives = [listed()];
+    check = pickupCheck(null, whole);
+    await openTab();
+    await tab().findByText("Pat Sample");
+    expect(reads()).toBe(1);
+    expect(offered()).toEqual([]);
+  });
+
+  test.each([
+    ["a pull", () => act(async () => screen.getByTestId("pass-scroll").props.refreshControl.props.onRefresh())],
+    ["coming back to the app", async () => void (await appState("inactive"), await appState("active"))],
+    ["coming back to the tab", async () => void (await go("/alerts"), await go("/pass"))],
+  ])("is asked about again on %s after no answer, but not after a no", async (_name, again) => {
+    drives = [listed()];
+    answers[`GET ${CHECK}`] = offline;
+    await openTab();
+    await tab().findByText("Pat Sample");
+    expect(reads()).toBe(1);
+    answers[`GET ${CHECK}`] = gone;
+    await again();
+    await tab().findByText("Pat Sample");
+    expect(reads()).toBe(2);
+    await again();
+    await tab().findByText("Pat Sample");
+    expect(reads()).toBe(2);
+    expect(offered()).toEqual([]);
+  });
+
+  test("shows on coming back once the server can be reached", async () => {
+    drives = [listed()];
+    answers[`GET ${CHECK}`] = offline;
+    await openTab();
+    await tab().findByText("Pat Sample");
+    answers = {};
+    await appState("inactive");
+    await appState("active");
+    expect(await tab().findByRole("button", { name: "Verify Pickup for Pat Sample" })).toBeTruthy();
   });
 
   test.each([
@@ -374,7 +455,9 @@ describe("the check", () => {
       yes.props.onClick?.();
     });
     await press("Yes, It Matches");
-    expect(sent.filter(({ call }) => call === `POST ${CONFIRM}`)).toEqual([{ call: `POST ${CONFIRM}`, community: "north", body: undefined }]);
+    expect(sent.filter(({ call }) => call === `POST ${CONFIRM}`)).toEqual([
+      { call: `POST ${CONFIRM}`, community: "north", body: JSON.stringify({ checkId: "c1" }) },
+    ]);
     check = pickupCheck({ myRole, status, iConfirmed: true });
     await finish(ok({ pickupCheck: check, dashboard: now }));
     expect(shown().getByText(words)).toBeTruthy();
@@ -411,7 +494,7 @@ describe("the check", () => {
     await press("Yes, It Matches");
     expect(shown().getByRole("header", { name: "Pickup Verified" })).toBeTruthy();
     expect(announce.mock.calls).toEqual([["Pickup Verified"]]);
-    noButtons();
+    expect(shown().queryByRole("button", { name: "Yes, It Matches" })).toBeNull();
     const before = reads();
     await wait();
     await wait();
@@ -512,7 +595,7 @@ describe("the check", () => {
   ])("a ride the server no longer finds on a %s takes the phrase away, with its words, and stops", async (_name, call, name) => {
     await open();
     await shown().findByLabelText("Blue Rocket");
-    answers[call] = gone;
+    answers[call] = answers[`GET ${CHECK}`] = gone;
     if (name) await press(name);
     else await wait();
     expect(shown().getByText("We Can't Find That Ride")).toBeTruthy();
@@ -520,6 +603,77 @@ describe("the check", () => {
     const before = reads();
     await wait();
     expect(reads()).toBe(before);
+  });
+
+  test("one that changed holds Yes, It Matches for a second, so a tap meant for the last phrase sends nothing", async () => {
+    await open();
+    await shown().findByRole("button", { name: "Yes, It Matches" });
+    check = pickupCheck({ id: "c2", color: "Green", word: "Kite" });
+    await wait();
+    expect(shown().getByLabelText("Green Kite")).toBeTruthy();
+    const yes = () => shown().getByRole("button", { name: "Yes, It Matches" });
+    expect(yes()).toBeDisabled();
+    await press("Yes, It Matches");
+    await wait(999);
+    await press("Yes, It Matches");
+    expect(count(`POST ${CONFIRM}`)).toBe(0);
+    await wait(1);
+    expect(yes()).toBeEnabled();
+    await press("Yes, It Matches");
+    expect(sent.filter(({ call }) => call === `POST ${CONFIRM}`).map(({ body }) => body)).toEqual([JSON.stringify({ checkId: "c2" })]);
+  });
+
+  test.each([
+    ["one that has changed", problem(400, "bad_request", "This Pickup Check Has Changed."), () => "This Pickup Check Has Changed."],
+    ["a refusal", problem(403, "not_allowed", "Not Right Now"), () => "Not Right Now"],
+    ["a ride it can't find", gone, () => "We Can't Find That Ride"],
+    ["no answer", offline, () => t("youAreOffline")],
+  ])("a confirm that ends with %s reads the check once at once, and shows it under the words", async (_name, failure, words) => {
+    await open();
+    await shown().findByRole("button", { name: "Yes, It Matches" });
+    answers[`POST ${CONFIRM}`] = failure;
+    check = pickupCheck({ id: "c2", color: "Green", word: "Kite" });
+    await press("Yes, It Matches");
+    expect(reads()).toBe(2);
+    expect(shown().getByText(words())).toBeTruthy();
+    expect(shown().getByLabelText("Green Kite")).toBeTruthy();
+    phraseGone();
+    await wait();
+    expect(reads()).toBe(3);
+    expect(shown().getByText(words())).toBeTruthy();
+  });
+
+  test("tells the driver, and nobody else, that a verified check covers one rider", async () => {
+    const LINE = "This check covers one rider. Any other rider still needs their own Ride Pass or Check Off.";
+    check = pickupCheck({ status: "verified" });
+    await open();
+    expect(await shown().findByText(LINE)).toBeTruthy();
+    check = pickupCheck({ status: "verified", myRole: "rider" });
+    await pull();
+    expect(shown().getByRole("header", { name: "Pickup Verified" })).toBeTruthy();
+    nowhere(LINE);
+  });
+
+  test("that's verified has one button, back to that ride", async () => {
+    check = pickupCheck({ status: "verified" });
+    const app = await open();
+    await shown().findByRole("header", { name: "Pickup Verified" });
+    expect(shown().getAllByRole("button")).toHaveLength(1);
+    await press("Back to the Ride");
+    expect(app.getPathname()).toBe("/rides/ride/r1");
+    const { __internal_expo_router_no_animation: _mark, ...params } = app.getSearchParams();
+    expect(params).toEqual({ id: "r1" });
+    expect(await day().findByRole("header", { name: "Away Game" })).toBeTruthy();
+  });
+
+  test.each([
+    ["none started", null],
+    ["one that ran out", { status: "expired" }],
+  ] as const)("with %s where none is required says so, with nothing to start", async (_name, held) => {
+    check = pickupCheck(held, { required: false });
+    await open();
+    expect(await shown().findByText("This Ride Does Not Need a Pickup Check")).toBeTruthy();
+    noButtons();
   });
 
   test("that can't be read offline says so, and Try Again reads it", async () => {
