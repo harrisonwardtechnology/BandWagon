@@ -1,8 +1,8 @@
 # BandWagon for iPhone: Phase 5 Test Run
 
-Thirty bags. Open one bag at a time, finish its steps in order, then do the check before you open the next one. The last line of each bag says what it proves about Ride Pass that could not be proven without two real iPhones, a real camera, a real Wallet certificate and a new build.
+Thirty-one bags. Open one bag at a time, finish its steps in order, then do the check before you open the next one. The last line of each bag says what it proves about Ride Pass that could not be proven without two real iPhones, a real camera, a real Wallet certificate and a new build.
 
-This run uses the staging server and made-up data. Nothing here touches bandwagon.club. If a check does not match what you see, write it down for Bag 30 and keep going.
+This run uses the staging server and made-up data. Nothing here touches bandwagon.club. If a check does not match what you see, write it down for Bag 31 and keep going.
 
 Menu names on Apple, Expo, Coolify, Windows and iOS move around. If a name here does not match what you see, pick the closest one.
 
@@ -10,16 +10,16 @@ Menu names on Apple, Expo, Coolify, Windows and iOS move around. If a name here 
 
 ## What You Need
 
-- Your Windows PC, with Wi-Fi and a printer
+- Your Windows PC and a printer
 - Two iPhones, each with Face ID and a passcode set up
 - Your Apple Developer sign-in, with the **Account Holder** or **Admin** role, and Bitwarden. Both are for Bag 1.
 - All five bags of the [Setup Guide](SETUP-GUIDE.md)
 - Your [Phase 3 Test Run](PHASE-3-TEST-RUN.md) setup: the two test addresses, the first test community, the four students and a driver who is set up
 - Access to Coolify, and a platform administrator sign-in on staging
 - The Phase 5 app and server code merged
-- About three sittings. Bag 14 starts in one and ends the next day.
+- About three sittings. Bag 15 starts in one and ends the next day.
 
-No Wallet certificate yet? Do every bag but 1, 24 and 25, and mark those **Not Tested**. Still deploy staging with the Phase 5 code first.
+No Wallet certificate yet? Do every bag but 1, 25 and 26, and mark those **Not Tested**. Still deploy staging with the Phase 5 code first.
 
 ## Who Is Who
 
@@ -52,27 +52,12 @@ When a bag says **make a quick ride for** someone:
 
 **Finish the ride** means: Driver iPhone, **Rides**, **Drive**, the ride. Tap **Complete Ride** if it is there. If not, tap **Cancel Ride**, then **Cancel Ride** in the question. Do this at the end of a bag when it says so, so the next bag has only one ride to pick from.
 
-## Put the Family iPhone on a Network You Can Switch Off
-
-Bags 8 and 20 need the Family iPhone to lose its connection while you do not touch it. Opening Control Center takes a pass off the screen, so you will switch the network off from your PC.
-
-1. On your PC, open **Settings**, **Network & Internet**, **Mobile Hotspot**. Turn it on. Read the network name and password there.
-2. Family iPhone: open **Settings** and turn on **Airplane Mode**. Then open **Wi-Fi**, turn it on and join your PC's network.
-3. Still in **Wi-Fi**, tap the **i** beside your home network and turn off **Auto-Join**. Otherwise the iPhone goes back to it by itself.
-4. Open BandWagon and check it loads.
-
-**Switch the network off** means: turn off **Mobile Hotspot** on your PC. **Switch it on again** means: turn it back on. If the iPhone has not joined after a minute, join it in **Settings**, **Wi-Fi**.
-
-If your PC cannot make a hotspot, use a third phone's hotspot. Do not use the Driver iPhone's, because the Driver needs that phone.
-
-**Put it back** means: turn off **Airplane Mode**, turn **Auto-Join** on again for your home network, and turn off the hotspot.
-
 ## Bag 1: Turn Wallet Passes On in Staging
 
 This bag has no key steps of its own. They are in one place, so they cannot drift apart.
 
 1. On your PC, open [Before Wallet Passes Are Turned On](../API-V1.md#before-wallet-passes-are-turned-on).
-2. Do its steps in order, from **Register a Pass Type ID** through **Put the key away**. They make the certificate on your PC with the `openssl` that comes with Git for Windows, put the settings in Coolify staging and deploy. Deploy the Phase 5 code. Stop before **Try it on a real iPhone**. Bag 24 does that step.
+2. Do its steps in order, from **Register a Pass Type ID** through **Put the key away**. They make the certificate on your PC with the `openssl` that comes with Git for Windows, put the settings in Coolify staging and deploy. Deploy the Phase 5 code. Stop before **Try it on a real iPhone**. Bag 25 does that step.
 3. Come back here and go down this list. There are six Wallet settings, and the last one is optional. All of this must be true:
    - `WALLET_MODE` is `on`, in small letters.
    - `WALLET_PASS_TYPE_ID` is set.
@@ -119,12 +104,12 @@ Your old TestFlight build will not do. This phase added a native part, the camer
 ## Bag 3: Get the Test Accounts Ready
 
 1. Sign in on both iPhones, and choose the first community on each. On the Driver iPhone, do not open **Scan Riders** yet.
-2. On both, open **Account** and check **Face ID Lock** is off. Bag 27 turns it on.
-3. On both, open **Settings**, **Display & Brightness**, **Auto-Lock** and choose **Never**. Write down what it was. A screen that sleeps puts the pass away.
+2. On both, open **Account** and check **Face ID Lock** is off. Bag 28 turns it on.
+3. On both, open **Settings**, **Display & Brightness**, **Auto-Lock** and choose **Never**. Write down what it was. Then no screen goes to sleep in the middle of a bag.
 4. Family window: open **Household**. Check that **Sam Sample**, **Riley Sample**, **Casey Sample** and **Jordan Sample** each say **Guardian Consent Active**, and that **Approve Every Ride Request** is not ticked for any of them.
 5. Check that **Require Verified Pickup** is ticked for **Riley Sample** and for nobody else.
 6. Finish or cancel any old ride for these four students.
-7. Make a quick ride for **Jordan Sample**. This is the **spare ride**. Do not tap **On My Way** on it, and leave it alone until Bag 14 is done. **Scan Riders** shows only while the Driver has a ride to check riders in for, and some bags test a ride that is not one of them.
+7. Make a quick ride for **Jordan Sample**. This is the **spare ride**. Do not tap **On My Way** on it, and leave it alone until Bag 15 is done. **Scan Riders** shows only while the Driver has a ride to check riders in for, and some bags test a ride that is not one of them.
 8. Driver iPhone: open **Pass**.
 
 **Check:** **Your Riders** shows Jordan Sample, "Not Checked In Yet", and "Tap On My Way on the Rides tab before you check anyone in." There is no **Check Off** button yet.
@@ -183,34 +168,43 @@ You may also get an alert that a rider was checked in. It names nobody.
 
 **What This Proves:** One scan checks in one rider, and the camera waits for you before the next one.
 
-## Bag 8: The Rider's Phone in Airplane Mode
+## Bag 8: An Interruption With No Signal
 
-1. Do **Put the Family iPhone on a Network You Can Switch Off**.
-2. Make a quick ride for **Sam Sample**. Tap **On My Way** and open the pass.
-3. Switch the network off. Do not touch the Family iPhone at all, not even Control Center.
-4. Wait up to a minute and read the Family iPhone.
-5. Driver iPhone: scan the pass.
-6. Look at the Family iPhone, but do not touch it. Go straight to Bag 9.
+1. Make a quick ride for **Sam Sample**. Tap **On My Way** and open the pass.
+2. Family iPhone: with the pass showing, open Control Center and turn on Airplane Mode. Make sure Wi-Fi goes off too. Close Control Center.
+3. Read the screen. If it does not say you are offline yet, wait up to a minute.
+4. Pull down Control Center again and let go. Look at the pass.
+5. Go to the Home Screen, count to ten and open BandWagon again. Look at the pass.
+6. Leave the Family iPhone like this and go straight to Bag 9.
 
-If the pass went away and the screen has **Try Again**, the app was interrupted. Switch the network on again, open the pass and start from step 3.
+**Check:** After steps 2, 4 and 5 the same pass was on the screen, with its code. It said "You're Offline", "Your driver can still scan this pass." and "This screen won't turn to You're Checked In until you're back online."
 
-**Check:** The Family's screen said "You're Offline", "Your driver can still scan this pass." and "This screen won't turn to You're Checked In until you're back online.", with the code still there. The Driver's screen turned green with Sam Sample. The Family's screen did not change.
+**What This Proves:** A rider with no signal does not lose their pass by touching the wrong thing.
+
+## Bag 9: The Rider's Phone in Airplane Mode
+
+Carry straight on from Bag 8. The Family iPhone is in Airplane Mode with the pass showing.
+
+1. Driver iPhone: scan the pass.
+2. Look at both screens. Then go straight to Bag 10.
+
+**Check:** The Driver's screen turned green with Sam Sample. The Family's screen still showed the code and still said it won't turn until it is back online.
 
 **What This Proves:** A rider with no signal can still be checked in, and their screen tells them why it does not turn.
 
-## Bag 9: Scan It Again
+## Bag 10: Scan It Again
 
-Carry straight on from Bag 8. The Family iPhone still shows the used pass, because it has not heard.
+Carry straight on from Bag 9. The Family iPhone still shows the used pass, because it has not heard.
 
 1. Driver iPhone: tap **Scan Next Rider** and scan the same pass again.
-2. Switch the network on again, and wait up to two minutes. If you have to join the network by hand, open BandWagon again afterward.
-3. Finish the ride, and put the Family iPhone's network back.
+2. Family iPhone: turn Airplane Mode off from Control Center. Go back to the pass and wait up to a minute.
+3. Finish the ride.
 
 **Check:** The Driver's screen said "Already Checked In" and Sam Sample. It was not green and not red. Once online, the Family's screen said "You're Checked In", with no code.
 
 **What This Proves:** A pass scanned twice says so and checks nobody in twice.
 
-## Bag 10: The Driver's Phone Offline
+## Bag 11: The Driver's Phone Offline
 
 1. Make a quick ride for **Sam Sample**. Tap **On My Way** and open the pass.
 2. Driver iPhone: turn on Airplane Mode from Control Center, and make sure Wi-Fi goes off too.
@@ -223,7 +217,7 @@ Carry straight on from Bag 8. The Family iPhone still shows the used pass, becau
 
 **What This Proves:** When the driver's phone cannot reach the server, the app never says a rider is in.
 
-## Bag 11: A Second Driver Scans It
+## Bag 12: A Second Driver Scans It
 
 The Family plays another driver here, with a ride of their own.
 
@@ -233,13 +227,13 @@ The Family plays another driver here, with a ride of their own.
 4. Make a quick ride for **Sam Sample**, with the Driver driving as usual. Tap **On My Way**.
 5. Family window: open **Rides**. Under **Confirmed Rides**, choose **Show Ride Pass** on Sam's ride. The pass is now on your PC screen.
 6. Family iPhone: open **Pass**, **Scan Riders**, **Start Scanning**. Allow the camera if iOS asks. Scan the pass on the PC screen.
-7. Leave both rides open for Bag 12.
+7. Leave both rides open for Bag 13.
 
 **Check:** The Family iPhone turned red and said "Stop" and "This rider isn't on your ride. Please don't leave with them." There was no name on it. The pass on your PC stayed as it was.
 
 **What This Proves:** Only the ride's own driver can check a rider in, and a wrong driver learns nothing about who it was.
 
-## Bag 12: A Pass for Another Ride
+## Bag 13: A Pass for Another Ride
 
 1. Driver window: open **Rides**. Under **Confirmed Rides**, choose **Show Ride Pass** on the Family's ride. This is the Driver's own pass, for a ride that somebody else drives.
 2. Driver iPhone: scan the pass on the PC screen.
@@ -247,11 +241,11 @@ The Family plays another driver here, with a ride of their own.
 4. Finish Sam's ride. On the Family iPhone, open the Family's ride under **Rides**, **Drive** and cancel it.
 5. Family window: open **Driver** and choose **Pause Driving Here**.
 
-**Check:** Step 2 was red, with "Stop", the same words as Bag 11 and no name. Step 3 was green with Sam Sample.
+**Check:** Step 2 was red, with "Stop", the same words as Bag 12 and no name. Step 3 was green with Sam Sample.
 
 **What This Proves:** A pass works only for the ride it belongs to, and a red screen does not stop the next scan.
 
-## Bag 13: Too Soon
+## Bag 14: Too Soon
 
 **Before On My Way**
 
@@ -269,7 +263,7 @@ The Family plays another driver here, with a ride of their own.
 
 **What This Proves:** A pass turns on for its own ride only, and both phones say why it is too soon.
 
-## Bag 14: The Day After
+## Bag 15: The Day After
 
 Steps 1 and 2 take a minute. Do them now, then carry on with the next bags and come back.
 
@@ -283,7 +277,7 @@ Steps 1 and 2 take a minute. Do them now, then carry on with the next bags and c
 
 **What This Proves:** A pass nobody used stops working by itself.
 
-## Bag 15: A Code That Is Not a Pass
+## Bag 16: A Code That Is Not a Pass
 
 1. Find a QR code that has nothing to do with BandWagon, such as one on a cereal box or a poster. Do not use a payment, Wi-Fi or sign-in code.
 2. Driver iPhone: scan it.
@@ -293,7 +287,7 @@ Steps 1 and 2 take a minute. Do them now, then carry on with the next bags and c
 
 **What This Proves:** The scanner does nothing with a stranger's code but send it to be refused.
 
-## Bag 16: Check Off
+## Bag 17: Check Off
 
 1. Make a quick ride for **Sam Sample** and tap **On My Way**. Do not open the pass.
 2. Driver iPhone: open **Pass**. Tap **Check Off** under Sam Sample.
@@ -305,7 +299,7 @@ Steps 1 and 2 take a minute. Do them now, then carry on with the next bags and c
 
 **What This Proves:** A rider with no phone gets checked in, and only after you say yes.
 
-## Bag 17: A Rider Who Needs a Pass
+## Bag 18: A Rider Who Needs a Pass
 
 1. Make a quick ride for **Riley Sample**. Riley needs a verified pickup. Tap **On My Way**.
 2. Driver iPhone: open **Pass** and read what is under Riley Sample.
@@ -319,7 +313,7 @@ Steps 1 and 2 take a minute. Do them now, then carry on with the next bags and c
 
 **What This Proves:** When a family asks for a verified pickup, a name or a badge is not enough.
 
-## Bag 18: The Two-Sided Check
+## Bag 19: The Two-Sided Check
 
 1. Make a quick ride for **Riley Sample**. Tap **On My Way**, then **I Have Arrived**.
 2. Driver iPhone: open **Pass** and tap **Verify Pickup** under Riley. Read the screen, then tap **Start Pickup Check**.
@@ -334,7 +328,7 @@ Steps 1 and 2 take a minute. Do them now, then carry on with the next bags and c
 
 **What This Proves:** Two phones can verify a pickup with no pass to scan, and it takes both.
 
-## Bag 19: Verify Pickup Only Where It Is Needed
+## Bag 20: Verify Pickup Only Where It Is Needed
 
 1. Make a quick ride for **Sam Sample**, who does not need a verified pickup. Tap **On My Way**.
 2. Look for **Verify Pickup** in three places: under Sam on the Driver's **Pass** tab, on the Driver's ride screen, and on the Family's ride screen. Pull down on each.
@@ -344,27 +338,26 @@ Steps 1 and 2 take a minute. Do them now, then carry on with the next bags and c
 
 **What This Proves:** The app offers the check only when the server says the ride needs one.
 
-## Bag 20: A New Check on the Other Phone
+## Bag 21: A New Check on the Other Phone
 
 A check lasts 10 minutes. This bag has a 10 minute wait.
 
-1. Do **Put the Family iPhone on a Network You Can Switch Off**.
-2. Make a quick ride for **Riley Sample**. Tap **On My Way**, then **I Have Arrived**.
-3. Open **Verify Pickup** on both phones, as in Bag 18. Driver: tap **Start Pickup Check**. When both show it, write down the color and word.
-4. Switch the network off, and do not touch the Family iPhone. It says "You're Offline" and keeps the old color and word.
-5. Leave the Driver iPhone on its screen for 10 minutes, until it says "That Pickup Check Ran Out". Then tap **Start Again**. If the new color and word happen to be the same as the old ones, wait and start again once more.
-6. Family iPhone: tap **Yes, It Matches** under the old color and word. Read both screens.
-7. Switch the network on again and wait. If you have to join it by hand, open BandWagon again afterward.
-8. Read the Family iPhone, and compare the phones. Now confirm on both.
-9. Finish the ride, and put the Family iPhone's network back.
+1. Make a quick ride for **Riley Sample**. Tap **On My Way**, then **I Have Arrived**.
+2. Open **Verify Pickup** on both phones, as in Bag 19. Driver: tap **Start Pickup Check**. When both show it, write down the color and word.
+3. Family iPhone: turn on Airplane Mode from Control Center, with Wi-Fi off too, and close Control Center. It says "You're Offline" and keeps the old color and word.
+4. Leave the Driver iPhone on its screen for 10 minutes, until it says "That Pickup Check Ran Out". Then tap **Start Again**. If the new color and word happen to be the same as the old ones, wait and start again once more.
+5. Family iPhone: tap **Yes, It Matches** under the old color and word. Read both screens.
+6. Turn Airplane Mode off from Control Center, go back to BandWagon and wait a few seconds.
+7. Compare the phones. Now confirm on both.
+8. Finish the ride.
 
-**Check:** After step 6 the Family's screen said "You're Offline" and not "Waiting for the Driver", and the Driver's phone did not change. After step 7 the Family's screen showed the new color, word and picture, the same as the Driver's, and the old ones were gone. Only step 8 ended in "Pickup Verified".
+**Check:** After step 5 the Family's screen said "You're Offline" and not "Waiting for the Driver", and the Driver's phone did not change. After step 6 the Family's screen showed the new color, word and picture, the same as the Driver's, and the old ones were gone. Only step 7 ended in "Pickup Verified".
 
 If you tapped just as the network came back, you may have seen "This Pickup Check Has Changed. Look at the new color, word and icon, then confirm again." That is right too.
 
 **What This Proves:** Nobody can confirm a color and word that the other phone no longer shows.
 
-## Bag 21: A Carpool Where One Rider Needs a Pass
+## Bag 22: A Carpool Where One Rider Needs a Pass
 
 1. Make a quick ride for **Riley Sample**, but in step 4 the Driver sets **Seats to Offer** to **1**.
 2. Family iPhone: pull down on **Rides** and scroll to **Carpools With Room or a Waitlist**. On the carpool that says **This Carpool Is Full**, choose **Sam Sample** and tap **Join the Waitlist**.
@@ -372,7 +365,7 @@ If you tapped just as the network came back, you may have seen "This Pickup Chec
 4. Family iPhone: wait a minute, pull down and tap **Take the Seat**.
 5. Tap **On My Way**, then **I Have Arrived**.
 6. Driver iPhone: open **Pass** and read both riders.
-7. Do the two-sided check for Riley, as in Bag 18, steps 2 to 6.
+7. Do the two-sided check for Riley, as in Bag 19, steps 2 to 6.
 8. Driver iPhone: tap the back button until you see **Your Riders**. Read both riders. The ride may already say **Picked Up**.
 9. Tap **Check Off** under Sam, and confirm. Then finish the ride.
 
@@ -380,7 +373,7 @@ If you tapped just as the network came back, you may have seen "This Pickup Chec
 
 **What This Proves:** The two-sided check covers one rider, and never makes another look checked in.
 
-## Bag 22: A Printed Badge
+## Bag 23: A Printed Badge
 
 1. Family window: open **Household**. Under **Sam Sample**, choose **Open Badge**, then **Make Badge**, then **Print Badge**.
 2. Read the printed badge.
@@ -393,7 +386,7 @@ If you tapped just as the network came back, you may have seen "This Pickup Chec
 
 **What This Proves:** A child with no phone can be scanned in from paper, and a lost badge can be turned off.
 
-## Bag 23: The Website and the App Scan Each Other
+## Bag 24: The Website and the App Scan Each Other
 
 **The Website Scans the App's Pass**
 
@@ -413,7 +406,7 @@ If you tapped just as the network came back, you may have seen "This Pickup Chec
 
 **What This Proves:** It does not matter which side uses the app and which uses the website.
 
-## Bag 24: Add a Pass to Apple Wallet
+## Bag 25: Add a Pass to Apple Wallet
 
 1. Make a quick ride for **Sam Sample**. Tap **Add a Pickup Time** and choose about an hour from now.
 2. Open the pass. Tap **Add to Apple Wallet**.
@@ -431,9 +424,9 @@ If iOS says the pass cannot be added, set `WALLET_SIGNATURE_DIGEST` to `sha1` in
 
 **What This Proves:** A real iPhone accepts a pass the server signed itself, and it is the same pass as the one in the app.
 
-## Bag 25: The Wallet Pass on the Lock Screen
+## Bag 26: The Wallet Pass on the Lock Screen
 
-1. Make a quick ride for **Sam Sample** with a pickup time about 30 minutes from now. Open the pass and add it to Wallet, as in Bag 24.
+1. Make a quick ride for **Sam Sample** with a pickup time about 30 minutes from now. Open the pass and add it to Wallet, as in Bag 25.
 2. Lock the Family iPhone. Wake the screen, but do not unlock it.
 3. Look for the pass on the Lock Screen. iOS decides when to suggest one, so it may not be there. Look again every few minutes until the pickup time, and write down whether it ever came by itself.
 4. Either way, double-click the side button on the Lock Screen and look for the pass there.
@@ -445,7 +438,7 @@ If iOS says the pass cannot be added, set `WALLET_SIGNATURE_DIGEST` to `sha1` in
 
 If the pass never showed on a locked iPhone at all, mark this bag **Not Tested**.
 
-## Bag 26: The Camera Turned Off in Settings
+## Bag 27: The Camera Turned Off in Settings
 
 1. Make a quick ride for **Sam Sample** and tap **On My Way**.
 2. Driver iPhone: open **Settings**, **Privacy & Security**, **Camera**, and turn off **BandWagon**. iOS may close BandWagon when you do. That is normal.
@@ -459,7 +452,7 @@ If the pass never showed on a locked iPhone at all, mark this bag **Not Tested**
 
 **What This Proves:** A driver with the camera off is told what to do, and is not stuck.
 
-## Bag 27: The App Switcher, the Lock and Another Community
+## Bag 28: The App Switcher, the Lock and Another Community
 
 1. Make a quick ride for **Sam Sample**. Tap **On My Way** and open the pass.
 2. Family iPhone: swipe up from the bottom, stop halfway and hold, so the app switcher shows. Look hard at the BandWagon card. Then open BandWagon again.
@@ -471,9 +464,9 @@ If the pass never showed on a locked iPhone at all, mark this bag **Not Tested**
 
 **Check:** In steps 2, 3 and 6 the card showed only the name BandWagon. You could not read or scan a pass on it, and there was no student's name. In step 4 the lock showed first with nothing behind it. In step 5 there was no pass and no ride from the first community. The pass was there again each time you came back to it.
 
-**What This Proves:** A pass is on the screen only while its own person is looking at it.
+**What This Proves:** The app switcher and the lock never show a pass, and one community's pass never shows in another.
 
-## Bag 28: VoiceOver
+## Bag 29: VoiceOver
 
 VoiceOver is under **Settings**, **Accessibility**, **VoiceOver**. To tap with it on, touch once to select, then double-tap.
 
@@ -481,19 +474,19 @@ VoiceOver is under **Settings**, **Accessibility**, **VoiceOver**. To tap with i
 2. Turn VoiceOver on, on both iPhones.
 3. Family iPhone: open **Pass** and swipe through it. Open Sam's pass and swipe through that.
 4. Driver iPhone: open **Pass** and swipe through **Your Riders**. Open **Scan Riders**, double-tap **Start Scanning** and scan Sam's pass. Listen to both phones before you touch either.
-5. Do the two-sided check for Riley, as in Bag 18. Listen for the color and word on both phones, and for what each one says at the end.
+5. Do the two-sided check for Riley, as in Bag 19. Listen for the color and word on both phones, and for what each one says at the end.
 6. Turn VoiceOver off on both, and finish both rides.
 
 **Check:** The code was spoken as "Ride Pass for Sam Sample". The buttons under each rider were spoken with that rider's name, such as "Verify Pickup for Riley Sample". In step 4 the Driver's phone said "Checked In", the name and that everyone is in, and the Family's said "Sam Sample. You're Checked In", both by themselves. In step 5 both phones spoke the color and word by themselves, and then "Pickup Verified".
 
 **What This Proves:** Someone who cannot see the screen can show a pass, scan one and verify a pickup.
 
-## Bag 29: The Largest Text and Dark Mode
+## Bag 30: The Largest Text and Dark Mode
 
 1. Make a quick ride for **Sam Sample** and one for **Riley Sample**. Tap **On My Way** on both, and **I Have Arrived** on Riley's.
 2. On both iPhones, open **Settings**, **Accessibility**, **Display & Text Size**, **Larger Text**. Turn on **Larger Accessibility Sizes** and drag the slider all the way right.
 3. Family iPhone: open Sam's pass and scroll through it.
-4. Driver iPhone: scroll through **Your Riders**. Scan the code from Bag 15 for a red screen, then Sam's pass for a green one.
+4. Driver iPhone: scroll through **Your Riders**. Scan the code from Bag 16 for a red screen, then Sam's pass for a green one.
 5. Start the two-sided check for Riley, look at the color and word on both phones, and confirm on both.
 6. Switch both iPhones to Dark (**Settings**, **Display & Brightness**), and look at a pass, **Your Riders** and **Scan Riders** once more.
 7. Set the text size, the appearance and **Auto-Lock** back on both. Finish both rides.
@@ -502,7 +495,7 @@ VoiceOver is under **Settings**, **Accessibility**, **VoiceOver**. To tap with i
 
 **What This Proves:** Ride Pass works for someone who needs big text.
 
-## Bag 30: Record the Results
+## Bag 31: Record the Results
 
 Fill this in as you go.
 
@@ -515,28 +508,29 @@ Fill this in as you go.
 | 5. Show a Pass | | |
 | 6. Scan It | | |
 | 7. Two Riders Waiting | | |
-| 8. Rider in Airplane Mode | | |
-| 9. Scan It Again | | |
-| 10. Driver Offline | | |
-| 11. Second Driver | | |
-| 12. Another Ride | | |
-| 13. Too Soon | | |
-| 14. The Day After | | |
-| 15. Not a Pass | | |
-| 16. Check Off | | |
-| 17. Needs a Pass | | |
-| 18. Two-Sided Check | | |
-| 19. Only Where Needed | | |
-| 20. New Check, Other Phone | | |
-| 21. Carpool | | |
-| 22. Printed Badge | | |
-| 23. Website and App | | |
-| 24. Apple Wallet | | `sha1` needed, yes or no: |
-| 25. Wallet on the Lock Screen | | Suggested by itself, yes or no: |
-| 26. Camera Off | | |
-| 27. Switcher and Lock | | |
-| 28. VoiceOver | | |
-| 29. Largest Text | | Words that broke: |
+| 8. Interruption, No Signal | | |
+| 9. Rider in Airplane Mode | | |
+| 10. Scan It Again | | |
+| 11. Driver Offline | | |
+| 12. Second Driver | | |
+| 13. Another Ride | | |
+| 14. Too Soon | | |
+| 15. The Day After | | |
+| 16. Not a Pass | | |
+| 17. Check Off | | |
+| 18. Needs a Pass | | |
+| 19. Two-Sided Check | | |
+| 20. Only Where Needed | | |
+| 21. New Check, Other Phone | | |
+| 22. Carpool | | |
+| 23. Printed Badge | | |
+| 24. Website and App | | |
+| 25. Apple Wallet | | `sha1` needed, yes or no: |
+| 26. Wallet on the Lock Screen | | Suggested by itself, yes or no: |
+| 27. Camera Off | | |
+| 28. Switcher and Lock | | |
+| 29. VoiceOver | | |
+| 30. Largest Text | | Words that broke: |
 
 Write down anything that did not match, even in a bag that passed. Then paste into the Claude chat:
 
@@ -583,14 +577,15 @@ Leave the key, the certificates, your Team ID, passes, badges, codes and real em
 
 **The Pass Disappeared**
 
-- Opening Control Center, an alert or another app puts the pass away, and it loads again when you come back. With no connection it cannot load, and the screen says **You're Offline** with **Try Again**.
+- A quick look at Control Center or another app brings the same pass back, even with no signal.
+- Going back to the list, opening another tab, or a lock drops it, and it has to load again. With no connection it cannot load, and the screen says **You're Offline** with **Try Again**.
 
 **There Is No Verify Pickup Button**
 
 - It shows only while the ride is **On the Way** or **Arrived**, and only when the ride's first rider needs a verified pickup. Check **Require Verified Pickup** in **Household**.
 - If you ticked it after the ride was already on its way, tap the ride's next step.
 
-**No Seat Is Offered in Bag 21**
+**No Seat Is Offered in Bag 22**
 
 - Check the Driver has not tapped **On My Way** on that ride yet. Wait another minute and pull down.
 
