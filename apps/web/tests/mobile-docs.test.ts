@@ -68,14 +68,16 @@ test("the Ride Pass test run quotes the app's own words", async () => {
   const guide = await phase5();
   const strings = await read("apps/mobile/src/strings/en.ts");
   for (const key of [
-    "passNotYet", "passHow", "passOpensLater", "passStillScans", "passWontTurnOffline", "passCheckedIn", "yourRiders", "riderNeedsPass", "riderWaiting",
+    "passNotYet", "passHow", "passOpensLater", "showPassNamed", "checkOffTitle", "checkOffText", "yesCheckOff", "notNow", "passStillScans", "passWontTurnOffline", "passCheckedIn", "yourRiders", "riderNeedsPass", "riderWaiting",
     "tapOnMyWayFirst", "checkOff", "scanRiders", "startScanning", "scanNext", "backToRiders", "scanCheckedIn", "scanAlready", "scanStop", "everyoneIn",
     "checkInUnsure", "checkInUnsureText", "cameraOffTitle", "verifyPickup", "startPickupCheck", "yesItMatches", "pickupVerified", "pickupCheckOneRider",
     "pickupCheckExpired", "startAgain", "waitingForDriver", "waitingForRider", "addToWallet",
   ]) {
     const words = strings.match(new RegExp(`^  ${key}:\\s+"(.*)",$`, "m"))?.[1];
     assert.ok(words, key);
-    assert.ok(guide.includes(words), `${key}: ${words}`);
+    // A name or a time goes where the app's words say {name} or {time}.
+    const quoted = words.split(/\{\w+\}/).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[^\"\\n]+");
+    assert.match(guide, new RegExp(quoted), `${key}: ${words}`);
   }
 });
 

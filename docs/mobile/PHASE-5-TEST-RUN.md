@@ -61,7 +61,7 @@ When a bag says **make a quick ride for** someone:
 
 **Finish** a student's ride means: on the Driver iPhone, find that student's ride and check **Riding:**. Tap **Complete Ride** if it is there. If not, tap **Cancel Ride**, then **Cancel Ride** in the question. Do this whenever a bag says so, so old rides do not pile up.
 
-**The rides you leave alone.** From Bag 3 until Bag 15 is done, Jordan Sample's spare ride stays open. From Bag 15 step 2 until the next day, Casey Sample's ride stays open too. Never finish or tap **On My Way** on a ride whose **Riding:** line says Jordan Sample or Casey Sample, unless the bag names that student. If you do it by mistake to Jordan's, make a new quick ride for Jordan Sample.
+**The rides you leave alone.** From Bag 3 until Bags 15, 16 and 25 are all done, Jordan Sample's spare ride stays open. The last of those three you do tells you to finish it. A bag you mark **Not Tested** counts as done. From Bag 15 step 2 until the next day, Casey Sample's ride stays open too. Never finish or tap **On My Way** on a ride whose **Riding:** line says Jordan Sample or Casey Sample, unless the bag names that student. If you do it by mistake to Jordan's, make a new quick ride for Jordan Sample.
 
 **On the website,** each row under **Confirmed Rides** starts with **Ride** and says who drives, how far along it is and the pickup time if it has one. It does not name the rider. The bag says which row to pick. After you choose **Show Ride Pass**, check the name in large letters on the pass page. If it is the wrong one, go back and pick another row.
 
@@ -122,7 +122,7 @@ Your old TestFlight build will not do. This phase added a native part, the camer
 4. Family window: open **Household**. Check that **Sam Sample**, **Riley Sample**, **Casey Sample** and **Jordan Sample** each say **Guardian Consent Active**, and that **Approve Every Ride Request** is not ticked for any of them.
 5. Check that **Require Verified Pickup** is ticked for **Riley Sample** and for nobody else.
 6. Finish any old ride for these four students. On the Driver iPhone, that is every ride under **You're Driving**. Leave none there.
-7. Make a quick ride for **Jordan Sample**. This is the **spare ride**. Do not touch it again until Bag 15 is done: no **On My Way**, no **Cancel Ride**. **Scan Riders** shows only while the Driver has a ride to check riders in for, and some bags test a ride that is not one of them.
+7. Make a quick ride for **Jordan Sample**. This is the **spare ride**. Do not touch it again until Bags 15, 16 and 25 are all done: no **On My Way**, no **Cancel Ride**. If Bag 25 will be **Not Tested**, the spare ride is needed only until Bags 15 and 16 are done. **Scan Riders** shows only while the Driver has a ride to check riders in for, and some bags test a ride that is not one of them.
 8. Driver iPhone: open **Pass**.
 
 **Check:** **Your Riders** shows Jordan Sample, "Not Checked In Yet", and "Tap On My Way on the Rides tab before you check anyone in." There is no **Check Off** button yet.
@@ -221,7 +221,7 @@ Carry straight on from Bag 9. The Family iPhone still shows the used pass, becau
 
 1. Make a quick ride for **Sam Sample**. Tap **On My Way** for Sam and open Sam's pass.
 2. Driver iPhone: turn on Airplane Mode from Control Center, and make sure Wi-Fi goes off too.
-3. Open **Pass**, then **Scan Riders**. It is there even though the list cannot load. Tap **Start Scanning** and scan the pass.
+3. Open **Pass**, then **Scan Riders**. It is there even though the riders cannot load. While the phone is offline, do not pull down to refresh and do not leave the app: **Scan Riders** shows offline only while the app still holds the ride list. Tap **Start Scanning** and scan the pass.
 4. Read the screen. Then turn Airplane Mode off and wait a few seconds.
 5. Tap **Try Again** if it is there, or **Start Scanning** if the screen started over. Scan the pass once more.
 6. Finish Sam's ride.
@@ -272,7 +272,7 @@ The Family plays another driver here, with a ride of their own.
 5. Driver iPhone: open **Pass** and look for Sam under **Your Riders**. Then scan the pass.
 6. Finish Sam's ride. It is the one with tomorrow's date.
 
-**Check:** Step 2 was red and said "Tap On My Way for this ride first, then scan again." In step 4 the pass said "Your pass turns on 6 hours before the ride." In step 5 Sam was not listed, and the scan was red and said "This pass is for a different day or time." Neither red screen had a name.
+**Check:** Step 2 was red and said "Tap On My Way for this ride first, then scan again." In step 4 the pass said when it turns on, such as "Your Pass Turns On at Tue, Jan 5, 9:00 AM." It was 6 hours before the pickup time you chose. In step 5 Sam was not listed, and the scan was red and said "This pass is for a different day or time." Neither red screen had a name.
 
 **What This Proves:** A pass turns on for its own ride only, and both phones say why it is too soon.
 
@@ -284,7 +284,7 @@ Steps 1 and 2 take a minute. Do them now, then carry on with the next bags and c
 2. Tap **On My Way** for Casey. The card is below Jordan's and shows the pickup time. Do not scan Casey's pass, and do not finish Casey's ride. Until tomorrow, Jordan's and Casey's rides are both open.
 3. The next day, more than 12 hours after that pickup time, open Casey's pass.
 4. Driver iPhone: scan Casey's pass. **Scan Riders** is there because of the spare ride.
-5. Finish Casey's ride, the one with yesterday's pickup time. Then, if you have done Bags 16 and 25, finish the spare ride, **Riding: Jordan Sample**. If not, leave it until you have.
+5. Finish Casey's ride, the one with yesterday's pickup time. If Bags 16 and 25 are done too, or you marked them **Not Tested**, finish the spare ride, **Riding: Jordan Sample**. If not, leave it until Bags 15, 16 and 25 are all done.
 
 **Check:** The scan was red and said "This pass is for a different day or time.", with no name.
 
@@ -304,11 +304,11 @@ Steps 1 and 2 take a minute. Do them now, then carry on with the next bags and c
 
 1. Make a quick ride for **Sam Sample** and tap **On My Way** for Sam. Do not open the pass.
 2. Driver iPhone: open **Pass**. Tap **Check Off** under Sam Sample.
-3. Read the question, then tap **Cancel**. Check nothing changed.
-4. Tap **Check Off** again, then **Check Off** in the question.
+3. Read the question in Sam's row, then tap **Not Now**. Check the row is back as it was.
+4. Tap **Check Off** again, then **Yes, Check Off**.
 5. Tap **Back to Your Riders**. Then finish Sam's ride.
 
-**Check:** The question named Sam Sample and said "Use this only when there is no pass to scan and this rider is with you." After step 4 the screen was green, and **Your Riders** said "Checked In" with no **Check Off** button.
+**Check:** The question was in Sam's row, not in a box over the screen. It said "Check Off Sam Sample?" and "Use this only when there is no pass to scan and this rider is with you." After step 4 the screen was green, and **Your Riders** said "Checked In" with no **Check Off** button.
 
 **What This Proves:** A rider with no phone gets checked in, and only after you say yes.
 
@@ -319,8 +319,9 @@ Steps 1 and 2 take a minute. Do them now, then carry on with the next bags and c
 3. Family window: open **Household**. Under Riley Sample, choose **Open Badge**, then **Make Badge**. Leave it on the screen.
 4. Driver iPhone: scan the badge on your PC screen. Read the words.
 5. Tap **Scan Next Rider**. Open Riley's pass on the Family iPhone and scan that.
-6. Family window: on Riley's badge page, choose **Turn Off** and confirm.
-7. Finish Riley's ride.
+6. On both phones, open Riley's ride under **Rides** and check **Riding: Riley Sample**. Write down in the results whether **Verify Pickup** is still offered there, now that the pass was scanned.
+7. Family window: on Riley's badge page, choose **Turn Off** and confirm.
+8. Finish Riley's ride.
 
 **Check:** Riley's row said "Ride Pass Needed", with **Verify Pickup** and no **Check Off**. The badge was red and said "This rider needs Verified Pickup. Scan their ride pass, or use Verify Pickup on the Rides page." The pass was green.
 
@@ -383,11 +384,19 @@ If you tapped just as the network came back, you may have seen "This Pickup Chec
 6. Driver iPhone: open **Pass** and read both riders.
 7. Do the two-sided check for Riley, as in Bag 19, steps 2 to 6.
 8. Driver iPhone: tap the back button until you see **Your Riders**. Read both riders. The ride may already say **Picked Up**.
-9. Tap **Check Off** under Sam, and confirm. Then finish Riley's ride.
+9. Tap **Check Off** under Sam, then **Yes, Check Off**. Then finish Riley's ride.
 
-**Check:** In step 6 **Verify Pickup** was beside Riley only, and **Check Off** beside Sam only. After step 7 Riley said "Checked In" and Sam still said "Not Checked In Yet". Step 9 ended with "Everyone Is In. Have a Safe Drive."
+**One Pass at a Time**
 
-**What This Proves:** The two-sided check covers one rider, and never makes another look checked in.
+10. Do steps 1 to 5 again, for a new ride with both of them on it. Do not do the two-sided check this time.
+11. Family iPhone: open **Pass** and tap the card that names both Riley Sample and Sam Sample. Count the square codes. Tap the button that shows the other rider's pass, and count again. Read whose name is over the code.
+12. Driver iPhone: scan the pass that is open. Read the name on the green screen.
+13. Family iPhone: watch the screen for ten seconds without touching it.
+14. Driver iPhone: tap **Scan Next Rider** and scan the pass that is open now. Then finish Riley's ride.
+
+**Check:** In step 6 **Verify Pickup** was beside Riley only, and **Check Off** beside Sam only. After step 7 Riley said "Checked In" and Sam still said "Not Checked In Yet". Step 9 ended with "Everyone Is In. Have a Safe Drive." In step 11 there was one code at a time, and a button such as "Show Sam Sample's Pass" for the other rider. In step 12 the green screen named the rider whose pass was open. In step 13 that rider said "You're Checked In" and the other rider's pass opened by itself. Step 14 was green with the other name.
+
+**What This Proves:** The two-sided check covers one rider, and never makes another look checked in. A family with two riders shows one pass at a time, so the driver scans the one they mean to.
 
 ## Bag 23: A Printed Badge
 
@@ -430,7 +439,10 @@ If you tapped just as the network came back, you may have seen "This Pickup Chec
 4. Open the **Wallet** app and tap the pass. Tap the three dots and read the details too.
 5. Tap **On My Way** for Sam. This ride has a pickup time, so its card is below any with no time. Casey's from Bag 15 may show a time too, so check **Riding:**.
 6. Driver iPhone: scan the pass from the Wallet app.
-7. Tap **Scan Next Rider** and scan it again. Then finish Sam's ride, and scan it a third time if **Scan Riders** is still there.
+7. Tap **Scan Next Rider** and scan it again. Then finish Sam's ride, and scan it a third time. **Scan Riders** is there because of the spare ride.
+8. If Bags 15 and 16 are done too, finish the spare ride, **Riding: Jordan Sample**. If not, leave it until Bags 15, 16 and 25 are all done.
+
+If you mark this bag **Not Tested**, still do step 8.
 
 If the button says "Something went wrong. Try again." while Platform Health says **Settings are in place.**, the staging server's public site address does not match the address the app uses. Write that in the results.
 
@@ -476,9 +488,10 @@ If the pass never showed on a locked iPhone at all, mark this bag **Not Tested**
 4. With the pass showing, go to the Home Screen and wait more than one minute. Open BandWagon. Look at the screen before Face ID finishes, then unlock.
 5. Open **Home**, tap the community name and choose the second community. Open **Pass** and look at everything on it. Then switch back to the first and open Sam's pass.
 6. Driver iPhone: scan the pass. While the green screen shows Sam's name, open the app switcher and look at the card.
-7. Turn **Face ID Lock** off. Finish Sam's ride.
+7. Finish Sam's ride. Make another quick ride for **Sam Sample** and tap **On My Way** for Sam. Driver iPhone: open **Pass** and tap **Check Off** under Sam Sample. With the question "Check Off Sam Sample?" showing, swipe up from the bottom, stop halfway and hold. Look at the card. Then open BandWagon again and read Sam's row.
+8. Turn **Face ID Lock** off. Finish Sam's ride.
 
-**Check:** In steps 2, 3 and 6 the card showed only the name BandWagon. You could not read or scan a pass on it, and there was no student's name. In step 4 the lock showed first with nothing behind it. In step 5 there was no pass and no ride from the first community. The pass was there again each time you came back to it.
+**Check:** In steps 2, 3, 6 and 7 the card showed only the name BandWagon. You could not read or scan a pass on it, and no student's name was readable anywhere in the app switcher. After step 7 the question was gone and Sam still said "Not Checked In Yet". In step 4 the lock showed first with nothing behind it. In step 5 there was no pass and no ride from the first community. The pass was there again each time you came back to it.
 
 **What This Proves:** The app switcher and the lock never show a pass, and one community's pass never shows in another.
 
@@ -534,7 +547,7 @@ Fill this in as you go.
 | 15. The Day After | | |
 | 16. Not a Pass | | |
 | 17. Check Off | | |
-| 18. Needs a Pass | | |
+| 18. Needs a Pass | | **Verify Pickup** still there after the scan, yes or no: |
 | 19. Two-Sided Check | | |
 | 20. Only Where Needed | | |
 | 21. New Check, Other Phone | | |
@@ -594,6 +607,11 @@ Leave the key, the certificates, your Team ID, passes, badges, codes and real em
 
 - Read the words. "Tap On My Way for this ride first, then scan again." means the ride has not started.
 - "This rider isn't on your ride. Please don't leave with them.": check the right person is signed in on the Driver iPhone.
+
+**"Check-In Not Confirmed"**
+
+- This is not a refusal, so it is not red or green. Read the line under it.
+- "You're Offline" or "BandWagon Isn't Answering Right Now": wait for a signal, then tap **Try Again**.
 - "You're going a little fast. Wait a moment and try again.": the server takes 60 scans a minute. Wait a minute.
 
 **The Pass Disappeared**
