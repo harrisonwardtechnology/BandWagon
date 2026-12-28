@@ -295,6 +295,7 @@ Steps 1 and 2 take a minute. Do them now, then carry on with the next bags and c
 1. Find a QR code that has nothing to do with BandWagon, such as one on a cereal box or a poster. Do not use a payment, Wi-Fi or sign-in code.
 2. Driver iPhone: scan it.
 3. Look at the top left of the screen, and at Safari's tabs.
+4. If Bags 15 and 25 are done too, or you marked them **Not Tested**, finish the spare ride, **Riding: Jordan Sample**. If not, leave it until Bags 15, 16 and 25 are all done.
 
 **Check:** The screen was red and said "Stop" and "This isn't a BandWagon pass we recognize." No web page opened, and the app did not show what the code said.
 
@@ -305,7 +306,7 @@ Steps 1 and 2 take a minute. Do them now, then carry on with the next bags and c
 1. Make a quick ride for **Sam Sample** and tap **On My Way** for Sam. Do not open the pass.
 2. Driver iPhone: open **Pass**. Tap **Check Off** under Sam Sample.
 3. Read the question in Sam's row, then tap **Not Now**. Check the row is back as it was.
-4. Tap **Check Off** again, then **Yes, Check Off**.
+4. Tap **Check Off** again, then **Yes, Check Off**. That button wakes up after a moment.
 5. Tap **Back to Your Riders**. Then finish Sam's ride.
 
 **Check:** The question was in Sam's row, not in a box over the screen. It said "Check Off Sam Sample?" and "Use this only when there is no pass to scan and this rider is with you." After step 4 the screen was green, and **Your Riders** said "Checked In" with no **Check Off** button.
@@ -384,7 +385,7 @@ If you tapped just as the network came back, you may have seen "This Pickup Chec
 6. Driver iPhone: open **Pass** and read both riders.
 7. Do the two-sided check for Riley, as in Bag 19, steps 2 to 6.
 8. Driver iPhone: tap the back button until you see **Your Riders**. Read both riders. The ride may already say **Picked Up**.
-9. Tap **Check Off** under Sam, then **Yes, Check Off**. Then finish Riley's ride.
+9. Tap **Check Off** under Sam, then **Yes, Check Off** once it wakes up. Then finish Riley's ride.
 
 **One Pass at a Time**
 
@@ -489,7 +490,7 @@ If the pass never showed on a locked iPhone at all, mark this bag **Not Tested**
 5. Open **Home**, tap the community name and choose the second community. Open **Pass** and look at everything on it. Then switch back to the first and open Sam's pass.
 6. Driver iPhone: scan the pass. While the green screen shows Sam's name, open the app switcher and look at the card.
 7. Finish Sam's ride. Make another quick ride for **Sam Sample** and tap **On My Way** for Sam. Driver iPhone: open **Pass** and tap **Check Off** under Sam Sample. With the question "Check Off Sam Sample?" showing, swipe up from the bottom, stop halfway and hold. Look at the card. Then open BandWagon again and read Sam's row.
-8. Turn **Face ID Lock** off. Finish Sam's ride.
+8. Family iPhone: open **Account** and turn **Face ID Lock** off. Finish Sam's ride.
 
 **Check:** In steps 2, 3, 6 and 7 the card showed only the name BandWagon. You could not read or scan a pass on it, and no student's name was readable anywhere in the app switcher. After step 7 the question was gone and Sam still said "Not Checked In Yet". In step 4 the lock showed first with nothing behind it. In step 5 there was no pass and no ride from the first community. The pass was there again each time you came back to it.
 
