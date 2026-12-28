@@ -2,6 +2,14 @@
 
 ## v1.0.0-rc1 - Unreleased
 
+### BandWagon for iPhone: Ride Pass in the App
+
+- **Show a Pass in the App.** The Pass tab lists your rides, and a tap opens each rider's pass for the driver to scan. The screen turns to You're Checked In by itself. It says when a pass isn't on yet, and what still works while the phone is offline. A pass is only on screen while you're looking at it: it goes when the app locks, leaves the front, signs out or changes community, and it's never saved.
+- **Scan Riders and Check Off.** A driver sees Your Riders and scans each pass with the app's camera. Green has the rider's name and how many are left, red says Stop with the reason and no name, and a scan with no answer says the check-in isn't confirmed, with Try Again. iOS asks for the camera once, only when the driver taps Start Scanning. Check Off is there for a rider who doesn't need a pass, after On My Way. New package: `expo-camera`, so this needs a new build.
+- **Verify Pickup From Both Phones.** When the server says a ride needs a pickup check, the driver and the rider's side can each open it, compare the color, word and picture, and confirm. It's offered beside the one rider it covers. Pickup Verified shows only once the server says both sides confirmed, and a lost answer leaves no error above it.
+- **Add to Apple Wallet.** A pass can be added to Wallet once the server is set up for it. The link opens in Safari and is kept nowhere. The button isn't there on a server that can't make a pass.
+- **A Ride Pass Test Guide and a Wider Sweep.** The [Phase 5 Test Run](docs/mobile/PHASE-5-TEST-RUN.md) turns Wallet passes on in staging and tries Ride Pass on two iPhones. The accessibility test draws every pass, scan and pickup check state in light and dark, and a test fails if a pass file could save, copy, share, log or report what it holds. Not yet tried on a real iPhone.
+
 ### BandWagon for iPhone: Ride Pass Routes
 
 - **Ride Passes in the API.** The iPhone app can now get what the website's Ride Passes have. `GET /api/v1/rides/{id}/passes` gives a rider's code and a picture of it, `GET /api/v1/rides/{id}/passes/status` says who is in, for an app to watch while the pass is on screen, `GET /api/v1/ride-passes/riders` lists a driver's riders, `POST /api/v1/ride-passes/scan` checks in the one whose pass or badge was scanned, and `POST /api/v1/rides/{id}/riders/{personId}/check-in` does it by name. The rules are the website's own, and a pass from either one scans on the other. A refused scan names no one, and someone who may not see a pass gets the same answer as for a ride that doesn't exist. Nothing in the app uses these yet. `docs/API-V1.md`.

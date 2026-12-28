@@ -69,11 +69,11 @@ As before, the Verified Pickup requirement is enforced for the ride's primary ri
 
 ## In the iPhone App
 
-The server has the routes for showing a pass, scanning, **Check Off** and the two-sided check ([API](API-V1.md#ride-passes)). The rules are the website's own, and a pass from either one scans on the other. The screens come in Phase 5B.
+The server has the routes for showing a pass, scanning, **Check Off** and the two-sided check ([API](API-V1.md#ride-passes)). The rules are the website's own, and a pass from either one scans on the other. The app's Pass tab shows a rider's pass, and gives a driver **Scan Riders**, **Check Off** and **Verify Pickup**. The [Phase 5 Test Run](mobile/PHASE-5-TEST-RUN.md) tries all of it on real iPhones.
 
 ## Apple Wallet
 
-The server can put the same code in a Wallet pass. It's off until someone sets it up: see [Before Wallet Passes Are Turned On](API-V1.md#before-wallet-passes-are-turned-on). The app's button comes in Phase 5B, and no iPhone has opened one of these passes yet.
+The server can put the same code in a Wallet pass. It's off until someone sets it up: see [Before Wallet Passes Are Turned On](API-V1.md#before-wallet-passes-are-turned-on). Once it's on, the app's pass screen has **Add to Apple Wallet**. No iPhone has opened one of these passes yet.
 
 A pass in Wallet is the same code as the pass on the screen. It keeps working for its ride until it is used or the ride's window closes, whoever holds the phone. Only the ride's assigned driver's scan counts.
 

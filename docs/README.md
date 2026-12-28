@@ -82,6 +82,7 @@ Every guide in one place. Last full refresh: 2026-09-29.
 | [Phase 2 Test Run](mobile/PHASE-2-TEST-RUN.md) | Trying the app on a real iPhone against staging, step by step |
 | [Phase 3 Test Run](mobile/PHASE-3-TEST-RUN.md) | Trying rides in the app on a real iPhone against staging, step by step |
 | [Phase 4 Test Run](mobile/PHASE-4-TEST-RUN.md) | Creating the Apple push key and trying alerts on a real iPhone against staging, step by step |
+| [Phase 5 Test Run](mobile/PHASE-5-TEST-RUN.md) | Setting up Apple Wallet and trying Ride Pass on two real iPhones against staging, step by step |
 | [iPhone App](../apps/mobile/README.md) | App-level setup, tests and builds |
 | [BandWagon - iOS: Design](superpowers/specs/2026-12-25-bandwagon-ios-design.md) | What the app is, decisions and order of work |
 | [Phase 0 Plan: Setup](superpowers/plans/2026-12-25-bandwagon-ios-phase-0-setup.md) | Blank app to TestFlight |
