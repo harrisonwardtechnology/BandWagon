@@ -8,8 +8,10 @@ import { getRidePickupHandshake, startPickupHandshake } from "@/lib/pickup-hands
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const answer = async (identity: SessionIdentity, rideId: string, request: Request) =>
-  ({ pickupCheck: await pickupCheckAnswer(await getRidePickupHandshake(identity, rideId), (error) => report(error, request)) });
+type Ride = Awaited<ReturnType<typeof callersPickupRide>>;
+
+const answer = async (identity: SessionIdentity, { rideId, riderPersonId }: Ride, request: Request) =>
+  ({ pickupCheck: await pickupCheckAnswer(await getRidePickupHandshake(identity, rideId), riderPersonId, (error) => report(error, request)) });
 
 async function readAgain({ identity, organizationId, params, request }: V1Context) {
   return answer(identity!, await callersPickupRide(identity!, organizationId!, params.id), request);
@@ -23,9 +25,10 @@ export const GET = rideRoute({ auth: "session", organization: true }, readAgain)
  * library makes for the website are dropped here: never send, keep or log them.
  */
 export const POST = rideRoute({ auth: "session", organization: true, repeat: { again: readAgain } }, async ({ identity, organizationId, params, request }, wrote) => {
-  const rideId = await callersPickupRide(identity!, organizationId!, params.id);
+  const ride = await callersPickupRide(identity!, organizationId!, params.id);
+  const { rideId } = ride;
   // A new check would take a verified one's place with nothing confirmed.
-  if ((await getRidePickupHandshake(identity!, rideId)).handshake?.status === "verified") return answer(identity!, rideId, request);
+  if ((await getRidePickupHandshake(identity!, rideId)).handshake?.status === "verified") return answer(identity!, ride, request);
   try {
     await startPickupHandshake(identity!, rideId);
     await wrote();
@@ -33,5 +36,5 @@ export const POST = rideRoute({ auth: "session", organization: true, repeat: { a
     // Two starts at once: the second is answered with the first one's check.
     if (!isSecondStart(error) || !openCheckId(await getRidePickupHandshake(identity!, rideId))) throw error;
   }
-  return answer(identity!, rideId, request);
+  return answer(identity!, ride, request);
 });

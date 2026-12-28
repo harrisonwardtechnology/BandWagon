@@ -3,7 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
 import { problemFromError, V1Problem } from "../src/lib/api-v1/policy.ts";
-import { isDriverNotCleared, isRequestClosed, rideFailure, rideProblem } from "../src/lib/api-v1/ride-errors.ts";
+import { isDriverNotCleared, isRequestClosed, pickupCheckChanged, rideFailure, rideProblem } from "../src/lib/api-v1/ride-errors.ts";
 import { TooManyRequestsError } from "../src/lib/auth-policy.ts";
 
 const answer = (message: string) => {
@@ -270,6 +270,12 @@ test("known refusals say what to do in plain words", () => {
   ]) assert.deepEqual(answer(message), { code: "not_allowed", message: words }, message);
   assert.equal(answer("Invalid ride transition: confirmed -> completed")?.code, "bad_request");
   assert.equal(answer("This carpool already has 3 seats taken or offered")?.code, "bad_request");
+});
+
+test("a confirm for a check that isn't the newest says to look again", () => {
+  assert.deepEqual(problemFromError(rideFailure(pickupCheckChanged())), {
+    code: "bad_request", message: "This Pickup Check Has Changed. Look at the new color, word and icon, then confirm again.", unexpected: false,
+  });
 });
 
 test("nothing from the library's own text is passed on", () => {

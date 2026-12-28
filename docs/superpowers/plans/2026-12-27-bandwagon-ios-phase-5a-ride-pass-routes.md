@@ -182,6 +182,8 @@ Where these differ from the text above, these are what was built.
 - Check-in by name goes to the library only for a ride the caller drives in the header's community. Any other ride gets the library's "not on your ride" refusal.
 - The pickup check is offered only to the driver, the ride's first rider, that rider's guardian and a trusted adult who asked for the ride and can currently see that rider's ride details.
 - `GET` and start answer `{ pickupCheck }`.
+- A confirm takes `{ checkId }`, the check on the person's screen, and counts only when that is the ride's newest check.
+- `pickupCheck` carries `riderPersonId`, the ride's first rider, so an app offers the check beside that rider only.
 - Confirming an already verified check answers 200 and writes nothing.
 - A start after a verified check answers that check.
 - `confirmPickupHandshake` does its reads on the connection it already holds.

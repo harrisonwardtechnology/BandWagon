@@ -601,18 +601,20 @@ test("scans and check-ins by name share 60 a minute, apart from the reads and th
 // ---- The two-sided pickup check ----
 
 type Check = { id: string; color: string; word: string; icon: string; status: string; expiresAt: string; myRole: string; iConfirmed: boolean; theyConfirmed: boolean };
-type PickupCheck = { required: boolean; mode: string; check: Check | null };
+type PickupCheck = { required: boolean; mode: string; riderPersonId: string; check: Check | null };
 
 const NO_CHECK = { error: { code: "not_allowed", message: "There Is No Pickup Check to Confirm. Start One First." } };
+const CHANGED = JSON.stringify({ error: { code: "bad_request", message: "This Pickup Check Has Changed. Look at the new color, word and icon, then confirm again." } });
 const notYet = { error: { code: "not_allowed", message: "A Pickup Check Only Works While the Driver Is On My Way or Has Arrived" } };
 
 const checkPath = (rideId: string) => `/api/v1/rides/${rideId}/pickup-check`;
 
 /** One call to a pickup check route. A 200 is checked against the pinned answer and for anything secret. */
-async function pickup(method: "GET" | "POST", person: Person, rideId: string, { confirm = false, organizationId = org, key = "" } = {}) {
+async function pickup(method: "GET" | "POST", person: Person, rideId: string, { confirm = false, organizationId = org, key = "", data }: { confirm?: boolean; organizationId?: string; key?: string; data?: unknown } = {}) {
   const res = await api.fetch(checkPath(rideId) + (confirm ? "/confirm" : ""), {
     method,
     headers: { ...inCommunity(person, organizationId), ...(key ? { "idempotency-key": key } : {}) },
+    ...(data === undefined ? {} : { data }),
   });
   const text = await res.text();
   const body = JSON.parse(text);
@@ -624,7 +626,10 @@ async function pickup(method: "GET" | "POST", person: Person, rideId: string, { 
 }
 const readCheck = (person: Person, rideId: string) => pickup("GET", person, rideId);
 const startCheck = (person: Person, rideId: string, key = "") => pickup("POST", person, rideId, { key });
-const confirmCheck = (person: Person, rideId: string, key = "") => pickup("POST", person, rideId, { confirm: true, key });
+/** Confirms the check with this ID, as an app does with the one on its screen. */
+const confirmId = (person: Person, rideId: string, checkId: string, key = "") => pickup("POST", person, rideId, { confirm: true, key, data: { checkId } });
+/** Confirms the ride's newest check, or a made up one when none was started. */
+const confirmCheck = async (person: Person, rideId: string, key = "") => confirmId(person, rideId, (await checksOn(rideId)).at(-1)?.id ?? crypto.randomUUID(), key);
 
 const checksOn = async (rideId: string) =>
   (await pool.query("select id,status,driver_confirmed_at,passenger_confirmed_at from ride_pickup_handshakes where ride_id=$1 order by created_at", [rideId])).rows;
@@ -636,7 +641,7 @@ const setMode = (mode: string) => pool.query("update organizations set pickup_ve
 
 test("the driver starts a check, the family sees the same color, word and icon, and both confirm", async () => {
   const id = await seedRide([{ person: kid, requester: parent }], { status: "arrived" });
-  expect((await readCheck(parent, id)).check).toEqual({ required: false, mode: "recommended", check: null });
+  expect((await readCheck(parent, id)).check).toEqual({ required: false, mode: "recommended", riderPersonId: kid, check: null });
 
   const started = await startCheck(driver, id);
   expect(started.status, started.text).toBe(200);
@@ -760,7 +765,7 @@ test("a check starts only after On My Way, and only where checks are used or a g
   try {
     const off = await startCheck(driver, id);
     expect([off.status, off.body]).toEqual([403, { error: { code: "not_allowed", message: "This Community Doesn't Use Pickup Checks" } }]);
-    expect((await readCheck(driver, id)).check).toEqual({ required: false, mode: "off", check: null });
+    expect((await readCheck(driver, id)).check).toEqual({ required: false, mode: "off", riderPersonId: kid, check: null });
     expect(await checksOn(id)).toHaveLength(0);
     await requireVerified(kid, true);
     expect((await startCheck(driver, id)).check).toMatchObject({ required: true, mode: "off", check: { status: "pending" } });
@@ -815,6 +820,7 @@ test("a ride that isn't the caller's to check answers like one that doesn't exis
   await pool.query("update household_delegates set status='revoked',revoked_at=now() where id=$1", [removed.grant]);
   await startCheck(driver, id);
   await startCheck(driver, asked);
+  const checkId = (await checksOn(id))[0].id as string;
   const before = [await checksOn(id), await checkEvents(id), await checksOn(asked), await checkEvents(asked)];
 
   const madeUp = await readCheck(parent, crypto.randomUUID());
@@ -834,7 +840,7 @@ test("a ride that isn't the caller's to check answers like one that doesn't exis
     for (const [what, answer] of [
       ["read", await pickup("GET", person, rideId, { organizationId })],
       ["start", await pickup("POST", person, rideId, { organizationId })],
-      ["confirm", await pickup("POST", person, rideId, { organizationId, confirm: true })],
+      ["confirm", await pickup("POST", person, rideId, { organizationId, confirm: true, data: { checkId } })],
     ] as const) expect([answer.status, answer.text], `${who}, ${what}`).toEqual([404, NOT_FOUND]);
   }
   expect([await checksOn(id), await checkEvents(id), await checksOn(asked), await checkEvents(asked)]).toEqual(before);
@@ -929,6 +935,68 @@ test("a start after pickup says when a check works", async () => {
     const id = await seedRide([{ person: kid, requester: parent }], { status });
     const late = await startCheck(driver, id);
     expect([late.status, late.body], status).toEqual([403, notYet]);
+  }
+});
+
+test("a confirm counts only for the ride's newest check, and any other ID gets one answer", async () => {
+  const id = await seedRide([{ person: kid, requester: parent }], { status: "arrived" });
+  const elsewhere = await seedRide([{ person: neighborKid, requester: neighbor }], { status: "arrived" });
+  const other = (await startCheck(driver, elsewhere)).check.check!;
+  const old = (await startCheck(driver, id)).check.check!;
+  await expireChecks(id);
+  const fresh = (await startCheck(parent, id)).check.check!;
+  expect(fresh.id).not.toBe(old.id);
+
+  const state = async () => [await checksOn(id), await checkEvents(id), await checksOn(elsewhere), await checkEvents(elsewhere), await statusOf(id)];
+  const nothingFrom = async (when: string) => {
+    const before = await state();
+    for (const person of [driver, parent]) {
+      for (const [which, checkId] of [["an older check", old.id], ["another ride's check", other.id], ["a made up ID", crypto.randomUUID()]]) {
+        const answer = await confirmId(person, id, checkId);
+        expect([answer.status, answer.text], `${which}, ${when}`).toEqual([400, CHANGED]);
+      }
+    }
+    expect(await state()).toEqual(before);
+  };
+  await nothingFrom("while the newest is open");
+
+  // The newest one still works, in either letter case, and a double tap answers the same.
+  const first = await confirmId(driver, id, fresh.id.toUpperCase());
+  expect(first.check.check).toMatchObject({ id: fresh.id, status: "driver_confirmed", iConfirmed: true });
+  const again = await confirmId(driver, id, fresh.id);
+  expect([again.status, again.check]).toEqual([200, first.check]);
+  await nothingFrom("once one side has confirmed");
+  expect((await confirmId(parent, id, fresh.id)).check.check).toMatchObject({ id: fresh.id, status: "verified" });
+  const done = await state();
+  expect((await confirmId(driver, id, fresh.id)).check.check).toMatchObject({ id: fresh.id, status: "verified" });
+  expect(await state()).toEqual(done);
+  await nothingFrom("once it's verified");
+});
+
+test("a confirm without exactly one well formed check ID is bad input", async () => {
+  const id = await seedRide([{ person: kid, requester: parent }], { status: "arrived" });
+  const checkId = (await startCheck(driver, id)).check.check!.id;
+  const before = [await checksOn(id), await checkEvents(id)];
+  for (const data of [undefined, {}, { checkId: "nope" }, { checkId: null }, { checkId, rideId: id }]) {
+    const answer = await pickup("POST", driver, id, { confirm: true, data });
+    expect([answer.status, answer.body], JSON.stringify(data)).toEqual([400, BAD_INPUT]);
+  }
+  expect([await checksOn(id), await checkEvents(id)]).toEqual(before);
+});
+
+test("the answer says which rider the check vouches for, the first one in a carpool", async () => {
+  const student = await seedPerson("First Rider");
+  await pool.query("update people set person_type='minor',age_band='13_17' where id=$1", [student.id]);
+  await pool.query("insert into guardian_relationships(guardian_person_id,minor_person_id,can_manage_profile,can_approve_rides) values($1,$2,true,true)", [parent.id, student.id]);
+  try {
+    const id = await seedRide([{ person: student.id, requester: parent }, { person: neighborKid, requester: neighbor }]);
+    const everyone = [driver, parent, student];
+    for (const person of everyone) expect((await readCheck(person, id)).check).toMatchObject({ riderPersonId: student.id, check: null });
+    for (const person of everyone) expect((await startCheck(person, id)).check.riderPersonId).toBe(student.id);
+    for (const person of everyone) expect((await confirmCheck(person, id)).check.riderPersonId).toBe(student.id);
+    for (const person of everyone) expect((await readCheck(person, id)).check).toMatchObject({ riderPersonId: student.id, check: { status: "verified" } });
+  } finally {
+    await pool.query("delete from guardian_relationships where minor_person_id=$1", [student.id]);
   }
 });
 

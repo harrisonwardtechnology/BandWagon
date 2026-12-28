@@ -355,6 +355,8 @@ export type RideCheckInResponse = {
 export type PickupCheck = {
   required: boolean;
   mode: "off" | "optional" | "recommended" | "required";
+  /** The ride's first rider, the only one the check vouches for. Offer the check beside this rider only. */
+  riderPersonId: string;
   /** The ride's newest check. Null when none was ever started. */
   check: {
     id: string;

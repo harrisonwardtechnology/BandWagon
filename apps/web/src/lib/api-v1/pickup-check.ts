@@ -1,8 +1,8 @@
 // Turns the website's two-sided pickup check into the pinned v1 one. Who may act
 // on a check, when one can start and when it's verified are all decided in
 // pickup-handshake.ts, and nothing here decides them again. Every field is picked
-// by name, so a token, a code or a person's ID can't slip into an answer. Keep
-// imports relative so tests can load this file.
+// by name, so a token or a code can't slip into an answer, and the only person's
+// ID in one is the first rider's. Keep imports relative so tests can load this file.
 import type { z } from "zod";
 import type { getRidePickupHandshake } from "../pickup-handshake.ts";
 import type { pickupCheckResponse } from "./schemas.ts";
@@ -19,9 +19,9 @@ function statusNow(handshake: NonNullable<Found["handshake"]>, now: number): str
   return OPEN.includes(handshake.status) && new Date(handshake.expiresAt).getTime() <= now ? "expired" : handshake.status;
 }
 
-/** `report` hears about a status this file doesn't know, which is answered as expired. */
-export async function pickupCheckAnswer({ required, mode, handshake }: Found, report: (error: unknown) => Promise<void>, now = Date.now()): Promise<PickupCheck> {
-  if (!handshake) return { required, mode, check: null };
+/** `riderPersonId` is the rider from callersPickupRide. `report` hears about a status this file doesn't know, which is answered as expired. */
+export async function pickupCheckAnswer({ required, mode, handshake }: Found, riderPersonId: string, report: (error: unknown) => Promise<void>, now = Date.now()): Promise<PickupCheck> {
+  if (!handshake) return { required, mode, riderPersonId, check: null };
   let status = statusNow(handshake, now);
   if (!STATUSES.includes(status)) {
     await report(new Error(`Unknown pickup check status: ${status}`));
@@ -32,6 +32,7 @@ export async function pickupCheckAnswer({ required, mode, handshake }: Found, re
   return {
     required,
     mode,
+    riderPersonId,
     check: {
       id: handshake.id,
       color: handshake.phraseColor,

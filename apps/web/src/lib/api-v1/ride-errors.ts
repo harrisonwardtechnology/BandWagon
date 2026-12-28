@@ -22,6 +22,9 @@ const PICKUP_CHECK: Answer = ["not_allowed", "This Pickup Needs to Be Checked Fi
 const NO_PICKUP_CHECK: Answer = ["not_allowed", "There Is No Pickup Check to Confirm. Start One First."];
 /** For a confirm when the ride has no open check. */
 export const noPickupCheck = () => new V1Problem(...NO_PICKUP_CHECK);
+const PICKUP_CHECK_CHANGED: Answer = ["bad_request", "This Pickup Check Has Changed. Look at the new color, word and icon, then confirm again."];
+/** For a confirm that names any check but the ride's newest. It never says whether there is a check with that ID. */
+export const pickupCheckChanged = () => new V1Problem(...PICKUP_CHECK_CHANGED);
 const DRIVER_ONLY: Answer = ["not_allowed", "Only the Driver Can Do That"];
 /** For a rider who presses a driver's button on a ride of their own. */
 export const driverOnly = () => new V1Problem(...DRIVER_ONLY);
