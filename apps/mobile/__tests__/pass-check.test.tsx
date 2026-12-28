@@ -627,7 +627,6 @@ describe("the check", () => {
     ["one that has changed", problem(400, "bad_request", "This Pickup Check Has Changed."), () => "This Pickup Check Has Changed."],
     ["a refusal", problem(403, "not_allowed", "Not Right Now"), () => "Not Right Now"],
     ["a ride it can't find", gone, () => "We Can't Find That Ride"],
-    ["no answer", offline, () => t("youAreOffline")],
   ])("a confirm that ends with %s reads the check once at once, and shows it under the words", async (_name, failure, words) => {
     await open();
     await shown().findByRole("button", { name: "Yes, It Matches" });
@@ -641,6 +640,87 @@ describe("the check", () => {
     await wait();
     expect(reads()).toBe(3);
     expect(shown().getByText(words())).toBeTruthy();
+  });
+
+  const lost = [
+    ["offline", offline],
+    ["not answering", problem(503, "unavailable", "Not open.")],
+    ["broken", problem(500, "server_problem", "Broke.")],
+  ] as const;
+  const noProblemLine = () => {
+    for (const words of [t("youAreOffline"), t("notAvailable"), t("somethingWentWrong"), "Not Right Now"]) nowhere(words);
+  };
+
+  test.each(lost)("a confirm whose answer was lost, %s, says nothing once a new check has come", async (_name, failure) => {
+    await open();
+    await shown().findByRole("button", { name: "Yes, It Matches" });
+    answers[`POST ${CONFIRM}`] = failure;
+    check = pickupCheck({ id: "c2", color: "Green", word: "Kite" });
+    await press("Yes, It Matches");
+    expect(reads()).toBe(2);
+    expect(shown().getByLabelText("Green Kite")).toBeTruthy();
+    phraseGone();
+    noProblemLine();
+  });
+
+  test.each([...lost, ["refused", problem(403, "not_allowed", "Not Right Now")] as const])(
+    "a confirm that counted has no words above it, though its answer was %s",
+    async (_name, failure) => {
+      await open();
+      await shown().findByRole("button", { name: "Yes, It Matches" });
+      answers[`POST ${CONFIRM}`] = failure;
+      check = pickupCheck({ status: "driver_confirmed", iConfirmed: true });
+      await press("Yes, It Matches");
+      expect(shown().getByText("Waiting for the Rider")).toBeTruthy();
+      noProblemLine();
+    },
+  );
+
+  test.each([...lost, ["refused", problem(403, "not_allowed", "Not Right Now")] as const])(
+    "nothing is above Pickup Verified when the last confirm's answer was %s",
+    async (_name, failure) => {
+      check = pickupCheck({ status: "passenger_confirmed", theyConfirmed: true });
+      await open();
+      await shown().findByRole("button", { name: "Yes, It Matches" });
+      answers[`POST ${CONFIRM}`] = failure;
+      check = pickupCheck({ status: "verified", iConfirmed: true, theyConfirmed: true });
+      await press("Yes, It Matches");
+      expect(shown().getByRole("header", { name: "Pickup Verified" })).toBeTruthy();
+      noProblemLine();
+    },
+  );
+
+  test("nothing is above Pickup Verified after a pull with no answer", async () => {
+    check = pickupCheck({ status: "verified", iConfirmed: true, theyConfirmed: true });
+    await open();
+    await shown().findByRole("header", { name: "Pickup Verified" });
+    answers[`GET ${CHECK}`] = offline;
+    await pull();
+    expect(shown().getByRole("header", { name: "Pickup Verified" })).toBeTruthy();
+    noProblemLine();
+  });
+
+  test("a read with no pickup check in its answer is BandWagon not answering, and Try Again reads it", async () => {
+    answers[`GET ${CHECK}`] = () => ok({});
+    await open();
+    expect(await shown().findByRole("header", { name: t("notAvailable") })).toBeTruthy();
+    answers = {};
+    await press(t("tryAgain"));
+    expect(await shown().findByLabelText("Blue Rocket")).toBeTruthy();
+  });
+
+  test.each([
+    ["start", null, `POST ${CHECK}`, "Start Pickup Check"],
+    ["confirm", {}, `POST ${CONFIRM}`, "Yes, It Matches"],
+  ] as const)("a %s with no pickup check in its answer says BandWagon isn't answering, and can be tried again", async (_name, held, call, name) => {
+    check = pickupCheck(held);
+    answers[call] = () => ok({});
+    await open();
+    await shown().findByRole("button", { name });
+    await press(name);
+    expect(shown().getByText(t("notAvailable"))).toBeTruthy();
+    expect(shown().getByRole("button", { name })).toBeEnabled();
+    nowhere("Pickup Verified");
   });
 
   test("tells the driver, and nobody else, that a verified check covers one rider", async () => {

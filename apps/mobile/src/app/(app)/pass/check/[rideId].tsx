@@ -82,8 +82,9 @@ function RidePickupCheck({ rideId }: { rideId: string }) {
     setPulled(false);
   };
 
-  // The last read got no answer, so what's shown may be behind the other phone.
-  const unheard = held && state === "offline" ? t("youAreOffline") : held && state === "unavailable" ? t("notAvailable") : null;
+  // The last read got no answer, so what's shown may be behind the other phone. A verified check has nothing left to hear.
+  const waiting = held !== null && held.check?.status !== "verified";
+  const unheard = waiting && state === "offline" ? t("youAreOffline") : waiting && state === "unavailable" ? t("notAvailable") : null;
 
   return (
     <Screen

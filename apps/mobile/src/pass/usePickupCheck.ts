@@ -5,7 +5,7 @@
 // community and ride, which is what drops it on a lock, a sign-out and a switch.
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError } from "../api/problem";
+import { ApiError, notAnswering } from "../api/problem";
 import type { PickupCheck, RideOverview } from "../api/types";
 import { putOverview, refreshRides } from "../rides/store";
 import { useSession } from "../session/SessionProvider";
@@ -36,12 +36,21 @@ const unchanged = (before: Check, now: Check) =>
   before?.iConfirmed === now?.iConfirmed &&
   before?.theyConfirmed === now?.theyConfirmed;
 
-/** A tap's words last until the check has moved on, since they're about how it was. `keep` are words to show whatever it says now. */
-const withRead = (before: Shown, now: PickupCheck, keep: string | null): Shown => ({
-  held: now,
-  state: "ready",
-  words: keep ?? (before.held && unchanged(before.held.check, now.check) ? before.words : null),
-});
+/** The check in an answer. One without it is no answer. */
+function checkIn(answer: { pickupCheck?: PickupCheck } | null | undefined): PickupCheck {
+  if (!answer?.pickupCheck) throw notAnswering();
+  return answer.pickupCheck;
+}
+
+/**
+ * A tap's words last until the check has moved on, since they're about how it was. `keep`
+ * is a refusal to show even over a new check. Once this side counts, no words do.
+ */
+function withRead(before: Shown, now: PickupCheck, keep: string | null): Shown {
+  const counted = now.check?.status === "verified" || now.check?.iConfirmed;
+  const still = before.held && unchanged(before.held.check, now.check) ? before.words : null;
+  return { held: now, state: "ready", words: counted ? null : (keep ?? still) };
+}
 
 /** A ride this person can't see takes the phrase away. With no answer it stays, for the other phone to match. */
 function withFailedRead(before: Shown, error: unknown): Shown {
@@ -55,6 +64,10 @@ function withFailedRead(before: Shown, error: unknown): Shown {
 /** Here a bad_request is written for the person too: the check on screen isn't the ride's newest. */
 const tapWords = (error: unknown): string =>
   error instanceof ApiError && error.problem.code === "bad_request" ? error.problem.message : failureWords(error);
+
+/** Whether the server said no, in words for the person. Anything else may have counted. */
+const REFUSALS = ["bad_request", "not_allowed", "not_found", "too_many_requests"];
+const refused = (error: unknown) => error instanceof ApiError && REFUSALS.includes(error.problem.code);
 
 /** A refused start or confirm leaves the check as it was, unless the ride can't be found. */
 function withFailedTap(before: Shown, error: unknown): Shown {
@@ -81,7 +94,7 @@ export function usePickupCheck(rideId: string) {
     out.current = "read";
     setShown((before) => (before.held || keep ? before : NOTHING));
     try {
-      const { pickupCheck } = await getPickupCheck(rideId, communityId);
+      const pickupCheck = checkIn(await getPickupCheck(rideId, communityId));
       if (mayShow()) {
         setShown((before) => withRead(before, pickupCheck, keep));
         // The other side confirmed last, which can move the ride on.
@@ -96,7 +109,7 @@ export function usePickupCheck(rideId: string) {
 
   /**
    * One start or confirm at a time. `call` gets a way to ask if its answer may still be
-   * shown. With `readAfter`, a failure reads the check again at once, under its words.
+   * shown. With `readAfter`, a failure reads the check again at once, under a refusal's words.
    */
   const tap = async (call: (mayShow: () => boolean) => Promise<PickupCheck>, readAfter = false) => {
     if (!inFront.current || out.current === "tap") return;
@@ -107,30 +120,31 @@ export function usePickupCheck(rideId: string) {
     setBusy(true);
     // Cleared first, so the same words are announced again.
     setShown((before) => ({ ...before, words: null }));
-    let failed: string | null = null;
+    let failure: unknown = null;
     try {
       const pickupCheck = await call(mayShow);
       if (mayShow()) setShown({ held: pickupCheck, state: "ready", words: null });
     } catch (error) {
-      failed = tapWords(error);
+      failure = error;
       if (mayShow()) setShown((before) => withFailedTap(before, error));
     }
     if (mine === latest.current) {
       out.current = null;
       setBusy(false);
-      if (failed !== null && readAfter) void read(failed);
+      if (failure !== null && readAfter) void read(refused(failure) ? tapWords(failure) : null);
     }
   };
 
   /** Starts a check, or gets the one that's already open. Only for a tap. */
-  const start = () => tap(async () => (await startPickupCheck(rideId, communityId)).pickupCheck);
+  const start = () => tap(async () => checkIn(await startPickupCheck(rideId, communityId)));
 
   /** Says for this side that both phones match. `checkId` is the check that was on screen when it was tapped. */
   const confirm = (checkId: string) =>
     tap(async (mayShow) => {
-      const { pickupCheck, dashboard } = await confirmPickupCheck(rideId, checkId, communityId);
+      const answer = await confirmPickupCheck(rideId, checkId, communityId);
+      const pickupCheck = checkIn(answer);
       if (pickupCheck.check?.status === "verified") {
-        if (mayShow()) putOverview(communityId, dashboard);
+        if (mayShow()) putOverview(communityId, answer.dashboard);
         else void refreshRides(communityId);
       }
       return pickupCheck;
