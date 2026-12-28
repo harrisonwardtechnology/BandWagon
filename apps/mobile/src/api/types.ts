@@ -283,6 +283,101 @@ export type TrustedAdultInviteResponse = Flat<
 /** POST /api/v1/locations/{id}/view. Show the address when asked, and don't store or log it. */
 export type LocationViewResponse = { location: { label: string | null; address: string } };
 
+/** GET /api/v1/rides/{id}/passes. A code or its picture gets a rider checked in, so show it and don't store or log it. Read it once, then watch RidePassesStatusResponse. */
+export type RidePassesResponse = {
+  ride: {
+    id: string;
+    status: RideStatus;
+    title: string;
+    /** Null when nobody set a time and there's no event, or the event is all day. */
+    pickupAt: string | null;
+    eventStartsAt: string | null;
+    eventAllDay: boolean;
+    driverName: string;
+    vehicle: string | null;
+    /** The earliest a driver can scan. Null when the ride has no time. */
+    opensAt: string | null;
+  };
+  /** Only the riders this person may show a pass for. */
+  passes: {
+    personId: string;
+    name: string;
+    /** The exact text inside the QR. Null once it's used or the ride is over. */
+    code: string | null;
+    /** The same text as a square PNG, in a data URL. Null with `code`. */
+    qr: string | null;
+    checkedInAt: string | null;
+  }[];
+  /** Whether the server can make a pass for Apple Wallet. */
+  walletReady: boolean;
+};
+
+/** GET /api/v1/rides/{id}/passes/status: who is in, for the same riders as RidePassesResponse in the same order. This is the one to read again while a pass is on screen. */
+export type RidePassesStatusResponse = {
+  ride: { id: string; status: RideStatus };
+  passes: { personId: string; checkedInAt: string | null }[];
+};
+
+/** POST /api/v1/rides/{id}/passes/{personId}/wallet-link. Whoever opens `url` gets the pass, once, so open it at once and don't store or log it. */
+export type WalletLinkResponse = { url: string; expiresAt: string };
+
+/** GET /api/v1/ride-passes/riders: the rides this person drives that are happening now. */
+export type RidePassRidersResponse = {
+  rides: {
+    rideId: string;
+    status: RideStatus;
+    title: string;
+    /** Null when nobody set a time and there's no event, or the event is all day. */
+    pickupAt: string | null;
+    eventStartsAt: string | null;
+    eventAllDay: boolean;
+    riders: {
+      personId: string;
+      name: string;
+      checkedInAt: string | null;
+      /** Only the rider's pass will do, and not a badge or their name. */
+      needsPass: boolean;
+    }[];
+  }[];
+};
+
+/** POST /api/v1/ride-passes/scan and /api/v1/rides/{id}/riders/{personId}/check-in. A refusal has `message` and nothing about the rider. */
+export type RideCheckInResponse = {
+  result: "checked_in" | "already" | "refused";
+  message: string;
+  riderName?: string;
+  rideId?: string;
+  ridersLeft?: number;
+  checkedInAt?: string;
+};
+
+/** The two-sided pickup check of one ride. Both phones show the same color, word and icon, and each side confirms. */
+export type PickupCheck = {
+  required: boolean;
+  mode: "off" | "optional" | "recommended" | "required";
+  /** The ride's first rider, the only one the check vouches for. Offer the check beside this rider only. */
+  riderPersonId: string;
+  /** The ride's newest check. Null when none was ever started. */
+  check: {
+    id: string;
+    color: string;
+    word: string;
+    icon: string;
+    status: "pending" | "driver_confirmed" | "passenger_confirmed" | "verified" | "expired";
+    expiresAt: string;
+    /** The side the caller confirms for. */
+    myRole: "driver" | "rider";
+    iConfirmed: boolean;
+    theyConfirmed: boolean;
+  } | null;
+};
+
+/** GET and POST /api/v1/rides/{id}/pickup-check */
+export type PickupCheckResponse = { pickupCheck: PickupCheck };
+
+/** POST /api/v1/rides/{id}/pickup-check/confirm. A verified check can move the ride, so the overview comes too. */
+export type PickupCheckConfirmResponse = { pickupCheck: PickupCheck; dashboard: DashboardResponse["dashboard"] };
+
 /** GET /api/v1/account */
 export type AccountResponse = {
   requests: {

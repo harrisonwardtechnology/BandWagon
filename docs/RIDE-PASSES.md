@@ -35,6 +35,8 @@ The normal phone camera works too. No pass to scan? Tap **Check Off** next to th
 4. Tap **Print Badge**.
 5. Clip it inside a backpack.
 
+A badge scanned on a community's own address looks only at rides in that community.
+
 The badge has no name, school or phone number on it. Lost it? Tap **Replace Badge**. The old one stops working right away.
 
 ## Rules
@@ -49,7 +51,7 @@ The badge has no name, school or phone number on it. Lost it? Tap **Replace Badg
 | The ride moves to Picked Up when every rider is in | Carpool riders check in one at a time. The driver can still tap **Picked Up** |
 | Passes follow the organization's pickup verification setting | **Off** hides them, unless a guardian requires verified pickup |
 
-The older two-sided check (color, word and icon) still works. It's the backup when a child has no phone and the family requires Verified Pickup.
+The older two-sided check (color, word and icon) still works. It's the backup when a child has no phone and the family requires Verified Pickup. The server also offers it to the iPhone app (`docs/API-V1.md`).
 
 As before, the Verified Pickup requirement is enforced for the ride's primary rider. Other carpool riders with the setting can only be checked in by pass, but the driver's **Picked Up** button isn't blocked by them.
 
@@ -61,9 +63,19 @@ As before, the Verified Pickup requirement is enforced for the ride's primary ri
 - Camera frames are read on the phone. Nothing is uploaded.
 - Only `/app/rides/scan` may use the camera. Every other page still blocks it.
 - Family alerts say "Your rider is checked in with their driver." No names, since alerts show on locked screens.
-- Check-ins and refused scans are saved in `ride_status_events`. Badge changes are saved in `audit_events`.
+- Check-ins and refused scans are saved in `ride_status_events`. Badge changes and each Apple Wallet link made are saved in `audit_events`, never with a code.
 - Support View can't open or use passes or badges.
 - Location is never read.
+
+## In the iPhone App
+
+The server has the routes for showing a pass, scanning, **Check Off** and the two-sided check ([API](API-V1.md#ride-passes)). The rules are the website's own, and a pass from either one scans on the other. The screens come in Phase 5B.
+
+## Apple Wallet
+
+The server can put the same code in a Wallet pass. It's off until someone sets it up: see [Before Wallet Passes Are Turned On](API-V1.md#before-wallet-passes-are-turned-on). The app's button comes in Phase 5B, and no iPhone has opened one of these passes yet.
+
+A pass in Wallet is the same code as the pass on the screen. It keeps working for its ride until it is used or the ride's window closes, whoever holds the phone. Only the ride's assigned driver's scan counts.
 
 ## How It's Built
 
@@ -71,10 +83,10 @@ As before, the Verified Pickup requirement is enforced for the ride's primary ri
 | --- | --- |
 | Rules, no database | `apps/web/src/lib/ride-pass-policy.ts` |
 | Database work and permissions | `apps/web/src/lib/ride-passes.ts` |
-| API | `/api/ride-pass`, `/api/rider-badge` |
+| API | `/api/ride-pass`, `/api/rider-badge`, and for the iPhone app the [pass routes](API-V1.md#ride-passes), the [Wallet link](API-V1.md#a-pass-in-apple-wallet) and the [pickup check routes](API-V1.md#pickup-check) |
 | Screens | `/app/rides/pass`, `/app/rides/scan`, `/app/household/badge` |
 | Tables | `ride_passes`, `rider_badges` (migration `063_ride_passes.sql`) |
-| Tests | `tests/ride-pass-policy.test.ts`, `e2e/ride-pass.spec.ts` |
+| Tests | `tests/ride-pass-policy.test.ts`, `e2e/ride-pass.spec.ts`, and for the iPhone app's routes `tests/api-v1-ride-pass.test.ts`, `e2e/api-v1-ride-pass.spec.ts` |
 
 Changing `AUTH_SECRET` redraws open passes with a new code. Printed badges keep working, but the page can't reprint one until it's replaced.
 
@@ -85,7 +97,5 @@ Changing `AUTH_SECRET` redraws open passes with a new code. Printed badges keep 
 - **Phone-to-phone NFC.** Needs a native app, a certified payment company and Apple's approval.
 
 ## What's Next
-
-**Apple Wallet.** The same code in a Wallet pass. Needs a Pass Type ID certificate from the Apple Developer account.
 
 NFC car tags were considered and dropped (December 2026). QR covers every phone.

@@ -142,5 +142,5 @@ test("every ride write says how it answers a repeat", async () => {
       if (method !== "GET") writes++;
     }
   }
-  assert.equal(writes, 14);
+  assert.equal(writes, 16);
 });

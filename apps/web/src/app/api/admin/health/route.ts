@@ -3,6 +3,7 @@ import { requirePlatformRole } from "@/lib/auth";
 import { getPlatformHealth } from "@/lib/platform-health";
 import { getCustomDomainHealth } from "@/lib/domain-health";
 import { applePushHealth } from "@/lib/apns-health";
+import { walletHealth } from "@/lib/wallet/health";
 import { resolveApplicationError } from "@/lib/error-monitoring";
 
 export const runtime="nodejs";
@@ -21,12 +22,12 @@ export async function GET(){
     if(customDomains.summary.failed>0)health.overall='failed';
     else if(customDomains.summary.degraded>0&&health.overall==='healthy')health.overall='degraded';
     // Added here and not in getPlatformHealth, because /api/health/deep shows that to anyone.
-    const applePush=applePushHealth();
-    if(applePush){
-      health.integrations=[...base.integrations,applePush];
-      health.summary[applePush.status]+=1;
-      if(applePush.status==='failed')health.overall='failed';
-      else if(applePush.status==='degraded'&&health.overall==='healthy')health.overall='degraded';
+    for(const line of [applePushHealth(),walletHealth()]){
+      if(!line)continue;
+      health.integrations=[...health.integrations,line];
+      health.summary[line.status]+=1;
+      if(line.status==='failed')health.overall='failed';
+      else if(line.status==='degraded'&&health.overall==='healthy')health.overall='degraded';
     }
     return NextResponse.json({ok:true,health});
   }catch(error){

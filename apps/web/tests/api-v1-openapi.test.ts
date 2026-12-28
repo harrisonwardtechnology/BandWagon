@@ -4,7 +4,7 @@ import test from "node:test";
 import ts from "typescript";
 import { buildOpenApiDocument, v1Routes } from "../src/lib/api-v1/openapi.ts";
 import { matchV1Route, v1Methods } from "../src/lib/api-v1/route-methods.ts";
-import { clientErrorRequest, codeRequest, codeVerifyRequest, passkeyRegisterRequest, passkeyVerifyRequest, locationViewRequest, locationViewResponse, rideApprovalRequest, rideRequestRequest, rideSeatsRequest, rideStatusRequest } from "../src/lib/api-v1/schemas.ts";
+import { clientErrorRequest, codeRequest, codeVerifyRequest, passkeyRegisterRequest, passkeyVerifyRequest, locationViewRequest, locationViewResponse, pickupCheckConfirmRequest, rideApprovalRequest, rideRequestRequest, rideSeatsRequest, rideStatusRequest } from "../src/lib/api-v1/schemas.ts";
 
 const api = new URL("../src/app/api/v1/", import.meta.url);
 /** Answers every path that isn't a route, so it isn't in the document. */
@@ -115,10 +115,10 @@ test("IDs are marked as UUIDs", () => {
   assert.equal(code.properties.challengeId.format, "uuid");
   assert.equal(doc.paths["/api/v1/auth/code/request"].post.responses["200"].content["application/json"].schema.properties.challengeId.format, "uuid");
   const inPath = v1Routes.filter((route) => route.path.includes("{id}"));
-  assert.equal(inPath.length, 14);
+  assert.equal(inPath.length, 21);
   for (const route of inPath) {
     const parameters = doc.paths[route.path][route.method.toLowerCase()].parameters.filter((p: any) => p.in === "path");
-    const names = route.path.includes("{offerId}") ? ["id", "offerId"] : ["id"];
+    const names = ["id", ...["offerId", "personId"].filter((name) => route.path.includes(`{${name}}`))];
     assert.deepEqual(parameters, names.map((name) => ({ name, in: "path", required: true, schema: { type: "string", format: "uuid" } })));
   }
 });
@@ -258,6 +258,15 @@ test("a ride day change takes only the listed fields, within their limits", () =
   for (const wrong of [null, {}, { seats: 0 }, { seats: 13 }, { seats: 1.5 }, { seats: "2" }, { seats: 2, rideId: "x" }]) assert.equal(seats(wrong), false, JSON.stringify(wrong));
 });
 
+test("confirming a pickup check takes the ID of the check on screen and nothing else", () => {
+  const checkId = "00000000-0000-4000-8000-000000000000";
+  const accepts = (value: unknown) => pickupCheckConfirmRequest.safeParse(value).success;
+  assert.equal(accepts({ checkId }), true);
+  for (const wrong of [null, {}, { checkId: "x" }, { checkId: null }, { checkId: [checkId] }, { checkId, rideId: checkId }]) assert.equal(accepts(wrong), false, JSON.stringify(wrong));
+  const doc = buildOpenApiDocument() as any;
+  assert.deepEqual(doc.paths["/api/v1/rides/{id}/pickup-check/confirm"].post.requestBody.content["application/json"].schema.required, ["checkId"]);
+});
+
 test("only the location view's answer has a place for an address, and none has one for coordinates", () => {
   const rideId = "00000000-0000-4000-8000-000000000000";
   assert.equal(locationViewRequest.safeParse({}).success, true);
@@ -272,4 +281,11 @@ test("only the location view's answer has a place for an address, and none has o
   const withField = (field: RegExp) => v1Routes.filter((route) => field.test(JSON.stringify(doc.paths[route.path][route.method.toLowerCase()].responses["200"]))).map((route) => route.path);
   assert.deepEqual(withField(/"address":/), ["/api/v1/locations/{id}/view"]);
   assert.deepEqual(withField(/"(latitude|longitude)":/), []);
+});
+
+test("only the passes answer has a place for a pass's code or picture, and a refused scan needs none of the rider's fields", () => {
+  const doc = buildOpenApiDocument() as any;
+  const answerOf = (route: (typeof v1Routes)[number]) => doc.paths[route.path][route.method.toLowerCase()].responses["200"].content["application/json"].schema;
+  assert.deepEqual(v1Routes.filter((route) => /"(code|qr|token)":/.test(JSON.stringify(answerOf(route)))).map((route) => route.path), ["/api/v1/auth/code/verify", "/api/v1/auth/passkey/verify", "/api/v1/rides/{id}/passes"]);
+  for (const path of ["/api/v1/ride-passes/scan", "/api/v1/rides/{id}/riders/{personId}/check-in"]) assert.deepEqual(doc.paths[path].post.responses["200"].content["application/json"].schema.required, ["result", "message"], path);
 });

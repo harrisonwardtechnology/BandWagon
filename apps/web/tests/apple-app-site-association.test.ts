@@ -49,6 +49,18 @@ test("compose files pass the Apple push settings through without values, and no 
   }
 });
 
+test("compose files pass each Wallet setting through once for every service that runs the app, without values", async () => {
+  for (const file of ["docker-compose.coolify.example.yml", "docker-compose.coolify.ha.yml", "docker-compose.coolify.staging.yml"]) {
+    const compose = await readFile(new URL(`../../../${file}`, import.meta.url), "utf8");
+    // In the HA file the one line is in the block that every service takes its settings from.
+    for (const name of ["WALLET_MODE", "WALLET_PASS_TYPE_ID", "WALLET_PASS_CERT", "WALLET_PASS_KEY", "WALLET_WWDR_CERT", "WALLET_SIGNATURE_DIGEST"]) {
+      const lines = compose.split("\n").filter((line) => line.includes(name) && !line.trim().startsWith("#"));
+      assert.equal(lines.length, 1, `${file} passes ${name} once`);
+      assert.match(lines[0].trim(), new RegExp(`^(- ${name}=|${name}: )\\$\\{${name}:-\\}$`), `${file} ${name}`);
+    }
+  }
+});
+
 test("the basic compose file passes the alert delivery setting through, and unset still means inside the request", async () => {
   const compose = await readFile(new URL("../../../docker-compose.coolify.example.yml", import.meta.url), "utf8");
   const lines = compose.split("\n").filter((line) => line.includes("NOTIFICATION_DELIVERY") && !line.trim().startsWith("#"));

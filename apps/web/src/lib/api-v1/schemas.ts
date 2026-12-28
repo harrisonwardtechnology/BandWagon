@@ -115,6 +115,16 @@ export const locationViewRequest = z.object({
   rideId: id.optional().describe("The ride the place is for. A driver has to send it."),
 }).strict();
 
+/** Anything that isn't a pass is refused in the answer, so only the length and type are checked here. */
+export const rideScanRequest = z.object({
+  code: z.string().max(400).describe("The exact text the camera read. It's never kept or logged."),
+}).strict();
+
+/** The route only compares the ID with the ride's newest check. It never looks a check up by it. */
+export const pickupCheckConfirmRequest = z.object({
+  checkId: id.describe("The id of the check on the screen, whose color, word and icon the person compared."),
+}).strict();
+
 /** The fields of the website's invite form. The route refuses a phone number first, in words of its own. */
 export const trustedAdultInviteRequest = z.object({
   contactType: z.enum(["email"]).describe("Inviting by phone number is only on the website."),
@@ -413,6 +423,97 @@ export const locationViewResponse = z.object({
     address: z.string().describe("The exact address. Show it when asked, and don't store or log it."),
   }).strict(),
 }).strict();
+
+/** When a ride pass's ride is. */
+const passTimes = {
+  pickupAt: moment.nullable().describe("When somebody set the pickup for, or the event's start when nobody did. Null when nobody set a time and there is no event or the event is all day. For an all-day event, show the event's day."),
+  eventStartsAt: moment.nullable().describe("When the event starts. Null without an event."),
+  eventAllDay,
+};
+
+/** The passes this person may show for one ride. ride-pass.ts fills it in. */
+export const ridePassesResponse = z.object({
+  ride: z.object({
+    id,
+    status: rideStatus,
+    title: z.string().describe("The event's title, or a general one."),
+    ...passTimes,
+    driverName: z.string(),
+    vehicle: z.string().nullable(),
+    opensAt: moment.nullable().describe("The earliest a driver can scan. Null when the ride has no time."),
+  }).strict(),
+  passes: z.array(z.object({
+    personId: id,
+    name: z.string(),
+    code: z.string().nullable().describe("The exact text inside the QR. Whoever holds it can be checked in, so show it and don't store or log it. Null once it's used or the ride is over."),
+    qr: z.string().nullable().describe("The same text as a square PNG, in a data URL: dark on white with its quiet zone. Null with code."),
+    checkedInAt: moment.nullable(),
+  }).strict()).describe("Only the riders this person may show a pass for. Empty when the community doesn't use passes."),
+  walletReady: z.boolean().describe("Whether this server can make a pass for Apple Wallet and a link to it."),
+}).strict();
+
+/** What to watch while a pass is on screen. It has no code, picture or name. */
+export const ridePassesStatusResponse = z.object({
+  ride: z.object({ id, status: rideStatus }).strict(),
+  passes: z.array(z.object({
+    personId: id,
+    checkedInAt: moment.nullable().describe("Null until the rider is in."),
+  }).strict()).describe("The same riders as the passes answer, in the same order."),
+}).strict();
+
+/** Where to get one pass for Apple Wallet, once. wallet-link.ts fills it in. */
+export const walletLinkResponse = z.object({
+  url: z.string().url().describe("Open this in the phone's browser, which shows Apple's add sheet. It works once, and whoever opens it gets the pass, so don't store, log or share it."),
+  expiresAt: moment.describe("A minute after it was made. After that, ask for a new one."),
+}).strict();
+
+export const ridePassRidersResponse = z.object({
+  rides: z.array(z.object({
+    rideId: id,
+    status: rideStatus,
+    title: z.string(),
+    ...passTimes,
+    riders: z.array(z.object({
+      personId: id,
+      name: z.string(),
+      checkedInAt: moment.nullable(),
+      needsPass: z.boolean().describe("True when only the rider's pass will do, and not a badge or their name."),
+    }).strict()),
+  }).strict()).describe("The rides this person drives that are happening now."),
+}).strict();
+
+/** What a scan and a check-in by name both answer. */
+export const rideCheckInResponse = z.object({
+  result: z.enum(["checked_in", "already", "refused"]),
+  message: z.string().describe("Words to show the driver."),
+  riderName: z.string().optional().describe("Never there when refused, and neither is anything below it."),
+  rideId: id.optional(),
+  ridersLeft: seats.optional().describe("How many riders still aren't in."),
+  checkedInAt: moment.optional(),
+}).strict();
+
+const pickupCheck = z.object({
+  required: z.boolean().describe("Whether this rider can only be marked picked up after a check or a scan of their pass."),
+  mode: z.enum(["off", "optional", "recommended", "required"]).describe("The community's setting."),
+  // Everyone who can reach the pickup check routes may already see this rider on the ride, so the ID tells no one a new person.
+  riderPersonId: id.describe("The ride's first rider, the only one the check vouches for."),
+  check: z.object({
+    id,
+    color: z.string(),
+    word: z.string(),
+    icon: z.string().describe("An emoji. Both phones show the same color, word and icon."),
+    status: z.enum(["pending", "driver_confirmed", "passenger_confirmed", "verified", "expired"]),
+    expiresAt: moment,
+    myRole: z.enum(["driver", "rider"]).describe("The side the caller confirms for."),
+    iConfirmed: z.boolean(),
+    theyConfirmed: z.boolean(),
+  }).strict().nullable().describe("The ride's newest check. Null when none was ever started."),
+}).strict();
+
+/** The two-sided pickup check for one ride. pickup-check.ts fills it in. */
+export const pickupCheckResponse = z.object({ pickupCheck }).strict();
+
+export const pickupCheckConfirmResponse = z.object({ pickupCheck, dashboard: rideOverviewSchema }).strict();
 
 export const openApiResponse = z.record(z.unknown());
 

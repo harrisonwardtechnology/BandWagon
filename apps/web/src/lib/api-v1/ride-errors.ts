@@ -19,6 +19,12 @@ const DRIVER_SETUP: Answer = ["not_allowed", "Finish Your Driver Setup on the We
 /** For a route that turns away a driver who isn't cleared before the library sees them. */
 export const driverSetupNeeded = () => new V1Problem(...DRIVER_SETUP);
 const PICKUP_CHECK: Answer = ["not_allowed", "This Pickup Needs to Be Checked First"];
+const NO_PICKUP_CHECK: Answer = ["not_allowed", "There Is No Pickup Check to Confirm. Start One First."];
+/** For a confirm when the ride has no open check. */
+export const noPickupCheck = () => new V1Problem(...NO_PICKUP_CHECK);
+const PICKUP_CHECK_CHANGED: Answer = ["bad_request", "This Pickup Check Has Changed. Look at the new color, word and icon, then confirm again."];
+/** For a confirm that names any check but the ride's newest. It never says whether there is a check with that ID. */
+export const pickupCheckChanged = () => new V1Problem(...PICKUP_CHECK_CHANGED);
 const DRIVER_ONLY: Answer = ["not_allowed", "Only the Driver Can Do That"];
 /** For a rider who presses a driver's button on a ride of their own. */
 export const driverOnly = () => new V1Problem(...DRIVER_ONLY);
@@ -99,6 +105,14 @@ const ANSWERS = new Map<string, Answer>(Object.entries({
   "One or more ride locations are unavailable": NOT_FOUND,
   "Ride location belongs to a different organization": NOT_FOUND,
   "Ride location is owned by another account": NOT_FOUND,
+  // An app session can't carry Support View. If one ever does, it isn't told whether a pass exists.
+  "Support View cannot open or use ride passes": NOT_FOUND,
+  // The pickup check acts for fewer people than see a ride, such as not for a second family in a carpool.
+  "You are not authorized for this ride": NOT_FOUND,
+  "You are not authorized for this pickup verification": NOT_FOUND,
+  "Pickup verification not found": NOT_FOUND,
+  // Only the website looks a check up by its token, so no v1 route meets this or the two "code" messages below.
+  "This pickup verification is for another ride": NOT_FOUND,
   // Another community's event, or another request's offer.
   "Event is not available for ride coordination": NOT_FOUND,
   "Offer is not available": NOT_FOUND,
@@ -128,6 +142,14 @@ const ANSWERS = new Map<string, Answer>(Object.entries({
   "Only the assigned driver can perform this ride update": DRIVER_ONLY,
   "This is a pooled ride. Record no-show for the individual passenger instead of ending the entire carpool.": ["bad_request", "This Carpool Has More Than One Rider, So It Can't End as a No Show"],
   "Ride has no active passenger assignment": ["bad_request", "This Ride Has No Riders"],
+
+  // ---- The two-sided pickup check ----
+  "Pickup verification becomes available when the driver is en route or has arrived": ["not_allowed", "A Pickup Check Only Works While the Driver Is On My Way or Has Arrived"],
+  "Pickup verification is disabled for this organization": ["not_allowed", "This Community Doesn't Use Pickup Checks"],
+  "Pickup verification has expired": ["not_allowed", "That Pickup Check Ran Out. Start a New One."],
+  "No active pickup verification": NO_PICKUP_CHECK,
+  "Pickup verification code is invalid": NOT_FOUND,
+  "Pickup verification code does not match": ["bad_request", "That Code Doesn't Match"],
 
   // ---- Asking and approving ----
   "Active guardian consent is required before coordinating rides for this student": ["not_allowed", "A Parent or Guardian Needs to Give Consent on the Website First"],
@@ -184,6 +206,11 @@ const ANSWERS = new Map<string, Answer>(Object.entries({
   "You are already part of this household": ["bad_request", "You're Already Part of This Household"],
   "The children on this invitation are no longer in the household. Ask for a new invitation.": NEW_INVITE,
   "The person who invited you can no longer give these permissions. Ask for a new invitation.": NEW_INVITE,
+
+  // ---- Rider badges ----
+  // No v1 route meets these: badges are made and replaced on the website only.
+  "Only a guardian can manage a rider badge": ["not_allowed", "Only a Parent or Guardian Can Manage a Rider Badge"],
+  "Turn on Guardian Consent for this child first": ["not_allowed", "Turn On Guardian Consent for This Child on the Website First"],
 } satisfies Record<string, Answer>));
 
 /** The messages with something filled in. Each is matched from start to end. */

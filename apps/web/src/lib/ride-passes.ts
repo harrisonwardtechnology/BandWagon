@@ -103,8 +103,17 @@ async function mayShowPass(identity: SessionIdentity, ride: any, rider: any) {
   return !isDriver && rider.person_type === "adult" && identity.personId === rider.requester_person_id;
 }
 
-/** The passes this person may show for a ride. */
-export async function getRidePasses(identity: SessionIdentity, rideId: string, scope?: Scope) {
+/** pickupAt falls back to the event's start, which isn't a time when the event is all day. These say which it is. */
+function rideTimes(ride: any) {
+  return {
+    scheduledPickupAt: ride.scheduled_pickup_at,
+    eventStartsAt: ride.event_starts_at,
+    eventAllDay: Boolean(ride.event_starts_at && ride.event_all_day),
+  };
+}
+
+/** A ride and the riders whose passes this person may show for it. Every way to a pass goes through this. */
+async function passesToShowFor(identity: SessionIdentity, rideId: string, scope: Scope) {
   assertNotSupport(identity);
   const db = dbRequired();
   const ride = (await db.query(
@@ -120,24 +129,34 @@ export async function getRidePasses(identity: SessionIdentity, rideId: string, s
   if (!ride || (scope && scope !== ride.organization_id)) throw new Error("Ride not found");
 
   const over = ["completed", "cancelled", "no_show"].includes(ride.status);
-  const passes = [];
+  const riders = [];
   let allowed = false;
   for (const rider of await loadRiders(db, ride.id)) {
     if (!(await mayShowPass(identity, ride, rider))) continue;
     allowed = true;
     if (!passesAvailable(ride.pickup_verification_mode, rider.verified_required)) continue;
-    // A used or finished pass has no code left to copy.
-    const token = over || rider.checked_in_at ? null : await passToken(ride.id, rider.person_id);
-    passes.push({ personId: rider.person_id, name: rider.name, token, checkedInAt: rider.checked_in_at });
+    riders.push({ personId: rider.person_id as string, name: rider.name, checkedInAt: rider.checked_in_at, usable: !over && !rider.checked_in_at });
   }
   // Same answer as a ride that does not exist, so ride ids cannot be probed.
   if (!allowed) throw new Error("Ride not found");
-  const window = rideWindow(ride);
+  return { ride, riders, window: rideWindow(ride) };
+}
+
+/** The passes this person may show for a ride. */
+export async function getRidePasses(identity: SessionIdentity, rideId: string, scope?: Scope) {
+  const { ride, riders, window } = await passesToShowFor(identity, rideId, scope);
+  const passes = [];
+  for (const { personId, name, checkedInAt, usable } of riders) {
+    // A used or finished pass has no code left to copy.
+    const token = usable ? (await openPass(ride.id, personId)).token : null;
+    passes.push({ personId, name, token, checkedInAt });
+  }
   return {
     rideId: ride.id,
     status: ride.status,
     title: ride.event_title || "Your Ride",
     pickupAt: ride.scheduled_pickup_at || ride.event_starts_at,
+    ...rideTimes(ride),
     driverName: ride.driver_name,
     vehicle: ride.vehicle || ride.vehicle_label || null,
     opensAt: window?.opensAt ?? null,
@@ -145,14 +164,43 @@ export async function getRidePasses(identity: SessionIdentity, rideId: string, s
   };
 }
 
-async function passToken(rideId: string, personId: string) {
+/** Who is in, for the riders getRidePasses lists and in its order. It only reads: no pass row is made or changed, and no code is worked out. */
+export async function getRidePassesStatus(identity: SessionIdentity, rideId: string, scope?: Scope) {
+  const { ride, riders } = await passesToShowFor(identity, rideId, scope);
+  return {
+    rideId: ride.id as string,
+    status: ride.status,
+    passes: riders.map(({ personId, checkedInAt }) => ({ personId, checkedInAt })),
+  };
+}
+
+/**
+ * One rider's pass, to keep somewhere other than the passes page, such as Apple
+ * Wallet. It names no one. `pass` is null once it's used or the ride is over, and
+ * a rider whose pass this person may not show is a ride that does not exist.
+ */
+export async function getRidePassFor(identity: SessionIdentity, rideId: string, personId: string, scope?: Scope) {
+  const { ride, riders, window } = await passesToShowFor(identity, rideId, scope);
+  const index = riders.findIndex((rider) => rider.personId === personId);
+  if (index < 0) throw new Error("Ride not found");
+  return {
+    pass: riders[index].usable ? await openPass(ride.id, personId) : null,
+    ...rideTimes(ride),
+    closesAt: window?.closesAt ?? null,
+    riderNumber: index + 1,
+    riderCount: riders.length,
+  };
+}
+
+/** The row and the code of a pass that can still be used. Makes the row the first time. */
+async function openPass(rideId: string, personId: string): Promise<{ id: string; token: string }> {
   const db = dbRequired();
   await db.query(`insert into ride_passes(ride_id,person_id,nonce) values($1,$2,$3) on conflict (ride_id,person_id) do nothing`, [rideId, personId, newNonce()]);
   const pass = (await db.query(`select id,nonce,code_hash from ride_passes where ride_id=$1 and person_id=$2`, [rideId, personId])).rows[0];
   const token = makeToken("ride-pass", pass.id, pass.nonce);
   const hash = tokenHash(token);
   if (pass.code_hash !== hash) await db.query(`update ride_passes set code_hash=$2,updated_at=now() where id=$1`, [pass.id, hash]);
-  return token;
+  return { id: pass.id, token };
 }
 
 /** The signed-in driver's rides that are happening now, with who is in and who is not. */
@@ -179,6 +227,7 @@ export async function getDriverRoster(identity: SessionIdentity, scope?: Scope) 
       status: ride.status,
       title: ride.event_title || "Ride",
       pickupAt: ride.scheduled_pickup_at || ride.event_starts_at,
+      ...rideTimes(ride),
       riders: riders.map(r => ({ personId: r.person_id, name: r.name, checkedInAt: r.checked_in_at, needsPass: r.verified_required })),
     });
   }
@@ -197,14 +246,14 @@ export async function scanRideCode(identity: SessionIdentity, raw: unknown, scop
   const badge = (await db.query(`select person_id from rider_badges where code_hash=$1 and revoked_at is null`, [tokenHash(code.token)])).rows[0];
   if (!badge) return REFUSED("invalid");
   // A badge says who the rider is, not which ride. Look only at this driver's
-  // own rides and prefer one that is underway and still waiting for them.
+  // own rides in communities they are in, or in this one when one is named, and prefer one that is underway and still waiting for them.
   const rides = (await db.query(
     `select r.id,r.status,r.scheduled_pickup_at,e.starts_at as event_starts_at,e.ends_at as event_ends_at,e.all_day as event_all_day
        from rides r join ride_passengers rp on rp.ride_id=r.id and rp.person_id=$2 and rp.assignment_status='confirmed'
        left join events e on e.id=r.event_id left join ride_passes pass on pass.ride_id=r.id and pass.person_id=rp.person_id
-      where r.driver_person_id=$1 and r.status in ('confirmed','driver_en_route','arrived','picked_up')
+      where r.driver_person_id=$1 and r.organization_id=any($4::uuid[]) and ($3::uuid is null or r.organization_id=$3::uuid) and r.status in ('confirmed','driver_en_route','arrived','picked_up')
       order by (r.status='confirmed'),(pass.checked_in_at is not null),coalesce(r.scheduled_pickup_at,e.starts_at,r.created_at) limit 20`,
-    [identity.personId, badge.person_id]
+    [identity.personId, badge.person_id, scope || null, identity.organizationIds]
   )).rows;
   if (!rides.length) return REFUSED("wrong_ride");
   const now = new Date();
