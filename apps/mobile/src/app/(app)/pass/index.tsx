@@ -49,6 +49,8 @@ function PassTab({ focused }: { focused: boolean }) {
   const waitingForRiders = !riders.rides && Boolean(overview?.rides.some((ride) => ride.role === "driver" && !isOver(ride)));
   const noAnswer = riders.state === "offline" || riders.state === "unavailable" ? riders.state : null;
 
+  const scan = <Button label={t("scanRiders")} onPress={() => router.push("/pass/scan")} large />;
+
   return (
     <Screen
       testID="pass-scroll"
@@ -59,7 +61,7 @@ function PassTab({ focused }: { focused: boolean }) {
         <>
           <Title>{t("yourRiders")}</Title>
           <ErrorText message={noAnswer && t(noAnswer === "offline" ? "youAreOffline" : "notAvailable")} />
-          <Button label={t("scanRiders")} onPress={() => router.push("/pass/scan")} large />
+          {scan}
           <Busy busy={sending} />
           {drives.map((ride) => (
             <RidersCard key={ride.rideId} ride={ride} busy={sending} onCheckOff={(...rider) => void checkOff(...rider)} />
@@ -67,6 +69,8 @@ function PassTab({ focused }: { focused: boolean }) {
         </>
       ) : null}
       {waitingForRiders && focused ? <RidesProblem state={riders.state} onRetry={() => void riders.refresh()} /> : null}
+      {/* A scan doesn't need the list. */}
+      {waitingForRiders && noAnswer ? scan : null}
       {overview || !focused ? null : <RidesProblem state={state} onRetry={() => void refresh()} />}
       {passes.length || (overview && !drives.length && !waitingForRiders) ? (
         <>

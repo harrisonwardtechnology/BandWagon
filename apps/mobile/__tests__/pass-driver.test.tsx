@@ -230,12 +230,30 @@ describe("Your Riders", () => {
     expect(await tab().findByText("Sam Sample")).toBeTruthy();
   });
 
+  test("that can't be read still offers Scan Riders to a driver, and a scan works", async () => {
+    answers[RIDERS] = offline;
+    await scanning();
+    await read();
+    expect(result(GREEN).getByText("Sam Sample")).toBeTruthy();
+    await act(async () => router.back());
+    expect(await tab().findByRole("button", { name: t("tryAgain") })).toBeTruthy();
+    expect(tab().getByRole("button", { name: t("scanRiders") })).toBeTruthy();
+  });
+
+  test("that is read and empty offers no Scan Riders, even with a ride to drive", async () => {
+    drives = [];
+    await openTab();
+    await tab().findByText(t("noPasses"));
+    expect(tab().queryByRole("button", { name: t("scanRiders") })).toBeNull();
+  });
+
   test("a failed read says nothing to someone who drives nothing", async () => {
     now = overview({ rides: [ride("Home Game", "2027-01-05T18:00:00.000Z")] });
     answers[RIDERS] = offline;
     await openTab();
     expect(await tab().findByRole("button", { name: /^Home Game/ })).toBeTruthy();
     expect(tab().queryByText(t("youAreOffline"))).toBeNull();
+    expect(tab().queryByRole("button", { name: t("scanRiders") })).toBeNull();
   });
 
   test("a pull reads it again, and offline then keeps the list and says so", async () => {
@@ -451,6 +469,14 @@ describe("a scan", () => {
     expect(result(GREEN).getByText(words)).toBeTruthy();
   });
 
+  test("has a title no larger than the app's other titles, which grows with the person's text size", async () => {
+    await scanning();
+    await read();
+    const title = scanner().getByRole("header", { name: "Checked In" });
+    expect(flat(title.props.style).fontSize).toBe(28);
+    expect(title.props.maxFontSizeMultiplier).toBeUndefined();
+  });
+
   test("of a rider who was in already says that, and isn't green", async () => {
     answers[SCAN] = () => ok(checkIn("Sam Sample", { result: "already", message: "Sam Sample already checked in.", ridersLeft: 1 }));
     await scanning();
@@ -529,7 +555,8 @@ describe("a scan", () => {
     expect(permissions.requestCameraPermissionsAsync).toHaveBeenCalledTimes(1);
   });
 
-  test("reads the ride overview again, since a check-in can move the ride on", async () => {
+  test.each(["checked_in", "already"] as const)("answered %s reads the ride overview again, since a check-in can move the ride on", async (answer) => {
+    answers[SCAN] = () => ok(checkIn("Sam Sample", { result: answer }));
     await scanning();
     const before = to("/api/v1/dashboard").length;
     await read();
@@ -646,6 +673,26 @@ describe("Check Off", () => {
     answers = {};
     await fireEvent.press(tab().getByRole("button", { name: t("tryAgain") }));
     expect(to(CHECK_OFF)).toHaveLength(2);
+    expect(result(GREEN).getByText("Sam Sample")).toBeTruthy();
+  });
+
+  test("said Yes to for a second rider while the first is out is dropped, and Try Again sends only the first", async () => {
+    const SECOND = "/api/v1/rides/d1/riders/Lee-Sample/check-in";
+    answers[SECOND] = () => ok(checkIn("Lee Sample"));
+    drives = [drive([rider("Sam Sample"), rider("Lee Sample")])];
+    let fail!: (error: Error) => void;
+    answers[CHECK_OFF] = () => new Promise((_done, reject) => (fail = reject));
+    await openTab();
+    await tapCheckOff();
+    await fireEvent.press(tab().getByRole("button", { name: "Check Off Lee Sample" }));
+    const yes = asked.mock.calls.map((call) => (call[2] as Buttons).at(-1)!.onPress!);
+    await act(async () => yes[0]());
+    await act(async () => yes[1]());
+    await act(async () => fail(new TypeError("Network request failed")));
+    answers[CHECK_OFF] = undefined;
+    await fireEvent.press(tab().getByRole("button", { name: t("tryAgain") }));
+    expect(to(CHECK_OFF)).toHaveLength(2);
+    expect(to(SECOND)).toHaveLength(0);
     expect(result(GREEN).getByText("Sam Sample")).toBeTruthy();
   });
 

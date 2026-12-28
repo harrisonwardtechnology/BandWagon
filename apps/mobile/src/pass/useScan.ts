@@ -91,8 +91,9 @@ function useCheckIn() {
     const mayShow = () => mine === latest.current && stillOpen();
     try {
       const next = fromAnswer(await call(communityId));
-      // The first rider in can move the ride on, and the last one does.
-      if (next?.phase === "checkedIn") void refreshRides(communityId);
+      // The first rider in can move the ride on, and the last one does. "already" may be
+      // the retry of a check-in whose answer was lost.
+      if (next?.phase === "checkedIn" || next?.phase === "already") void refreshRides(communityId);
       if (mayShow()) show(next ?? { ...IDLE, phase: "failed", message: t("somethingWentWrong") });
     } catch (error) {
       if (mayShow()) show({ ...IDLE, phase: "failed", message: failureWords(error) });
@@ -133,6 +134,8 @@ export function useCheckOff(answered: () => void) {
   const last = useRef<{ rideId: string; personId: string } | null>(null);
 
   const checkOff = async (rideId: string, personId: string) => {
+    // Two questions can be up at once, and Try Again is for the one that was sent.
+    if (phase.current === "sending") return;
     last.current = { rideId, personId };
     await send((communityId) => checkOffRider(rideId, personId, communityId));
     answered();

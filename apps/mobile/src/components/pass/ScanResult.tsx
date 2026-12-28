@@ -1,4 +1,4 @@
-// How a check-in went, big enough to read at arm's length: green for in, red for stop,
+// How a check-in went, in a color that fills the screen: green for in, red for stop,
 // and neither when nobody knows. The words say it too, for anyone who can't tell the
 // colors apart.
 import { useEffect } from "react";
@@ -59,6 +59,7 @@ export function ScanResult({ checkIn }: { checkIn: CheckIn & { phase: Ended } })
 
 const styles = StyleSheet.create({
   result: { flexGrow: 1, borderRadius: 12, padding: 24, gap: 16, justifyContent: "center" },
-  title: { fontSize: 40, fontWeight: "700", textAlign: "center" },
+  // The size of the app's other titles. Like them it has no cap, so it grows with Dynamic Type.
+  title: { fontSize: 28, fontWeight: "700", textAlign: "center" },
   line: { fontSize: 24, fontWeight: "600", textAlign: "center" },
 });
