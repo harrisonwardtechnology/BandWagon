@@ -286,6 +286,7 @@ export const strings = {
   startPickupCheck: "Start Pickup Check",
   pickupCheckCompare: "Look at both phones. Do they show the same color, word and picture?",
   yesItMatches: "Yes, It Matches",
+  confirmUnheard: "Your Confirm Did Not Go Through. Try Again.",
   pickupCheckNoMatch: "If they don't match, stop. This may be the wrong ride.",
   waitingForDriver: "Waiting for the Driver",
   waitingForRider: "Waiting for the Rider",

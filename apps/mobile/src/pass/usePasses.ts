@@ -15,6 +15,7 @@ import { isOver } from "../rides/format";
 import { useSession } from "../session/SessionProvider";
 import { sessionPass, sessionUsable } from "../session/store";
 import { getPasses, getPassesStatus } from "./api";
+import { appAway } from "./useWhileInFront";
 
 const WATCH_EVERY_MS = 5000;
 
@@ -24,9 +25,6 @@ export type PassesState = "loading" | "ready" | "offline" | "unavailable" | "ref
 type Shown = { held: RidePassesResponse | null; state: PassesState; words: string | null };
 
 const NOTHING: Shown = { held: null, state: "loading", words: null };
-
-/** Another app, the app switcher or one of iOS's own sheets is in front. */
-const isAway = (state: string | null | undefined) => state === "inactive" || state === "background";
 
 /** Whether a pass can still be used: somebody isn't in yet, and the ride isn't over. */
 export const passesLeft = ({ ride, passes }: RidePassesStatusResponse) =>
@@ -121,7 +119,7 @@ export function usePasses(rideId: string) {
         asking.current = false;
       };
       // Another community can be opened while the app is away.
-      let gone = isAway(AppState.currentState);
+      let gone = appAway(AppState.currentState);
       setAway(gone);
       const subscription = AppState.addEventListener("change", (next) => {
         if (next !== "active") {

@@ -1215,6 +1215,17 @@ test("the pickup check with a new one in its place, and its button held", async 
   sweep();
 });
 
+test("the pickup check with a confirm that didn't go through", async () => {
+  routes[CHECK] = () => ok({ pickupCheck: pickupCheck() });
+  routes[`${CHECK}/confirm`] = offline;
+  await home();
+  await go("/pass/check/d1");
+  await screen.findByRole("button", { name: t("yesItMatches") });
+  await press(t("yesItMatches"));
+  await screen.findByText(t("confirmUnheard"));
+  sweep();
+});
+
 test("the pickup check with a refused confirm, then offline", async () => {
   routes[CHECK] = () => ok({ pickupCheck: pickupCheck() });
   routes[`${CHECK}/confirm`] = refusal;

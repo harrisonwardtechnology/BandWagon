@@ -578,10 +578,10 @@ describe("the check", () => {
     ["not answering", problem(503, "unavailable", "Not open."), () => t("notAvailable")],
     ["broken", problem(500, "server_problem", "Broke."), () => t("somethingWentWrong")],
     ["slowing the app down", problem(429, "too_many_requests", "Wait a moment."), () => "Wait a moment."],
-  ])("a confirm with the server %s says so, isn't a yes, and can be sent again", async (_name, failure, words) => {
-    answers[`POST ${CONFIRM}`] = failure;
+  ])("a confirm with the server %s says so while reads fail too, isn't a yes, and can be sent again", async (_name, failure, words) => {
     await open();
     await shown().findByRole("button", { name: "Yes, It Matches" });
+    answers[`POST ${CONFIRM}`] = answers[`GET ${CHECK}`] = failure;
     await press("Yes, It Matches");
     expect(shown().getByText(words())).toBeTruthy();
     nowhere(/^Waiting for the/);
@@ -647,9 +647,62 @@ describe("the check", () => {
     ["not answering", problem(503, "unavailable", "Not open.")],
     ["broken", problem(500, "server_problem", "Broke.")],
   ] as const;
+  const UNHEARD = "Your Confirm Did Not Go Through. Try Again.";
   const noProblemLine = () => {
-    for (const words of [t("youAreOffline"), t("notAvailable"), t("somethingWentWrong"), "Not Right Now"]) nowhere(words);
+    for (const words of [UNHEARD, t("youAreOffline"), t("notAvailable"), t("somethingWentWrong"), "Not Right Now"]) nowhere(words);
   };
+
+  test.each(lost)("a confirm whose answer was lost, %s, says it didn't go through once a read shows this side hasn't confirmed", async (_name, failure) => {
+    await open();
+    await shown().findByRole("button", { name: "Yes, It Matches" });
+    answers[`POST ${CONFIRM}`] = answers[`GET ${CHECK}`] = failure;
+    await press("Yes, It Matches");
+    nowhere(UNHEARD);
+    answers[`GET ${CHECK}`] = undefined;
+    await wait();
+    expect(shown().getByText(UNHEARD)).toBeTruthy();
+    for (const words of [t("youAreOffline"), t("notAvailable"), t("somethingWentWrong")]) nowhere(words);
+    // It's still true once the other side has confirmed.
+    check = pickupCheck({ status: "passenger_confirmed", theyConfirmed: true });
+    await wait();
+    expect(shown().getByText(UNHEARD)).toBeTruthy();
+    // Gone with the next tap, before that one is answered.
+    const finish = later(`POST ${CONFIRM}`);
+    await press("Yes, It Matches");
+    nowhere(UNHEARD);
+    check = pickupCheck({ status: "verified", iConfirmed: true, theyConfirmed: true });
+    await finish(ok({ pickupCheck: check, dashboard: now }));
+    expect(shown().getByRole("header", { name: "Pickup Verified" })).toBeTruthy();
+    noProblemLine();
+  });
+
+  test.each([
+    ["this side shows as confirmed", { status: "driver_confirmed", iConfirmed: true }],
+    ["the pickup is verified", { status: "verified", iConfirmed: true, theyConfirmed: true }],
+    ["the check runs out", { status: "expired" }],
+    ["a new check has come", { id: "c2", color: "Green", word: "Kite" }],
+  ] as const)("and those words go when %s", async (_name, next) => {
+    await open();
+    await shown().findByRole("button", { name: "Yes, It Matches" });
+    answers[`POST ${CONFIRM}`] = offline;
+    await press("Yes, It Matches");
+    expect(shown().getByText(UNHEARD)).toBeTruthy();
+    check = pickupCheck(next);
+    await wait();
+    noProblemLine();
+  });
+
+  test("a start with no answer stops saying so once a read is answered", async () => {
+    check = pickupCheck(null);
+    await open();
+    await shown().findByRole("button", { name: "Start Pickup Check" });
+    answers[`POST ${CHECK}`] = offline;
+    await press("Start Pickup Check");
+    expect(shown().getByText(t("youAreOffline"))).toBeTruthy();
+    await wait();
+    noProblemLine();
+    expect(shown().getByRole("button", { name: "Start Pickup Check" })).toBeEnabled();
+  });
 
   test.each(lost)("a confirm whose answer was lost, %s, says nothing once a new check has come", async (_name, failure) => {
     await open();
@@ -710,15 +763,15 @@ describe("the check", () => {
   });
 
   test.each([
-    ["start", null, `POST ${CHECK}`, "Start Pickup Check"],
-    ["confirm", {}, `POST ${CONFIRM}`, "Yes, It Matches"],
-  ] as const)("a %s with no pickup check in its answer says BandWagon isn't answering, and can be tried again", async (_name, held, call, name) => {
+    ["start", null, `POST ${CHECK}`, "Start Pickup Check", "BandWagon Isn't Answering Right Now"],
+    ["confirm", {}, `POST ${CONFIRM}`, "Yes, It Matches", UNHEARD],
+  ] as const)("a %s with no pickup check in its answer counts as no answer, and can be tried again", async (_name, held, call, name, words) => {
     check = pickupCheck(held);
     answers[call] = () => ok({});
     await open();
     await shown().findByRole("button", { name });
     await press(name);
-    expect(shown().getByText(t("notAvailable"))).toBeTruthy();
+    expect(shown().getByText(words)).toBeTruthy();
     expect(shown().getByRole("button", { name })).toBeEnabled();
     nowhere("Pickup Verified");
   });
@@ -836,6 +889,25 @@ describe("the phrase is gone, and the reads stop,", () => {
     await nothingMore();
   });
 
+  test.each(["inactive", "background"])("and one first drawn with the app %s waits for it to come back", async (state) => {
+    await openTab();
+    const { value: _value, ...current } = Object.getOwnPropertyDescriptor(AppState, "currentState")!;
+    const before = AppState.currentState;
+    Object.defineProperty(AppState, "currentState", { ...current, value: state });
+    try {
+      await go("/pass/check/r1");
+      await screen.findByTestId("check-scroll");
+      await wait();
+      expect(reads()).toBe(0);
+      phraseGone();
+      await appState("active");
+      expect(await shown().findByLabelText("Blue Rocket")).toBeTruthy();
+      expect(reads()).toBe(1);
+    } finally {
+      Object.defineProperty(AppState, "currentState", { ...current, value: before });
+    }
+  });
+
   test("and it's read again on coming back", async () => {
     await open();
     await shown().findByLabelText("Blue Rocket");
@@ -944,7 +1016,7 @@ test("the phrase reaches no report, console, storage, route or request", async (
   await shown().findByLabelText("Blue Rocket");
   answers[`POST ${CONFIRM}`] = problem(500, "server_problem", "Broke on Blue Rocket");
   await press("Yes, It Matches");
-  expect(shown().getByText(t("somethingWentWrong"))).toBeTruthy();
+  expect(shown().getByText("Your Confirm Did Not Go Through. Try Again.")).toBeTruthy();
   const secure = jest.requireMock("expo-secure-store") as { setItemAsync: jest.Mock };
   const everywhere = JSON.stringify([
     logs.map((log) => log.mock.calls.map((call) => call.map(String))),

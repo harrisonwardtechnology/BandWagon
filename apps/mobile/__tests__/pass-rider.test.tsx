@@ -694,7 +694,6 @@ describe("an interruption", () => {
 });
 
 describe("the code and picture are gone, and the watching stops,", () => {
-
   test("when another tab is opened, and it's read again on coming back", async () => {
     await open();
     await picture();
