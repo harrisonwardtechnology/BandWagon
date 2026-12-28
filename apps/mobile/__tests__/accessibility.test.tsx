@@ -10,7 +10,8 @@ import { clearPending } from "../src/auth/code";
 import { endOffer } from "../src/auth/offer";
 import { t } from "../src/strings";
 import { contrastRatio } from "../src/theme";
-import { carpool, event, openRequest, overview, place, request, ride } from "../test-support/rides";
+import { camera } from "../test-support/camera";
+import { carpool, checkIn, drive, event, openRequest, overview, pass, passesStatus, pickupCheck, place, request, ride, ridePasses, rider, usedPass } from "../test-support/rides";
 import { iphone } from "../test-support/notifications";
 import { flat, nodes, type Node } from "../test-support/tree";
 
@@ -203,11 +204,13 @@ beforeEach(async () => {
   mockBroken = false;
   jest.restoreAllMocks();
   iphone.reset();
+  camera.reset();
   routes = {
     "/api/v1/session": session(COMMUNITIES),
     "/api/v1/dashboard": () => ok({ dashboard: DASHBOARD }),
     "/api/v1/devices": () =>
       ok({ devices: [{ id: "a", label: "iPhone 17", lastSeenAt: "2026-01-02T00:00:00.000Z", current: true, signedIn: true, alertsOn: true }, { id: "b", label: "iPhone 12", lastSeenAt: "2026-01-01T00:00:00.000Z", current: false, signedIn: false, alertsOn: false }] }),
+    "/api/v1/ride-passes/riders": () => ok({ rides: [] }),
     "/api/v1/alert-settings": () => ok(ALERTS),
     "/api/v1/alert-settings/test": () => ok({ sent: true }),
     "/api/v1/devices/current/push-token": () => ok({ device: {} }),
@@ -219,7 +222,7 @@ beforeEach(async () => {
     "/api/v1/client-errors": () => ok({ ok: true }),
   };
   global.fetch = jest.fn(async (url: string) => {
-    const reply = routes[url.replace(mockServer, "")]();
+    const reply = await routes[url.replace(mockServer, "")]();
     return {
       ok: reply.status < 400,
       status: reply.status,
@@ -259,7 +262,10 @@ test("every route file is one the sweep knows about", () => {
       "(app)/account/trusted-adults.tsx",
       "(app)/alerts.tsx",
       "(app)/home.tsx",
-      "(app)/pass.tsx",
+      "(app)/pass/check/[rideId].tsx",
+      "(app)/pass/index.tsx",
+      "(app)/pass/scan.tsx",
+      "(app)/pass/show/[rideId].tsx",
       "(app)/rides/ask.tsx",
       "(app)/rides/index.tsx",
       "(app)/rides/offer/[id].tsx",
@@ -362,7 +368,7 @@ test("each tab and the community sheet", async () => {
   await press(t("cancel"));
   for (const [path, title] of [
     ["/rides", "upcomingEvents"],
-    ["/pass", "passComing"],
+    ["/pass", "passesTitle"],
     ["/alerts", "alertsIntroTitle"],
     ["/account", "tabAccount"],
   ] as const) {
@@ -979,6 +985,310 @@ test("the ride screens while they're still loading", async () => {
     sweep();
   }
   await app.unmount();
+});
+
+// ---- Ride Pass ----
+
+async function passScreen(answer: () => Reply) {
+  routes["/api/v1/rides/r1/passes"] = answer;
+  await home();
+  await go("/pass/show/r1");
+  await screen.findByTestId("pass-show-scroll");
+}
+
+test("Pass with no rides to show one for, and with no community", async () => {
+  await ridesTab(overview());
+  await go("/pass");
+  await screen.findByText(t("noPasses"));
+  sweep();
+  await screen.unmount();
+  routes["/api/v1/session"] = session([]);
+  await renderRouter("./src/app");
+  await header(t("noCommunities"));
+  await go("/pass");
+  await screen.findByTestId("pass-scroll");
+  sweep();
+});
+
+test("Pass with rides to show a pass for, below the riders the person drives", async () => {
+  routes["/api/v1/ride-passes/riders"] = () => ok({ rides: DRIVES });
+  const mine = ride("r", soon(), "confirmed", { passengerNames: ["Sam Sample", "Pat Sample"] });
+  await ridesTab(overview({ rides: [mine, ride("n", null, "driver_en_route", { eventTitle: null })] }));
+  await go("/pass");
+  await header(t("yourRiders"));
+  await header(t("passesTitle"));
+  await screen.findByText("Riding: Sam Sample, Pat Sample");
+  sweep();
+});
+
+test.each([
+  ["to scan, beside one that's used", ridePasses([pass("Sam Sample"), usedPass("Pat Sample")]), "passHow"],
+  ["to scan, with another rider's to show", ridePasses([pass("Sam Sample"), pass("Pat Sample")], {}, true), "passHow"],
+  ["for two riders who are both in", ridePasses([usedPass("Sam Sample"), usedPass("Pat Sample")]), "passCheckedIn"],
+  ["before the driver is on the way", ridePasses([pass("Sam Sample")], { status: "confirmed" }), "passNotYet"],
+  ["once its ride is over", ridePasses([pass("Sam Sample", { code: null, qr: null })], { status: "completed" }), "passRideOver"],
+  ["where passes are off", ridePasses([]), "passesOff"],
+] as const)("a pass %s", async (_name, answer, shows) => {
+  await passScreen(() => ok(answer));
+  await screen.findAllByText(t(shows));
+  sweep();
+});
+
+test("a pass before it turns on", async () => {
+  await passScreen(() => ok(ridePasses([pass("Sam Sample")], { opensAt: "2099-01-01T12:00:00.000Z" })));
+  await screen.findByText(/^Your Pass Turns On at .+\.$/);
+  sweep();
+});
+
+test("two riders' passes, with the second one opened and then in", async () => {
+  await passScreen(() => ok(ridePasses([pass("Sam Sample"), pass("Pat Sample")], {}, true)));
+  await press("Show Pat Sample's Pass");
+  await screen.findByLabelText("Ride Pass for Pat Sample");
+  sweep();
+  routes["/api/v1/rides/r1/passes/status"] = () => ok(passesStatus(ridePasses([pass("Sam Sample"), usedPass("Pat Sample")])));
+  await act(async () => void jest.advanceTimersByTime(5000));
+  await screen.findByLabelText("Ride Pass for Sam Sample");
+  sweep();
+});
+
+test("a pass whose status can't be asked for offline", async () => {
+  const answer = ridePasses([pass("Sam Sample")]);
+  routes["/api/v1/rides/r1/passes/status"] = offline;
+  await passScreen(() => ok(answer));
+  await screen.findByText(t("passHow"));
+  await act(async () => void jest.advanceTimersByTime(5000));
+  await screen.findByText(t("passWontTurnOffline"));
+  sweep();
+  routes["/api/v1/rides/r1/passes/status"] = unavailable;
+  await act(async () => void jest.advanceTimersByTime(5000));
+  await screen.findByText(t("passWontTurnUnavailable"));
+  sweep();
+  routes["/api/v1/rides/r1/passes/status"] = () => ok(passesStatus(ridePasses([usedPass("Sam Sample")])));
+  await act(async () => void jest.advanceTimersByTime(5000));
+  await screen.findByText(t("passCheckedIn"));
+  sweep();
+});
+
+test.each([
+  ["youAreOffline", offline, t("youAreOffline")],
+  ["notAvailable", unavailable, t("notAvailable")],
+  ["the server's refusal", refusal, "Not You."],
+] as const)("a pass that ends at %s", async (_name, failure, shows) => {
+  await passScreen(failure);
+  await screen.findByText(shows);
+  sweep();
+});
+
+// ---- Riders to Check In ----
+
+const DRIVES = [
+  drive([rider("Sam Sample"), rider("Pat Sample", { needsPass: true }), rider("Kim Sample", { checkedInAt: "2026-01-05T18:00:00.000Z" })]),
+  drive([rider("Lee Sample")], { rideId: "d2", title: "Home Game", status: "confirmed" }),
+];
+const SCAN = "/api/v1/ride-passes/scan";
+
+async function ridersTab() {
+  routes["/api/v1/ride-passes/riders"] = () => ok({ rides: DRIVES });
+  await home();
+  await go("/pass");
+  await header(t("yourRiders"));
+}
+
+test("Your Riders, offline, and Check Off going out, failing and refused", async () => {
+  await ridersTab();
+  sweep();
+  const path = "/api/v1/rides/d1/riders/Sam-Sample/check-in";
+  routes[path] = offline;
+  await press("Check Off Sam Sample");
+  await screen.findByText("Check Off Sam Sample?");
+  sweep();
+  await act(async () => void jest.advanceTimersByTime(1000));
+  await press("Yes, Check Off");
+  await header(t("checkInUnsure"));
+  sweep();
+  routes[path] = () => ok({ result: "refused", message: "Not This One." });
+  await press(t("tryAgain"));
+  await header(t("scanStop"));
+  sweep();
+  await press(t("backToRiders"));
+  routes[path] = () => ok(checkIn("Sam Sample"));
+  await press("Check Off Sam Sample");
+  await act(async () => void jest.advanceTimersByTime(1000));
+  await press("Yes, Check Off");
+  await header(t("scanCheckedIn"));
+  sweep();
+  await press(t("backToRiders"));
+  routes["/api/v1/ride-passes/riders"] = offline;
+  await act(async () => screen.getByTestId("pass-scroll").props.refreshControl.props.onRefresh());
+  await screen.findByText(t("youAreOffline"));
+  sweep();
+});
+
+test("a driver whose riders can't be read", async () => {
+  routes["/api/v1/ride-passes/riders"] = unavailable;
+  await ridesTab(overview({ rides: [ride("d", soon(), "arrived", { role: "driver" })] }));
+  await go("/pass");
+  await header(t("notAvailable"));
+  sweep();
+});
+
+test("a pass and the pickup check while they're still loading", async () => {
+  routes["/api/v1/rides/r1/passes"] = routes["/api/v1/rides/d1/pickup-check"] = () => new Promise(() => {}) as never;
+  await home();
+  await go("/pass/show/r1");
+  await screen.findByLabelText(t("loading"));
+  sweep();
+  await go("/pass/check/d1");
+  await screen.findByTestId("check-scroll");
+  sweep();
+});
+
+test("the scanner before the camera, scanning and sending", async () => {
+  await ridersTab();
+  await press(t("scanRiders"));
+  await screen.findByRole("button", { name: t("startScanning") });
+  sweep();
+  await press(t("startScanning"));
+  await screen.findByText(t("scanAim"));
+  sweep();
+  routes[SCAN] = () => new Promise(() => {}) as never;
+  await act(async () => camera.read("code"));
+  await screen.findByLabelText(t("loading"));
+  sweep();
+});
+
+test("the scanner with the camera stopped, and with it turned off", async () => {
+  await ridersTab();
+  await press(t("scanRiders"));
+  await fireEvent.press(await screen.findByRole("button", { name: t("startScanning") }));
+  await screen.findByText(t("scanAim"));
+  await act(async () => camera.fail());
+  await screen.findByText(t("cameraStopped"));
+  sweep();
+  camera.permission = "denied";
+  await press(t("startScanning"));
+  await header(t("cameraOffTitle"));
+  sweep();
+});
+
+test.each([
+  ["checked in", () => ok(checkIn("Sam Sample", { ridersLeft: 2 })), "scanCheckedIn"],
+  ["checked in, with everyone in", () => ok(checkIn("Sam Sample")), "scanCheckedIn"],
+  ["already in", () => ok(checkIn("Sam Sample", { result: "already" })), "scanAlready"],
+  ["refused", () => ok({ result: "refused", message: "Not This One." }), "scanStop"],
+  ["with no answer", offline, "checkInUnsure"],
+] as const)("a scan that ends %s", async (_name, answer, shows) => {
+  routes[SCAN] = answer;
+  await ridersTab();
+  await press(t("scanRiders"));
+  await fireEvent.press(await screen.findByRole("button", { name: t("startScanning") }));
+  await screen.findByText(t("scanAim"));
+  await act(async () => camera.read("code"));
+  await header(t(shows));
+  sweep();
+});
+
+// ---- The Pickup Check and Wallet ----
+
+const CHECK = "/api/v1/rides/d1/pickup-check";
+
+test("Verify Pickup on a ride and on Your Riders", async () => {
+  routes[CHECK] = () => ok({ pickupCheck: pickupCheck(null) });
+  const riders = [rider("Pat Sample", { needsPass: true }), rider("Lee Sample", { needsPass: true })];
+  routes["/api/v1/ride-passes/riders"] = () => ok({ rides: [drive(riders)] });
+  await ridesTab(overview({ rides: [ride("d1", soon(), "arrived", { role: "driver", pickupVerificationRequired: true })] }));
+  await go("/rides/ride/d1");
+  await screen.findByRole("button", { name: t("verifyPickup") });
+  sweep();
+  await go("/pass");
+  await screen.findByRole("button", { name: "Verify Pickup for Pat Sample" });
+  expect(screen.queryByRole("button", { name: "Verify Pickup for Lee Sample" })).toBeNull();
+  sweep();
+});
+
+test.each([
+  ["before it's started", pickupCheck(null), t("startPickupCheck")],
+  ...["Blue", "Pink", "Green", "Orange", "Purple", "Yellow", "Teal"].map((color) => [`in ${color}`, pickupCheck({ color }), t("yesItMatches")] as const),
+  ["the other side confirmed", pickupCheck({ status: "passenger_confirmed", theyConfirmed: true }), t("yesItMatches")],
+  ["waiting for the driver", pickupCheck({ myRole: "rider", iConfirmed: true }), t("waitingForDriver")],
+  ["waiting for the rider", pickupCheck({ iConfirmed: true }), t("waitingForRider")],
+  ["that's verified, for the driver", pickupCheck({ status: "verified" }), t("pickupCheckOneRider")],
+  ["that's verified, for the rider", pickupCheck({ status: "verified", myRole: "rider" }), t("pickupVerified")],
+  ["that isn't needed", pickupCheck(null, { required: false }), t("pickupCheckNotNeeded")],
+  ["that ran out", pickupCheck({ status: "expired" }), t("startAgain")],
+] as const)("the pickup check %s", async (_name, answer, shows) => {
+  routes[CHECK] = () => ok({ pickupCheck: answer });
+  await home();
+  await go("/pass/check/d1");
+  await screen.findByText(shows);
+  sweep();
+});
+
+test("the pickup check with a new one in its place, and its button held", async () => {
+  routes[CHECK] = () => ok({ pickupCheck: pickupCheck() });
+  routes[`${CHECK}/confirm`] = refusal;
+  await home();
+  await go("/pass/check/d1");
+  await screen.findByRole("button", { name: t("yesItMatches") });
+  routes[CHECK] = () => ok({ pickupCheck: pickupCheck({ id: "c2", color: "Green", word: "Kite" }) });
+  await press(t("yesItMatches"));
+  await screen.findByText("Green Kite");
+  await screen.findByText("Not You.");
+  expect(screen.getByRole("button", { name: t("yesItMatches") })).toBeDisabled();
+  sweep();
+});
+
+test("the pickup check with a confirm that didn't go through", async () => {
+  routes[CHECK] = () => ok({ pickupCheck: pickupCheck() });
+  routes[`${CHECK}/confirm`] = offline;
+  await home();
+  await go("/pass/check/d1");
+  await screen.findByRole("button", { name: t("yesItMatches") });
+  await press(t("yesItMatches"));
+  await screen.findByText(t("confirmUnheard"));
+  sweep();
+});
+
+test("the pickup check with a refused confirm, then offline", async () => {
+  routes[CHECK] = () => ok({ pickupCheck: pickupCheck() });
+  routes[`${CHECK}/confirm`] = refusal;
+  await home();
+  await go("/pass/check/d1");
+  await screen.findByRole("button", { name: t("yesItMatches") });
+  await press(t("yesItMatches"));
+  await screen.findByText("Not You.");
+  sweep();
+  routes[CHECK] = offline;
+  await act(async () => void jest.advanceTimersByTime(3000));
+  await screen.findByText(t("youAreOffline"));
+  sweep();
+});
+
+test.each([
+  ["youAreOffline", offline, t("youAreOffline")],
+  ["notAvailable", unavailable, t("notAvailable")],
+  ["the server's refusal", refusal, "Not You."],
+] as const)("a pickup check that ends at %s", async (_name, failure, shows) => {
+  routes[CHECK] = failure;
+  await home();
+  await go("/pass/check/d1");
+  await screen.findByText(shows);
+  sweep();
+});
+
+test("a pass with Add to Apple Wallet, and refused", async () => {
+  routes["/api/v1/rides/r1/passes/Sam%20Sample/wallet-link"] = refusal;
+  await passScreen(() => ok(ridePasses([pass("Sam Sample")], {}, true)));
+  await screen.findByText(t("addToWallet"));
+  sweep();
+  await press("Add Sam Sample's Pass to Apple Wallet");
+  await screen.findByText("Not You.");
+  sweep();
+  // An address on another host is never opened.
+  routes["/api/v1/rides/r1/passes/Sam%20Sample/wallet-link"] = () => ok({ url: "https://example.test/pass", expiresAt: soon() });
+  await press("Add Sam Sample's Pass to Apple Wallet");
+  await screen.findByText(t("somethingWentWrong"));
+  sweep();
 });
 
 // ---- Trusted Adults ----

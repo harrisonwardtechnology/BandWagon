@@ -425,11 +425,11 @@ test.each([
   await waitFor(() => expect(announce.mock.calls).toEqual([[t(title)], [t(title)]]));
 });
 
-test("VoiceOver isn't interrupted for a screen that's only coming soon, or for no communities", async () => {
+test("VoiceOver isn't interrupted for no communities", async () => {
   const announce = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => {});
   await startWithNoCommunities();
   await go("/pass");
-  await screen.findByRole("header", { name: t("passComing") });
+  await screen.findByTestId("pass-scroll");
   expect(announce).not.toHaveBeenCalled();
 });
 
@@ -526,17 +526,6 @@ test("nothing from the dashboard is saved on the phone", async () => {
   await press("South Team");
   await screen.findByText("South Game");
   expect(secureStore.setItemAsync.mock.calls.map((call) => call[0])).toEqual(["bandwagon.lastCommunityId"]);
-});
-
-test.each([
-  ["/pass", "passComing", "passComingText"],
-] as const)("%s says what's coming and has nothing to press", async (path, title, text) => {
-  await loaded();
-  await go(path);
-  expect(await screen.findByRole("header", { name: t(title) })).toBeTruthy();
-  expect(screen.getByText(t(text))).toBeTruthy();
-  const inside = nodes(screen.getByTestId(`coming-${path.slice(1)}-scroll`) as unknown as Node);
-  expect(inside.filter((n) => ["button", "link"].includes(n.props.accessibilityRole) || n.props.onPress)).toEqual([]);
 });
 
 test("Account shows who is signed in, and Sign Out goes to Sign In", async () => {

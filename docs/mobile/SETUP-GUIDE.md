@@ -121,10 +121,19 @@ Do this bag after the Phase 0 pull request is merged.
 
 Once Claude says the Apple ID from Bag 4 is in the repo, later builds do not need your PC. On GitHub, open **Actions**, pick **Mobile Build**, and tap **Run Workflow**.
 
+## The Camera and a New Build
+
+Ride Pass uses the camera, and only a build made from the Phase 5 code has it. An older TestFlight build has no scanner, so run **Mobile Build** again and update the app.
+
+The first time a driver taps **Start Scanning**, iOS asks once: "BandWagon Uses the Camera to Scan a Rider's Pass at Pickup." Tap **Allow**. If you tapped **Don't Allow**, open **Settings**, **Privacy & Security**, **Camera** and turn on **BandWagon**. The app never asks for the microphone.
+
+The [Phase 5 Test Run](PHASE-5-TEST-RUN.md) tries it on two iPhones.
+
 ## Things Only Harrison Can Do Later
 
 - **The Apple Push Key.** Alerts need one more Apple key, made once by the Account Holder or an Admin. Do [Bag 1 of the Phase 4 Test Run](PHASE-4-TEST-RUN.md#bag-1-create-the-apple-push-key) to create it and save it in Bitwarden.
 - **Its Settings in Coolify.** Do [Bag 2 of the Phase 4 Test Run](PHASE-4-TEST-RUN.md#bag-2-turn-apple-push-on-in-staging). Bitwarden holds the downloaded file as the safe copy, and Coolify is the only place the key is used. Besides Bitwarden, it goes nowhere else. Never put it in the repo, in an issue or in a chat.
+- **The Apple Wallet Certificate.** **Add to Apple Wallet** needs its own certificate from Apple, made on your PC and renewed each year. Do [Bag 1 of the Phase 5 Test Run](PHASE-5-TEST-RUN.md#bag-1-turn-wallet-passes-on-in-staging). Its key goes in Bitwarden and Coolify and nowhere else. Everything but that button works without it.
 
 ## If Something Goes Sideways
 

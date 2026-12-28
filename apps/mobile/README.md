@@ -4,7 +4,7 @@
 
 The native iPhone app for BandWagon, for parents, kids and drivers. Community admin stays on the website.
 
-**Status:** Phase 4. You can sign in with a passkey or with a code sent by email or text. Signed in, there are five tabs. Home shows the next event, your next ride and your open requests, and you can switch communities. Account has your phones, passkeys, trusted adults, the Face ID lock, your data and account deletion, About and Sign Out. On Rides a family asks for a ride and accepts a driver's offer, and on its Drive view a driver offers seats. Tapping a ride opens it, with the ride day buttons and the exact addresses. On Alerts you turn alerts on for this iPhone, send a test, choose what you get and see recent alerts. Ride Pass says it's coming later. There are no screenshots yet, because the app has not run on a real iPhone.
+**Status:** Phase 5. You can sign in with a passkey or with a code sent by email or text. Signed in, there are five tabs. Home shows the next event, your next ride and your open requests, and you can switch communities. Account has your phones, passkeys, trusted adults, the Face ID lock, your data and account deletion, About and Sign Out. On Rides a family asks for a ride and accepts a driver's offer, and on its Drive view a driver offers seats. Tapping a ride opens it, with the ride day buttons and the exact addresses. On Alerts you turn alerts on for this iPhone, send a test, choose what you get and see recent alerts. On Pass a rider shows a pass, and a driver scans it, checks riders off or verifies a pickup. There are no screenshots yet, because the app has not run on a real iPhone.
 
 ## Where Things Are
 
@@ -21,6 +21,8 @@ The native iPhone app for BandWagon, for parents, kids and drivers. Community ad
 | `src/rides/` | The ride overview every ride screen shares, ride actions, one function for each ride route, and the words for times and statuses |
 | `src/components/rides/` | The pieces of the ride screens |
 | `src/alerts/` | The iPhone's alert permission, its Apple push token, and telling the server about both |
+| `src/pass/` | Ride passes: showing one, scanning, checking off, the two-sided pickup check and Apple Wallet |
+| `src/components/pass/` | The pieces of the pass screens |
 | `src/account/` | Loading and messages for the Account screens, and Download My Data |
 | `src/reporting/` | Problem reports and the cleaning done before one is sent |
 | `src/theme.ts` | A community's colors and the contrast check |
@@ -54,7 +56,10 @@ Packages with their own iPhone code, so a change to one needs a new build:
 | `react-native-passkeys` | The passkey sheet |
 | `@react-native-community/datetimepicker` | The pickup date and time picker |
 | `expo-notifications` | Alerts: iOS's permission, Apple's own token, and receiving |
+| `expo-camera` | The driver's scanner. It reads QR codes only, with no microphone |
 | Expo's own modules | Keychain, Face ID, files, sharing, device and app details |
+
+`expo-camera` also brings three packages into the lockfile for its web scanner: `barcode-detector`, `zxing-wasm` and `@types/emscripten`. None of them is in the iPhone app.
 
 ## App Attest
 
@@ -120,7 +125,7 @@ The server only takes `label` and `appVersion` about the phone, and the label is
 - **Routes.** `src/rides/api.ts` has one function for each ride and trusted adult route. A write takes the key and community from `run()`. `__tests__/rides-api.test.ts` fails when a path, method or field isn't in the saved API document.
 - **The Rides Tab.** The screens are in `src/app/(app)/rides/`. **My Rides** lists every event the server sends (tap one to ask for a ride to it), open requests and rides. A request's screen has **Accept** on each offer, and **Approve** and **Not This Time** when `needsApproval` is true. **Not This Time** asks first, because it can't be undone. A helped child's matched request that has no ride to show is listed with the rides. Tapping a ride here or in **Drive** opens it. `listedEvents()` in `src/home/dashboard.ts` puts the started events last, and they say so. Home's next event is only ever one that hasn't started.
 - **Driving.** **Drive** lists the rides you're driving that aren't over, then the community's open requests with their general pickup area. **Offer a Ride** opens a form with seats (it starts from your driver profile), an optional pickup time and a note. A request you've offered on says so, and changing that offer stays on the website. When `driver.ready` is false there are no requests or offers, only a card about finishing driver setup. Its button shows only for an `https` address on the server the app talks to. If the server refuses an offer as not allowed or not found, its words are shown and the overview is read again.
-- **Ride Day.** `ride/[id].tsx` shows one ride and a button for each of its `nextStatuses`, with the next step large. **Cancel Ride** and **Mark No-Show** ask first, and Cancel takes an optional reason, kept only until it's sent. Once the status changes, every one of these buttons waits a second, so a second tap can't press the next step, and VoiceOver says the new status. A driver whose pickup must be checked is told so from the start. After a refusal the server's words are shown until the ride's status changes, and the overview is read again. When **Picked Up** isn't allowed and `pickupVerificationRequired` is true, a button opens the Rides page of the website the build talks to. Pulling down reads the overview again.
+- **Ride Day.** `ride/[id].tsx` shows one ride and a button for each of its `nextStatuses`, with the next step large. **Cancel Ride** and **Mark No-Show** ask first, and Cancel takes an optional reason, kept only until it's sent. Once the status changes, every one of these buttons waits a second, so a second tap can't press the next step, and VoiceOver says the new status. A driver whose pickup must be checked is told so from the start. After a refusal the server's words are shown until the ride's status changes, and the overview is read again. When the ride is On My Way or Arrived and the server says it needs a pickup check this person may do, **Verify Pickup** opens it (see [Ride Pass](#ride-pass)). Where that isn't offered and **Picked Up** isn't allowed, a button opens the Rides page of the website the build talks to. Pulling down reads the overview again.
 - **Carpools.** **My Rides** ends with the community's upcoming carpools. The waitlist route refuses a carpool with open seats, so one with room offers an ask button, which opens the form going the same way (a direction the form doesn't know has to be chosen) and on the carpool's event when exactly one listed event has its title and start. When none or several do, the event has to be chosen. A row says when your family already rides in it. A full one offers **Join the Waitlist** for the person's own family only, never for a child they help, and nobody is chosen for them when there's more than one. A full one with `waitlistsEnabled` false only says it's full.
 - **Places in Line.** They're listed first. A waiting one shows the place and **Leave the Waitlist**, and an ended one says why. An offered one has **Take the Seat** and **No Thanks** until `standbyOfferExpiresAt` has passed by the phone's clock, which `useNow()` reads each time the list draws. It opts out of the React Compiler, which would otherwise keep the first answer. Leaving and passing ask first. `useWaitlistActions()` keeps a refusal with its card and reads the overview again.
 - **Who's Waiting.** The driver's ride screen lists the ride's `waitlist`, with nothing to press.
@@ -166,6 +171,25 @@ The screens are in `src/app/(app)/account/`, under the iPhone's own header with 
 - **The Build.** The plugin in `app.config.ts` adds one entitlement, `aps-environment`, set to `production`. There is no background mode.
 - **In Tests.** `test-support/notifications.ts` is a made-up iPhone: set its permission and token, hand over a new token, or have an alert arrive or be tapped.
 
+## Ride Pass
+
+The screens are in `src/app/(app)/pass/`. The server decides who may show a pass, who may scan it and what a refusal says: [Ride Passes](../../docs/API-V1.md#ride-passes).
+
+- **The Tab.** The riders the person drives now come first, under **Your Riders**, then the rides they can show a pass for. Someone who drives nothing sees only the passes.
+- **Showing a Pass.** `usePasses()` in `src/pass/usePasses.ts` reads `/passes` once, then `/passes/status` every 5 seconds until everyone is in. The code and its picture are in that hook's memory only. They're dropped when the screen loses focus, and on a lock, a sign-out or another community. A pass that's used, or whose ride is over, loses them too. When a status leaves out a rider the screen holds, `/passes` is read again once, and only that answer can say passes are off. An answer with no ride or no list counts as BandWagon not answering. The screen says when a pass isn't on yet: before On My Way, and until the server's `opensAt`, with that day and time.
+- **One Picture at a Time.** With two riders on a ride, only one card draws its picture, so the camera can't read the wrong one. The other has a button that shows it instead, and once the open rider is in, the next one opens.
+- **Interrupted.** Control Center or another app isn't leaving. While the app isn't active the hook gives the screen nothing to draw, lock on or off, and asks the server nothing. On coming back the held pass is drawn at once and read again. The Face ID lock is checked then too: after 60 seconds or more away the pass is dropped, and read afresh after the unlock. With the lock off, it's held for as long as iOS keeps the app.
+- **Offline.** A pass already held stays up, because the driver can still scan it, and the words say this screen won't turn.
+- **The Camera.** `askForCamera()` in `src/pass/camera.ts` is the only code that can make iOS ask, and a test fails if any other file could. Only **Start Scanning** calls it. The camera is on from that tap to the first code it reads. Turned off in Settings, the screen says so with **Open Settings**.
+- **Scanning.** `useScan()` in `src/pass/useScan.ts` sends what the camera read, once, and forgets it. It's never parsed, shown or opened. Nothing more is read until **Scan Next Rider**.
+- **The Answer.** Green, with the rider's name and how many are left, is only ever the server's `checked_in`. `already` has its own color. A refusal is a red **Stop** with the server's words and no name. No answer at all says the check-in isn't confirmed, with **Try Again**.
+- **Check Off.** Only for a rider who doesn't need a pass, and only after On My Way. It asks first, in the rider's own row, so the privacy cover is over the question too.
+- **The Pickup Check.** `usePickupCheckOffers()` in `src/pass/usePickupCheck.ts` asks the server about a ride that may need one. **Verify Pickup** shows only when the answer says the check is `required`, and on **Your Riders** only beside `riderPersonId`, the one rider it covers. `usePickupCheck()` reads the check every 3 seconds while it's open, and holds it through an interruption as a pass is. A confirm sends the ID of the check on screen, so a new one in its place has to be compared first, and its button is held for a second. **Pickup Verified** is only ever the server's `verified`.
+- **After a Lost Answer.** A confirm that fails reads the check again at once. The server's refusal stays up over what it says now. Once this side has confirmed or the pickup is verified, no failure is shown. A confirm that got no answer says it didn't go through once a read shows this side hasn't confirmed. An answer with no check in it counts as BandWagon not answering.
+- **Apple Wallet.** **Add to Apple Wallet** shows only when the server says `walletReady`. Each tap asks for a link that works once, for a minute, and `Linking.openURL()` hands it to Safari. The link has to be on the server the app talks to, or it isn't opened, so the server's public site address has to match the build's. It's never kept, logged or reported.
+- **Nothing Leaves.** `__tests__/strings.test.ts` holds these files to the same rule as ride data. Never pass a code, a link or a name to a route, a log or `report()`.
+- **Trying It.** The camera and Wallet need real iPhones. The [Phase 5 Test Run](../../docs/mobile/PHASE-5-TEST-RUN.md) goes through all of it.
+
 ## Face ID Lock and the Privacy Cover
 
 - **The setting.** Turning it on or off takes a successful Face ID. `src/session/lock.ts` keeps it in the Keychain.
@@ -186,11 +210,11 @@ The screens are in `src/app/(app)/account/`, under the iPhone's own header with 
 
 ## Accessibility
 
-`__tests__/accessibility.test.tsx` draws every screen and state and fails on a control with no label or role, a touch target under 44 points, a fixed or capped text size, or anything outside a scroll view. It also fails when a route file is added without being listed there. It also fails on text with no color of its own, or under 4.5 to 1 against what's behind it, and `__tests__/accessibility-dark.test.tsx` runs the whole sweep again in Dark Mode. It can't judge how VoiceOver sounds or how large text looks, which the [Phase 2](../../docs/mobile/PHASE-2-TEST-RUN.md) and [Phase 3](../../docs/mobile/PHASE-3-TEST-RUN.md) test runs check on a real iPhone.
+`__tests__/accessibility.test.tsx` draws every screen and state and fails on a control with no label or role, a touch target under 44 points, a fixed or capped text size, or anything outside a scroll view. It also fails when a route file is added without being listed there. It also fails on text with no color of its own, or under 4.5 to 1 against what's behind it, and `__tests__/accessibility-dark.test.tsx` runs the whole sweep again in Dark Mode. It can't judge how VoiceOver sounds or how large text looks, which the [Phase 2](../../docs/mobile/PHASE-2-TEST-RUN.md), [3](../../docs/mobile/PHASE-3-TEST-RUN.md), [4](../../docs/mobile/PHASE-4-TEST-RUN.md) and [5](../../docs/mobile/PHASE-5-TEST-RUN.md) test runs check on a real iPhone.
 
 ## Where Ride Data May Go
 
-Names, addresses and notes stay in memory. `__tests__/strings.test.ts` fails when a file under `src/rides/`, `src/components/rides/`, `src/components/trusted/`, `src/app/(app)/rides/` or either trusted adult screen imports the Keychain, files, AsyncStorage or problem reporting, or uses `console`. The one exception is `useFailureWords()`, which only reports a failure shown as "Something went wrong", by the screen's route.
+Names, addresses and notes stay in memory. `__tests__/strings.test.ts` fails when a file under `src/rides/`, `src/components/rides/`, `src/components/trusted/`, `src/app/(app)/rides/`, the alert and pass folders or either trusted adult screen imports the Keychain, files, AsyncStorage, the clipboard, the share sheet or problem reporting, or uses `console`. The one exception is `useFailureWords()`, which only reports a failure shown as "Something went wrong", by the screen's route.
 
 ## Which Server a Build Uses
 
@@ -220,7 +244,7 @@ node --experimental-strip-types -e "import('./src/lib/api-v1/openapi.ts').then(m
 There is no Mac in the loop. Builds run on Expo's build service and land in TestFlight.
 
 - **First build:** follow the [Setup Guide](../../docs/mobile/SETUP-GUIDE.md).
-- **Trying it on staging:** follow the [Phase 2 Test Run](../../docs/mobile/PHASE-2-TEST-RUN.md), then the [Phase 3 Test Run](../../docs/mobile/PHASE-3-TEST-RUN.md) for rides and the [Phase 4 Test Run](../../docs/mobile/PHASE-4-TEST-RUN.md) for alerts. All use a `staging` build, installed from TestFlight.
+- **Trying it on staging:** follow the [Phase 2 Test Run](../../docs/mobile/PHASE-2-TEST-RUN.md), then the [Phase 3 Test Run](../../docs/mobile/PHASE-3-TEST-RUN.md) for rides, the [Phase 4 Test Run](../../docs/mobile/PHASE-4-TEST-RUN.md) for alerts and the [Phase 5 Test Run](../../docs/mobile/PHASE-5-TEST-RUN.md) for Ride Pass. All use a `staging` build, installed from TestFlight.
 - **Every build after that:** on GitHub, open **Actions**, pick **Mobile Build**, then **Run Workflow**. Pick the `production` or `staging` profile.
 
 ## House Rules

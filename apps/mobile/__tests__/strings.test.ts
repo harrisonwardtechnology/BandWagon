@@ -106,6 +106,8 @@ const RIDE_FILES = [
   // An alert's Apple token, and what an alert says, are only ever in memory.
   ...["src/alerts", "src/components/alerts"].flatMap((dir) => screenFiles(join(root, dir))),
   join(root, "src/app/(app)/alerts.tsx"),
+  // A pass's code gets a rider checked in, so it's only ever in memory.
+  ...["src/pass", "src/components/pass", "src/app/(app)/pass"].flatMap((dir) => screenFiles(join(root, dir))),
   // Home shows a part of the same overview.
   join(root, "src/home/dashboard.ts"),
   join(root, "src/app/(app)/home.tsx"),
@@ -118,6 +120,9 @@ const BARRED = [
   /^expo-secure-store/,
   /^expo-file-system/,
   /async-storage/,
+  /clipboard/i,
+  /^expo-sharing/,
+  /^react-native-share/,
   /^src\/reporting\//,
   /^src\/session\/(keys|lock|freshInstall)$/,
   /^src\/auth\/code$/,
@@ -133,6 +138,9 @@ const BARRED = [
  */
 const ALLOWED = ["src/reporting/useFailureWords"];
 
+/** React Native's own ways out: the share sheet and its old clipboard. */
+const BARRED_NAMES = ["Share", "Clipboard"];
+
 /** What a file imports or logs that could keep or send ride data. */
 function leaks(path: string, source: string): string[] {
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -144,6 +152,11 @@ function leaks(path: string, source: string): string[] {
   const visit = (node: ts.Node) => {
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) {
       check((node.moduleSpecifier as ts.StringLiteral).text);
+      const named = ts.isImportDeclaration(node) ? node.importClause?.namedBindings : undefined;
+      if ((node.moduleSpecifier as ts.StringLiteral).text === "react-native" && named && ts.isNamedImports(named)) {
+        const names = named.elements.map(({ name, propertyName }) => (propertyName ?? name).text);
+        found.push(...names.filter((name) => BARRED_NAMES.includes(name)).map((name) => `react-native ${name}`));
+      }
     }
     if (ts.isCallExpression(node) && ["require", "import"].includes(node.expression.getText())) {
       const [name] = node.arguments;
@@ -165,6 +178,9 @@ test("the guard catches each way ride data could be kept or sent", () => {
         import * as SecureStore from "expo-secure-store";
         import { File } from "expo-file-system/legacy";
         import Storage from "@react-native-async-storage/async-storage";
+        import * as Clipboard from "expo-clipboard";
+        import * as Sharing from "expo-sharing";
+        import { Share as Sheet, View } from "react-native";
         import { report } from "../reporting/report";
         export { KEYS } from "../session/keys";
         const later = () => import("../account/export");
@@ -176,6 +192,9 @@ test("the guard catches each way ride data could be kept or sent", () => {
     "expo-secure-store",
     "expo-file-system/legacy",
     "@react-native-async-storage/async-storage",
+    "expo-clipboard",
+    "expo-sharing",
+    "react-native Share",
     "src/reporting/report",
     "src/session/keys",
     "src/account/export",
@@ -188,8 +207,50 @@ test("the guard catches each way ride data could be kept or sent", () => {
 test("no ride file can save, log or report ride data", () => {
   const names = RIDE_FILES.map((path) => relative(root, path));
   // So a folder that moves can't leave this passing on nothing.
-  for (const name of ["src/rides/store.ts", "src/components/rides/AddressReveal.tsx", "src/alerts/sync.ts", "src/components/alerts/RecentAlerts.tsx", "src/app/(app)/rides/ask.tsx"]) {
+  for (const name of [
+    "src/rides/store.ts",
+    "src/rides/useHold.ts",
+    "src/components/rides/AddressReveal.tsx",
+    "src/alerts/sync.ts",
+    "src/components/alerts/RecentAlerts.tsx",
+    "src/pass/api.ts",
+    "src/pass/camera.ts",
+    "src/pass/failureWords.ts",
+    "src/pass/rides.ts",
+    "src/pass/usePasses.ts",
+    "src/pass/usePickupCheck.ts",
+    "src/pass/useRiders.ts",
+    "src/pass/useScan.ts",
+    "src/pass/useWhileInFront.ts",
+    "src/pass/wallet.ts",
+    "src/components/pass/PassCard.tsx",
+    "src/components/pass/PassRideRow.tsx",
+    "src/components/pass/PickupPhrase.tsx",
+    "src/components/pass/RidersCard.tsx",
+    "src/components/pass/ScanResult.tsx",
+    "src/components/pass/VerifyPickup.tsx",
+    "src/app/(app)/pass/index.tsx",
+    "src/app/(app)/pass/scan.tsx",
+    "src/app/(app)/pass/check/[rideId].tsx",
+    "src/app/(app)/pass/show/[rideId].tsx",
+    "src/app/(app)/rides/ask.tsx",
+  ]) {
     expect(names).toContain(name);
   }
   expect(RIDE_FILES.flatMap((path) => leaks(path, readFileSync(path, "utf8")).map((leak) => `${relative(root, path)}: ${leak}`))).toEqual([]);
+});
+
+// ---- Asked in the Screen ----
+// These files have riders' names, so what they ask is part of the screen, with the
+// privacy cover over it, and never an iOS alert, which is a window of its own.
+
+/** Each way a file could put up an iOS alert: React Native's own, or confirm.ts, which wraps it. */
+const alerts = (source: string) => source.match(/\bAlert\b|\/confirm"|\bconfirmFirst\b/g) ?? [];
+
+test("no pass hook or part of a pass screen puts up an iOS alert", () => {
+  expect(alerts('import { Alert } from "react-native"; import { confirmFirst } from "../rides/confirm";')).toEqual(["Alert", "confirmFirst", '/confirm"']);
+  expect(alerts('import { confirmPickupCheck } from "./api";')).toEqual([]);
+  const files = ["src/pass", "src/components/pass"].flatMap((dir) => screenFiles(join(root, dir)));
+  expect(files.length).toBeGreaterThan(10);
+  expect(files.filter((path) => alerts(readFileSync(path, "utf8")).length).map((path) => relative(root, path))).toEqual([]);
 });

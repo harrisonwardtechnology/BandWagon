@@ -702,7 +702,7 @@ Wallet passes are off until these are done, in this order. The steps are for a W
   - Then delete the working folder, and any copy of the `.cer` files left in Downloads: `cd $HOME`, then `Remove-Item -Recurse -Force "$HOME\bandwagon-wallet"`.
   - Copy some other text, so the key is no longer on the clipboard.
 - [ ] **Try it on a real iPhone,** against staging.
-  - Add a pass from the app. This needs an app build with the Wallet button, which comes in Phase 5B.
+  - Add a pass from the app, with a build that has **Add to Apple Wallet**. [Bags 25 and 26 of the Phase 5 Test Run](mobile/PHASE-5-TEST-RUN.md#bag-25-add-a-pass-to-apple-wallet) go through it.
   - Have the ride's driver tap On My Way, then scan the pass from Wallet.
   - If the phone says the pass cannot be added, set `WALLET_SIGNATURE_DIGEST=sha1`, deploy and try again.
   - Write down which digest worked.

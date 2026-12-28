@@ -1,7 +1,8 @@
 // One button for each status the server says this person may set next, and no others.
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import type { RideOverview } from "../../api/types";
+import { useHold } from "../../rides/useHold";
 import { t, type StringKey } from "../../strings";
 import { Button, Field } from "../ui";
 import { confirmFirst } from "./confirm";
@@ -23,26 +24,6 @@ const MAX_REASON = 300;
 /** For the two that end the ride, with no taking them back in the app. */
 const askFirst = (title: StringKey, label: StringKey, send: () => Promise<unknown>) =>
   confirmFirst(title, "keepRide", label, () => void send());
-
-/** How long the buttons wait after a step: the next one is drawn where the last one was tapped. */
-const HOLD_MS = 1000;
-
-/**
- * True from the first draw of a new status until the hold is over, so a second tap
- * can't press a step nobody has read. A step that failed leaves the status, and so
- * holds nothing. It's a timer and not the clock: see src/rides/useNow.ts.
- */
-function useHold(status: Ride["status"]): boolean {
-  /** The status whose buttons may be pressed. */
-  const [settled, setSettled] = useState(status);
-  const holding = settled !== status;
-  useEffect(() => {
-    if (!holding) return;
-    const timer = setTimeout(() => setSettled(status), HOLD_MS);
-    return () => clearTimeout(timer);
-  }, [holding, status]);
-  return holding;
-}
 
 type OnStep = (toStatus: NextStatus, reason?: string) => Promise<boolean>;
 
@@ -74,6 +55,7 @@ type Props = {
 };
 
 export function RideDayButtons({ ride, busy, onStep }: Props) {
+  // The next step is drawn where the last one was tapped. A step that failed leaves the status, and so holds nothing.
   const wait = useHold(ride.status) || busy;
   const may = (status: NextStatus) => ride.nextStatuses.includes(status);
   return (

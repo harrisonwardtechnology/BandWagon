@@ -3,12 +3,13 @@
 import { router } from "expo-router";
 
 import type { RideOverview } from "../../api/types";
+import { isOver } from "../../rides/format";
 import { t } from "../../strings";
 import { Body } from "../ui";
 import { Heading } from "./Card";
 import { DriverSetupCard } from "./DriverSetupCard";
 import { OpenRequestRow } from "./OpenRequestRow";
-import { inOrder, isOver } from "./MyRides";
+import { inOrder } from "./MyRides";
 import { openRide, RideCard } from "./RideCard";
 
 export function Drive({ overview }: { overview: RideOverview }) {

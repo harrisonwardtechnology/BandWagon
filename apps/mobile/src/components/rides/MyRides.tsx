@@ -4,7 +4,7 @@ import { router } from "expo-router";
 
 import type { RideOverview } from "../../api/types";
 import { isWaiting, listedEvents } from "../../home/dashboard";
-import { rideInstant } from "../../rides/format";
+import { isOver, rideInstant } from "../../rides/format";
 import { useNow } from "../../rides/useNow";
 import { useWaitlistActions } from "../../rides/useWaitlistActions";
 import { t } from "../../strings";
@@ -18,10 +18,6 @@ import { StandbyOffer } from "./StandbyOffer";
 import { WaitlistCard } from "./WaitlistCard";
 
 type Ride = RideOverview["rides"][number];
-
-const OVER: Ride["status"][] = ["completed", "cancelled", "no_show"];
-
-export const isOver = (ride: Ride) => OVER.includes(ride.status);
 
 /** What's still to come, the soonest first, then what's over, the newest first. */
 export function inOrder(rides: Ride[]): Ride[] {

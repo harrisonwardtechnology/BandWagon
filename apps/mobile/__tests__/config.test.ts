@@ -46,6 +46,16 @@ test("alerts are set up for Apple's own service, with nothing running in the bac
   expect(expo.ios?.infoPlist).not.toHaveProperty("UIBackgroundModes");
 });
 
+test("the camera has its own words, and the microphone is never asked for", () => {
+  const plugin = expo.plugins?.find((one) => [one].flat()[0] === "expo-camera");
+  // Left out, the plugin adds words for a microphone. Only false keeps them out.
+  expect(plugin).toEqual([
+    "expo-camera",
+    { cameraPermission: "BandWagon Uses the Camera to Scan a Rider's Pass at Pickup.", microphonePermission: false, recordAudioAndroid: false },
+  ]);
+  expect(expo.ios?.infoPlist).not.toHaveProperty("NSMicrophoneUsageDescription");
+});
+
 test("each build profile names its own server", () => {
   expect(eas.build.preview.env.EXPO_PUBLIC_API_BASE_URL).toBe("https://staging.bandwagon.club");
   expect(eas.build.production.env.EXPO_PUBLIC_API_BASE_URL).toBe("https://bandwagon.club");
@@ -100,6 +110,7 @@ test("every package added since the template is pinned exactly", () => {
       "@react-native-community/datetimepicker",
       "@types/node",
       "expo-application",
+      "expo-camera",
       "expo-device",
       "expo-file-system",
       "expo-local-authentication",

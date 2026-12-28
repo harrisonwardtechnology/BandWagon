@@ -6,19 +6,16 @@ import { apiBaseUrl } from "../config";
 import { t, type StringKey } from "../strings";
 import { Body, Busy, Button, Screen, Title, WebLink } from "./ui";
 
-export type StateKind = "offline" | "unavailable" | "empty" | "comingSoon";
+export type StateKind = "offline" | "unavailable" | "empty";
 
 type Props = {
   kind: StateKind;
   onRetry?: () => void;
-  /** What is coming, for `comingSoon`. */
-  title?: string;
-  message?: string;
   /** Asking again now. Shows a spinner and holds the button. */
   busy?: boolean;
 };
 
-const TITLES: Partial<Record<StateKind, StringKey>> = {
+const TITLES: Record<StateKind, StringKey> = {
   offline: "youAreOffline",
   unavailable: "notAvailable",
   empty: "noCommunities",
@@ -29,18 +26,16 @@ const TITLES: Partial<Record<StateKind, StringKey>> = {
  * communities. A problem is read out by VoiceOver when it appears, and again when
  * asking again ends the same way.
  */
-export function StateMessage({ kind, onRetry, title, message, busy = false }: Props) {
-  const key = TITLES[kind];
-  const heading = title ?? (key ? t(key) : null);
-  const text = message ?? (kind === "empty" ? t("noCommunitiesText") : null);
+export function StateMessage({ kind, onRetry, busy = false }: Props) {
+  const heading = t(TITLES[kind]);
   const problem = (kind === "offline" || kind === "unavailable") && !busy ? heading : null;
   useEffect(() => {
     if (problem) AccessibilityInfo.announceForAccessibility(problem);
   }, [problem]);
   return (
     <View style={styles.message}>
-      {heading ? <Title>{heading}</Title> : null}
-      {text ? <Body>{text}</Body> : null}
+      <Title>{heading}</Title>
+      {kind === "empty" ? <Body>{t("noCommunitiesText")}</Body> : null}
       {kind === "empty" ? <WebLink label={t("openWebsite")} url={apiBaseUrl()} /> : null}
       <Busy busy={busy} />
       {onRetry ? (
