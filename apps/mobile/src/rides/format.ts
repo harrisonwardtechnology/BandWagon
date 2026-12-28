@@ -28,6 +28,11 @@ const STATUSES: Record<Status, StringKey> = {
 
 type Entry = RideOverview["waitlists"][number];
 
+const OVER: Status[] = ["completed", "cancelled", "no_show"];
+
+/** For a ride, wherever its status came from. */
+export const isOver = ({ status }: { status: Status }) => OVER.includes(status);
+
 const WAITLIST_STATUSES: Record<Entry["status"], StringKey> = {
   waiting: "waitlistWaiting",
   offered: "waitlistOffered",

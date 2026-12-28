@@ -10,7 +10,7 @@ import { clearPending } from "../src/auth/code";
 import { endOffer } from "../src/auth/offer";
 import { t } from "../src/strings";
 import { contrastRatio } from "../src/theme";
-import { carpool, event, openRequest, overview, place, request, ride } from "../test-support/rides";
+import { carpool, event, openRequest, overview, pass, passesStatus, place, request, ride, ridePasses, usedPass } from "../test-support/rides";
 import { iphone } from "../test-support/notifications";
 import { flat, nodes, type Node } from "../test-support/tree";
 
@@ -259,7 +259,8 @@ test("every route file is one the sweep knows about", () => {
       "(app)/account/trusted-adults.tsx",
       "(app)/alerts.tsx",
       "(app)/home.tsx",
-      "(app)/pass.tsx",
+      "(app)/pass/index.tsx",
+      "(app)/pass/show/[rideId].tsx",
       "(app)/rides/ask.tsx",
       "(app)/rides/index.tsx",
       "(app)/rides/offer/[id].tsx",
@@ -362,7 +363,7 @@ test("each tab and the community sheet", async () => {
   await press(t("cancel"));
   for (const [path, title] of [
     ["/rides", "upcomingEvents"],
-    ["/pass", "passComing"],
+    ["/pass", "passesTitle"],
     ["/alerts", "alertsIntroTitle"],
     ["/account", "tabAccount"],
   ] as const) {
@@ -979,6 +980,64 @@ test("the ride screens while they're still loading", async () => {
     sweep();
   }
   await app.unmount();
+});
+
+// ---- Ride Pass ----
+
+async function passScreen(answer: () => Reply) {
+  routes["/api/v1/rides/r1/passes"] = answer;
+  await home();
+  await go("/pass/show/r1");
+  await screen.findByTestId("pass-show-scroll");
+}
+
+test("Pass with no rides to show one for, and with no community", async () => {
+  await ridesTab(overview());
+  await go("/pass");
+  await screen.findByText(t("noPasses"));
+  sweep();
+  await screen.unmount();
+  routes["/api/v1/session"] = session([]);
+  await renderRouter("./src/app");
+  await header(t("noCommunities"));
+  await go("/pass");
+  await screen.findByTestId("pass-scroll");
+  sweep();
+});
+
+test.each([
+  ["to scan, beside one that's used", ridePasses([pass("Sam Sample"), usedPass("Pat Sample")]), "passHow"],
+  ["before the driver is on the way", ridePasses([pass("Sam Sample")], { status: "confirmed" }), "passNotYet"],
+  ["once its ride is over", ridePasses([pass("Sam Sample", { code: null, qr: null })], { status: "completed" }), "passRideOver"],
+  ["where passes are off", ridePasses([]), "passesOff"],
+] as const)("a pass %s", async (_name, answer, shows) => {
+  await passScreen(() => ok(answer));
+  await screen.findByText(t(shows));
+  sweep();
+});
+
+test("a pass whose status can't be asked for offline", async () => {
+  const answer = ridePasses([pass("Sam Sample")]);
+  routes["/api/v1/rides/r1/passes/status"] = offline;
+  await passScreen(() => ok(answer));
+  await screen.findByText(t("passHow"));
+  await act(async () => void jest.advanceTimersByTime(5000));
+  await screen.findByText(t("youAreOffline"));
+  sweep();
+  routes["/api/v1/rides/r1/passes/status"] = () => ok(passesStatus(ridePasses([usedPass("Sam Sample")])));
+  await act(async () => void jest.advanceTimersByTime(5000));
+  await screen.findByText(t("passCheckedIn"));
+  sweep();
+});
+
+test.each([
+  ["youAreOffline", offline, t("youAreOffline")],
+  ["notAvailable", unavailable, t("notAvailable")],
+  ["the server's refusal", refusal, "Not You."],
+] as const)("a pass that ends at %s", async (_name, failure, shows) => {
+  await passScreen(failure);
+  await screen.findByText(shows);
+  sweep();
 });
 
 // ---- Trusted Adults ----

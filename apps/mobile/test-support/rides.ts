@@ -1,5 +1,5 @@
-// Made-up ride overviews, typed like the server's answer so a test can't drift from it.
-import type { RideOverview } from "../src/api/types";
+// Made-up ride overviews and ride passes, typed like the server's answer so a test can't drift from it.
+import type { RideOverview, RidePassesResponse, RidePassesStatusResponse } from "../src/api/types";
 
 export type Part<K extends "people" | "events" | "requests" | "rides" | "openRequests"> = RideOverview[K][number];
 
@@ -116,4 +116,47 @@ export const place = (id: string, more: Partial<RideOverview["waitlists"][number
   endReason: null,
   standbyOfferExpiresAt: null,
   ...more,
+});
+
+type Pass = RidePassesResponse["passes"][number];
+
+/** A pass that can be scanned. Its code and picture hold `name`, so a test can look for them anywhere. */
+export const pass = (name: string, more: Partial<Pass> = {}): Pass => ({
+  personId: name,
+  name,
+  code: `https://bandwagon.club/app/rides/scan#p=code-${name.replace(/ /g, "-")}`,
+  qr: `data:image/png;base64,picture-${name.replace(/ /g, "-")}`,
+  checkedInAt: null,
+  ...more,
+});
+
+/** One that was used, which has no code or picture left. */
+export const usedPass = (name: string): Pass => pass(name, { code: null, qr: null, checkedInAt: "2027-01-05T18:00:00.000Z" });
+
+/** What GET /api/v1/rides/{id}/passes answers. */
+export const ridePasses = (
+  passes: Pass[],
+  ride: Partial<RidePassesResponse["ride"]> = {},
+  walletReady = false,
+): RidePassesResponse => ({
+  ride: {
+    id: "r1",
+    status: "driver_en_route",
+    title: "Away Game",
+    pickupAt: "2027-01-05T18:00:00.000Z",
+    eventStartsAt: null,
+    eventAllDay: false,
+    driverName: "Dana Driver",
+    vehicle: "Blue Test Van",
+    opensAt: "2027-01-05T12:00:00.000Z",
+    ...ride,
+  },
+  passes,
+  walletReady,
+});
+
+/** What GET /api/v1/rides/{id}/passes/status answers when that is what's true. */
+export const passesStatus = ({ ride, passes }: RidePassesResponse): RidePassesStatusResponse => ({
+  ride: { id: ride.id, status: ride.status },
+  passes: passes.map(({ personId, checkedInAt }) => ({ personId, checkedInAt })),
 });
