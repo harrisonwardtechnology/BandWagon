@@ -1,6 +1,7 @@
 // The two-sided pickup check for one ride. Both phones show the same color, word and
 // icon, and each side says they match. Only the server's own answer says a pickup is
-// verified. It's held here and nowhere else, while the screen and the app are in front.
+// verified. It's held here and nowhere else, until the screen is left. While the app is
+// interrupted it's held and not drawn, since a phone with no signal couldn't read it again.
 // Draw the screen that calls usePickupCheck() only while signed in and afresh for each
 // community and ride, which is what drops it on a lock, a sign-out and a switch.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -77,7 +78,9 @@ function withFailedTap(before: Shown, error: unknown): Shown {
 
 export function usePickupCheck(rideId: string) {
   const { communityId } = useSession();
-  const [{ held, state, words }, setShown] = useState(NOTHING);
+  const [shown, setShown] = useState(NOTHING);
+  const [away, setAway] = useState(false);
+  const { held, state, words } = away ? NOTHING : shown;
   const [busy, setBusy] = useState(false);
   /** Goes up with each request and on leaving, so an answer for before is dropped. */
   const latest = useRef(0);
@@ -152,18 +155,22 @@ export function usePickupCheck(rideId: string) {
 
   const enter = useCallback(() => {
     inFront.current = true;
+    // Away long enough to lock.
+    if (!sessionUsable()) setShown(NOTHING);
+    setAway(false);
     void refresh();
   }, [refresh]);
-  const leave = useCallback(() => {
+  const leave = useCallback((interrupted: boolean) => {
     inFront.current = false;
     latest.current += 1;
     out.current = null;
     setBusy(false);
-    setShown(NOTHING);
+    setAway(interrupted);
+    if (!interrupted) setShown(NOTHING);
   }, []);
   useWhileInFront(enter, leave);
 
-  // Leaving empties `held`, so that stops this too.
+  // Leaving empties `held`, and so does being away, so that stops this too.
   const watching = held !== null && !settled(held.check);
   useEffect(() => {
     if (!watching) return;

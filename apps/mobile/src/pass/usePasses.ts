@@ -1,8 +1,10 @@
-// The passes for one ride, held here and nowhere else, and only while the screen and
-// the app are in front. Whoever holds a code can be checked in with it, so leaving
-// drops it, and an answer that comes too late is dropped too. Draw the screen that
-// calls this only while signed in and afresh for each community and ride, which is
-// what drops it on a lock, a sign-out and a community switch.
+// The passes for one ride, held here and nowhere else, and only until the screen is
+// left. Whoever holds a code can be checked in with it, so leaving drops it, and an
+// answer that comes too late is dropped too. An interruption, such as Control Center,
+// isn't leaving: nothing is given out to draw meanwhile, but the pass is held, since a
+// phone with no signal couldn't read it again. Draw the screen that calls this only
+// while signed in and afresh for each community and ride, which is what drops it on a
+// lock, a sign-out and a community switch.
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
@@ -22,6 +24,9 @@ export type PassesState = "loading" | "ready" | "offline" | "unavailable" | "ref
 type Shown = { held: RidePassesResponse | null; state: PassesState; words: string | null };
 
 const NOTHING: Shown = { held: null, state: "loading", words: null };
+
+/** Another app, the app switcher or one of iOS's own sheets is in front. */
+const isAway = (state: string | null | undefined) => state === "inactive" || state === "background";
 
 /** Whether a pass can still be used: somebody isn't in yet, and the ride isn't over. */
 export const passesLeft = ({ ride, passes }: RidePassesStatusResponse) =>
@@ -54,7 +59,10 @@ function withFailure(before: Shown, error: unknown): Shown {
 
 export function usePasses(rideId: string) {
   const { communityId } = useSession();
-  const [{ held, state, words }, setShown] = useState(NOTHING);
+  const [shown, setShown] = useState(NOTHING);
+  const [away, setAway] = useState(false);
+  // Nothing to draw while away, so the app switcher's picture never has a code under the cover.
+  const { held, state, words } = away ? NOTHING : shown;
   /** Goes up with each request and on leaving, so an answer for before is dropped. */
   const latest = useRef(0);
   const asking = useRef(false);
@@ -107,31 +115,37 @@ export function usePasses(rideId: string) {
 
   useFocusEffect(
     useCallback(() => {
-      let away = false;
-      const leave = () => {
+      /** What's still out is for before. */
+      const stop = () => {
         latest.current += 1;
         asking.current = false;
-        setShown(NOTHING);
       };
-      // With the lock on or off, so the app switcher's picture never has a code.
+      // Another community can be opened while the app is away.
+      let gone = isAway(AppState.currentState);
+      setAway(gone);
       const subscription = AppState.addEventListener("change", (next) => {
         if (next !== "active") {
-          away = true;
-          leave();
-        } else if (away) {
-          away = false;
+          gone = true;
+          stop();
+          setAway(true);
+        } else if (gone) {
+          gone = false;
+          // Away long enough to lock. The session hears of it first.
+          if (!sessionUsable()) setShown(NOTHING);
+          setAway(false);
           void refresh();
         }
       });
-      void refresh();
+      if (!gone) void refresh();
       return () => {
         subscription.remove();
-        leave();
+        stop();
+        setShown(NOTHING);
       };
     }, [refresh]),
   );
 
-  // Leaving empties `held`, so that stops this too.
+  // Leaving empties `held`, and so does being away, so that stops this too.
   const watching = held !== null && passesLeft(held);
   useEffect(() => {
     if (!watching) return;

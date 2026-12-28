@@ -845,6 +845,44 @@ describe("the phrase is gone, and the reads stop,", () => {
     expect(reads()).toBe(2);
   });
 
+  test.each(["inactive", "background"])("and with the app %s it's kept for coming back offline, where it can't be read", async (state) => {
+    await open();
+    await shown().findByLabelText("Blue Rocket");
+    answers[`GET ${CHECK}`] = offline;
+    await appState(state);
+    phraseGone();
+    await nothingMore();
+    await appState("active");
+    expect(shown().getByLabelText("Blue Rocket")).toBeTruthy();
+    expect(shown().getByText(t("youAreOffline"))).toBeTruthy();
+    expect(shown().queryByRole("button", { name: t("tryAgain") })).toBeNull();
+    answers = {};
+    check = pickupCheck({ id: "c2", color: "Green", word: "Kite" });
+    await wait();
+    expect(shown().getByLabelText("Green Kite")).toBeTruthy();
+    phraseGone();
+  });
+
+  test("and leaving the screen while the app is away, or a lock on coming back, keeps none", async () => {
+    mockStore.set("bandwagon.faceIdLock", "on");
+    await open();
+    await shown().findByLabelText("Blue Rocket");
+    answers[`GET ${CHECK}`] = offline;
+    await lockAndUnlock(listeners, async () => phraseGone());
+    expect(await shown().findByRole("header", { name: t("youAreOffline") })).toBeTruthy();
+    phraseGone();
+    answers = {};
+    await press(t("tryAgain"));
+    await shown().findByLabelText("Blue Rocket");
+    answers[`GET ${CHECK}`] = offline;
+    await appState("inactive");
+    await go("/alerts");
+    await appState("active");
+    await go("/pass/check/r1");
+    expect(await shown().findByRole("header", { name: t("youAreOffline") })).toBeTruthy();
+    phraseGone();
+  });
+
   test("when the app locks, even with an answer still to come", async () => {
     mockStore.set("bandwagon.faceIdLock", "on");
     await open();

@@ -565,27 +565,135 @@ describe("watching for the check-in", () => {
   });
 });
 
-describe("the code and picture are gone, and the watching stops,", () => {
-  const nothingMore = async () => {
-    const before = sent.filter(({ path }) => path.startsWith(PASSES)).length;
-    await wait();
-    await wait();
-    expect(sent.filter(({ path }) => path.startsWith(PASSES))).toHaveLength(before);
-  };
+const nothingMore = async () => {
+  const before = sent.filter(({ path }) => path.startsWith(PASSES)).length;
+  await wait();
+  await wait();
+  expect(sent.filter(({ path }) => path.startsWith(PASSES))).toHaveLength(before);
+};
 
-  test.each(["inactive", "background"])("when the app becomes %s, and it's read again on coming back", async (state) => {
+describe("an interruption", () => {
+  // The library's own made-up AppState has a function here, so jest can't replace it.
+  const current = Object.getOwnPropertyDescriptor(AppState, "currentState")!;
+  afterEach(() => void Object.defineProperty(AppState, "currentState", current));
+  const notAnswering = refused("unavailable", "Not open.");
+
+  test.each(["inactive", "background"])("with the app %s draws no code or picture and asks nothing, then the pass is back at once and read once", async (state) => {
     await open();
     await picture();
     await appState(state);
     expect(screen.getByTestId("privacy-cover")).toBeTruthy();
     passGone();
     await nothingMore();
+    const finish = later(PASSES);
     await appState("active");
-    expect(await picture()).toBeTruthy();
+    // Before the read is answered.
+    expect(shown().getByLabelText(SAM)).toBeTruthy();
     expect(reads(PASSES)).toBe(2);
+    passes = ridePasses([pass("Sam Sample", { qr: "data:image/png;base64,picture-new" })]);
+    await finish(ok(passes));
+    expect((await picture()).props.source).toMatchObject({ uri: "data:image/png;base64,picture-new" });
     await wait();
     expect(reads(STATUS)).toBe(1);
+    expect(reads(PASSES)).toBe(2);
   });
+
+  test.each([
+    ["inactive", "offline", offline, "youAreOffline"],
+    ["background", "offline", offline, "youAreOffline"],
+    ["inactive", "not answering", notAnswering, "notAvailable"],
+  ] as const)("with the app %s keeps the same pass up on coming back %s, says so and goes on asking", async (state, _name, failure, words) => {
+    await open();
+    await picture();
+    answers[PASSES] = answers[STATUS] = failure;
+    await appState(state);
+    passGone();
+    await appState("active");
+    expect((await picture()).props.source).toMatchObject({ uri: "data:image/png;base64,picture-Sam-Sample" });
+    expect(shown().getByText(t(words))).toBeTruthy();
+    expect(shown().getByText("Your driver can still scan this pass.")).toBeTruthy();
+    expect(shown().queryByRole("button", { name: t("tryAgain") })).toBeNull();
+    await appState(state);
+    passGone();
+    await appState("active");
+    expect(await picture()).toBeTruthy();
+    answers = {};
+    passes = ridePasses([usedPass("Sam Sample")]);
+    await wait();
+    expect(shown().getByText("You're Checked In")).toBeTruthy();
+    passGone();
+  });
+
+  test("ends with the server's words and no pass when it refuses the read on coming back", async () => {
+    await open();
+    await picture();
+    await appState("inactive");
+    answers[PASSES] = refused("not_found", "We Can't Find That Ride");
+    await appState("active");
+    expect(shown().getByText("We Can't Find That Ride")).toBeTruthy();
+    passGone();
+    await nothingMore();
+  });
+
+  test("long enough to lock drops the pass, and only a new read after the unlock brings it back", async () => {
+    mockStore.set("bandwagon.faceIdLock", "on");
+    await open();
+    await picture();
+    answers[PASSES] = offline;
+    await lockAndUnlock(listeners, async () => {
+      passGone();
+      await nothingMore();
+    });
+    expect(await shown().findByRole("header", { name: t("youAreOffline") })).toBeTruthy();
+    passGone();
+    answers = {};
+    await fireEvent.press(shown().getByRole("button", { name: t("tryAgain") }));
+    expect(await picture()).toBeTruthy();
+  });
+
+  test("with a sign-out in it leaves no pass", async () => {
+    await open();
+    await picture();
+    await appState("background");
+    await act(async () => mockSession.signOut());
+    passGone();
+    await appState("active");
+    await screen.findByRole("button", { name: t("passkeyButton") });
+    passGone();
+    await nothingMore();
+  });
+
+  test("with a change of community in it leaves no pass, and the new one is asked only on coming back", async () => {
+    await open();
+    await picture();
+    await appState("background");
+    Object.defineProperty(AppState, "currentState", { ...current, value: "background" });
+    await act(async () => mockSession.pickCommunity("south"));
+    passGone();
+    expect(reads(PASSES)).toBe(1);
+    answers[PASSES] = refused("not_found", "We Can't Find That Ride");
+    await appState("active");
+    expect(shown().getByText("We Can't Find That Ride")).toBeTruthy();
+    passGone();
+    expect(sent.filter(({ path }) => path === PASSES).map((call) => call.community)).toEqual(["north", "south"]);
+  });
+
+  test("in which the screen is left leaves no pass", async () => {
+    await open();
+    await picture();
+    await appState("background");
+    await go("/alerts");
+    await appState("active");
+    passGone();
+    await nothingMore();
+    answers[PASSES] = offline;
+    await go("/pass/show/r1");
+    expect(await shown().findByRole("header", { name: t("youAreOffline") })).toBeTruthy();
+    passGone();
+  });
+});
+
+describe("the code and picture are gone, and the watching stops,", () => {
 
   test("when another tab is opened, and it's read again on coming back", async () => {
     await open();
