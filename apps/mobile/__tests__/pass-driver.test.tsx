@@ -243,6 +243,8 @@ describe("Your Riders", () => {
   test.each([
     ["no rides", {}],
     ["rides that aren't a list", { rides: {} }],
+    ["a ride with no riders", { rides: [drive([rider("Sam Sample")]), { ...drive([]), rideId: "d2", riders: undefined }] }],
+    ["a ride that's nothing", { rides: [null] }],
     ["nothing", null],
   ])("answered with %s says BandWagon isn't answering, and Try Again reads it", async (_name, body) => {
     answers[RIDERS] = () => ok(body);
@@ -639,7 +641,12 @@ describe("Check Off", () => {
   const QUESTION = "Check Off Sam Sample?";
   const tapCheckOff = async (name = "Sam Sample") => fireEvent.press(await tab().findByRole("button", { name: `Check Off ${name}` }));
   const yes = () => tab().getByRole("button", { name: "Yes, Check Off" });
-  const sayYes = () => fireEvent.press(yes());
+  const wait = (ms: number) => act(async () => void jest.advanceTimersByTime(ms));
+  /** Once the button can be pressed. */
+  const sayYes = async () => {
+    await wait(1000);
+    await fireEvent.press(yes());
+  };
 
   test("is offered only for a rider who isn't in and doesn't need a pass", async () => {
     await openTab();
@@ -678,11 +685,14 @@ describe("Check Off", () => {
     const finish = later(CHECK_OFF);
     await openTab();
     await tapCheckOff();
+    await wait(1000);
     const button = yes();
     // Both before anything is drawn again.
+    const { onClick } = button.props as { onClick(event: object): void };
+    const touch = { currentTarget: button, target: button, nativeEvent: {} };
     await act(async () => {
-      void fireEvent.press(button);
-      void fireEvent.press(button);
+      onClick(touch);
+      onClick(touch);
     });
     expect(tab().queryByText(QUESTION)).toBeNull();
     expect(tab().getByRole("button", { name: "Check Off Sam Sample" }).props.accessibilityState).toEqual({ disabled: true });
@@ -694,6 +704,49 @@ describe("Check Off", () => {
     await fireEvent.press(tab().getByRole("button", { name: t("backToRiders") }));
     expect(tab().getByText(t("riderCheckedIn"))).toBeTruthy();
     expect(tab().queryByRole("button", { name: /^Check Off/ })).toBeNull();
+  });
+
+  test("holds Yes for a second, so the second tap of a double tap on Check Off sends nothing", async () => {
+    await openTab();
+    await tapCheckOff();
+    expect(yes()).toBeDisabled();
+    await fireEvent.press(yes());
+    await wait(999);
+    await fireEvent.press(yes());
+    expect(to(CHECK_OFF)).toHaveLength(0);
+    expect(tab().getByText(QUESTION)).toBeTruthy();
+    await wait(1);
+    expect(yes()).toBeEnabled();
+    await fireEvent.press(yes());
+    expect(to(CHECK_OFF)).toHaveLength(1);
+  });
+
+  test("holds Yes again for a second rider, and never Not Now", async () => {
+    drives = [drive([rider("Sam Sample"), rider("Lee Sample")])];
+    await openTab();
+    await tapCheckOff();
+    await wait(1000);
+    await tapCheckOff("Lee Sample");
+    expect(yes()).toBeDisabled();
+    await fireEvent.press(yes());
+    expect(sent.filter(({ method }) => method === "POST")).toEqual([]);
+    const notNow = tab().getByRole("button", { name: "Not Now" });
+    expect(notNow).toBeEnabled();
+    await fireEvent.press(notNow);
+    expect(tab().queryByText("Check Off Lee Sample?")).toBeNull();
+  });
+
+  test("holds Yes again when the same rider is asked about right after Not Now", async () => {
+    await openTab();
+    await tapCheckOff();
+    await wait(1000);
+    await fireEvent.press(tab().getByRole("button", { name: "Not Now" }));
+    await tapCheckOff();
+    expect(yes()).toBeDisabled();
+    await fireEvent.press(yes());
+    expect(to(CHECK_OFF)).toHaveLength(0);
+    await sayYes();
+    expect(to(CHECK_OFF)).toHaveLength(1);
   });
 
   test("the server refuses turns red with its words and no name", async () => {

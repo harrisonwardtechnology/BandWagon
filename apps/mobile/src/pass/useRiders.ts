@@ -41,9 +41,9 @@ export function useRiders() {
     setShown((before) => (before.rides ? before : NOTHING));
     try {
       const answer: Partial<RidePassRidersResponse> | null = await getRiders(communityId);
-      // One without the list is no answer.
-      if (!Array.isArray(answer?.rides)) throw notAnswering();
-      const { rides: listed } = answer;
+      const listed = answer?.rides;
+      // One without the list, or with a ride that has no riders list, is no answer.
+      if (!Array.isArray(listed) || !listed.every((ride) => Array.isArray(ride?.riders))) throw notAnswering();
       if (mayShow()) setShown({ rides: listed, state: "ready" });
     } catch (error) {
       if (mayShow()) setShown((before) => withFailure(before, error));

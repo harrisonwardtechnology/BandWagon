@@ -26,6 +26,8 @@ type Props = {
   busy: boolean;
   /** The rider on this ride whose row is asking, if one is. */
   askingAbout: string | null;
+  /** The question has only just appeared, so Yes can't be pressed yet. */
+  justAsked: boolean;
   /** A tap on Check Off, which only asks. */
   onAsk: (personId: string) => void;
   onNotNow: () => void;
@@ -34,7 +36,7 @@ type Props = {
 };
 
 /** In place of the rider's name and button. Read out by VoiceOver, as an alert would be. */
-function CheckOffQuestion({ name, onYes, onNotNow }: { name: string; onYes: () => void; onNotNow: () => void }) {
+function CheckOffQuestion({ name, hold, onYes, onNotNow }: { name: string; hold: boolean; onYes: () => void; onNotNow: () => void }) {
   const colors = useColors();
   const question = t("checkOffTitle").replace("{name}", () => name);
   const words = `${question} ${t("checkOffText")}`;
@@ -45,13 +47,13 @@ function CheckOffQuestion({ name, onYes, onNotNow }: { name: string; onYes: () =
     <>
       <Text style={[styles.name, { color: colors.title }]}>{question}</Text>
       <Text style={[styles.standing, { color: colors.body }]}>{t("checkOffText")}</Text>
-      <Button label={t("yesCheckOff")} onPress={onYes} />
+      <Button label={t("yesCheckOff")} onPress={onYes} disabled={hold} />
       <Button label={t("notNow")} onPress={onNotNow} plain />
     </>
   );
 }
 
-export function RidersCard({ ride, coveredRider, busy, askingAbout, onAsk, onNotNow, onCheckOff }: Props) {
+export function RidersCard({ ride, coveredRider, busy, askingAbout, justAsked, onAsk, onNotNow, onCheckOff }: Props) {
   const colors = useColors();
   const { rideId, status, title, pickupAt, eventStartsAt, eventAllDay, riders } = ride;
   // The server checks nobody in before On My Way.
@@ -65,7 +67,7 @@ export function RidersCard({ ride, coveredRider, busy, askingAbout, onAsk, onNot
       {riders.map((rider) => (
         <View key={rider.personId} style={styles.rider}>
           {canCheckOff(rider) && rider.personId === askingAbout ? (
-            <CheckOffQuestion name={rider.name} onYes={() => onCheckOff(rider.personId)} onNotNow={onNotNow} />
+            <CheckOffQuestion name={rider.name} hold={justAsked} onYes={() => onCheckOff(rider.personId)} onNotNow={onNotNow} />
           ) : (
             <>
               <Text style={[styles.name, { color: colors.title }]}>{rider.name}</Text>

@@ -1102,6 +1102,7 @@ test("Your Riders, offline, and Check Off going out, failing and refused", async
   await press("Check Off Sam Sample");
   await screen.findByText("Check Off Sam Sample?");
   sweep();
+  await act(async () => void jest.advanceTimersByTime(1000));
   await press("Yes, Check Off");
   await header(t("checkInUnsure"));
   sweep();
@@ -1112,6 +1113,7 @@ test("Your Riders, offline, and Check Off going out, failing and refused", async
   await press(t("backToRiders"));
   routes[path] = () => ok(checkIn("Sam Sample"));
   await press("Check Off Sam Sample");
+  await act(async () => void jest.advanceTimersByTime(1000));
   await press("Yes, Check Off");
   await header(t("scanCheckedIn"));
   sweep();

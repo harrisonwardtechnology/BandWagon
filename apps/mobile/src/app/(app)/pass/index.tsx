@@ -14,6 +14,7 @@ import { usePickupCheckOffers } from "../../../pass/usePickupCheck";
 import { useRiders } from "../../../pass/useRiders";
 import { useCheckOff } from "../../../pass/useScan";
 import { isOver } from "../../../rides/format";
+import { useHold } from "../../../rides/useHold";
 import { useRides } from "../../../rides/store";
 import { useSession } from "../../../session/SessionProvider";
 import { useCommunityCheck } from "../../../session/useCommunityCheck";
@@ -28,6 +29,8 @@ function PassTab({ focused }: { focused: boolean }) {
   const { coveredRider, askAgain } = usePickupCheckOffers(
     drives.map(({ rideId, status, riders: listed }) => ({ rideId, status, needed: listed.some(mustVerify) })),
   );
+  // Yes is drawn about where Check Off was tapped.
+  const justAsked = useHold(asking && `${asking.turn}:${asking.rideId}:${asking.personId}`);
   const [pulled, setPulled] = useState(false);
 
   if (hasEnded(checkIn)) {
@@ -75,6 +78,7 @@ function PassTab({ focused }: { focused: boolean }) {
               coveredRider={coveredRider(ride.rideId)}
               busy={sending}
               askingAbout={asking?.rideId === ride.rideId ? asking.personId : null}
+              justAsked={justAsked}
               onAsk={(personId) => ask({ rideId: ride.rideId, personId })}
               onNotNow={notNow}
               onCheckOff={(personId) => void checkOff({ rideId: ride.rideId, personId })}

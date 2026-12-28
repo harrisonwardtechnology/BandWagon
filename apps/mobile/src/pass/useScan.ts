@@ -121,15 +121,16 @@ export function useCheckOff(answered: () => void) {
   const { shown, phase, show, send } = useCheckIn();
   /** The one last sent, for Try Again. */
   const last = useRef<Rider | null>(null);
-  /** The one the question is about. */
-  const [asking, setAsking] = useState<Rider | null>(null);
+  /** The one the question is about. `turn` is a new number each time it's opened, even for the same rider. */
+  const [asking, setAsking] = useState<(Rider & { turn: number }) | null>(null);
+  const turns = useRef(0);
 
   const notNow = useCallback(() => setAsking(null), []);
   useWhileInFront(notNow, notNow);
 
   /** Opens the question, in place of any other. */
   const ask = (rider: Rider) => {
-    if (phase.current !== "sending") setAsking(rider);
+    if (phase.current !== "sending") setAsking({ ...rider, turn: ++turns.current });
   };
   /** For a yes. A second tap comes before the next draw, and Try Again is for the one that was sent. */
   const checkOff = async ({ rideId, personId }: Rider) => {
