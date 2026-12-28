@@ -56,6 +56,14 @@ test("the Ride Pass test run names each Wallet setting, holds no secret and send
   assert.ok(!guide.includes(EM_DASH));
 });
 
+test("the Ride Pass test run says whose ride to finish or set off on, since the cards on Rides don't", async () => {
+  const guide = await phase5();
+  const bags = guide.slice(guide.indexOf("## Bag 3: "));
+  assert.doesNotMatch(bags, /finish (the|both) rides?\b/i);
+  // Each tap on a ride's first step names the rider or says not to.
+  for (const [line] of bags.matchAll(/^.*\btap \*\*On My Way\*\*.*$/gim)) assert.match(line, /for (Sam|Riley|Casey)|Do not/, line);
+});
+
 test("the Ride Pass test run quotes the app's own words", async () => {
   const guide = await phase5();
   const strings = await read("apps/mobile/src/strings/en.ts");
